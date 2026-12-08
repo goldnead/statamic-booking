@@ -49,6 +49,7 @@ return [
 
     'native' => [
         'host_email' => env('BOOKING_HOST_EMAIL'),
+        'hold_minutes' => 15,
     ],
 
     /*

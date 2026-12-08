@@ -1,0 +1,202 @@
+<?php
+
+namespace Goldnead\StatamicBooking\Tests\Feature;
+
+use Goldnead\BrandContext\Contracts\SenderIdentityResolver;
+use Goldnead\BrandContext\Sending\SenderIdentity;
+use Goldnead\StatamicBooking\Events\BookingCancelled;
+use Goldnead\StatamicBooking\Events\BookingMade;
+use Goldnead\StatamicBooking\Events\BookingRequested;
+use Goldnead\StatamicBooking\Events\BookingRescheduled;
+use Goldnead\StatamicBooking\Integrations\BrandContext\BookingMailer;
+use Goldnead\StatamicBooking\Models\Booking;
+use Goldnead\StatamicBooking\Models\EventType;
+use Goldnead\StatamicBooking\Native\Mail\BookingCancelledMail;
+use Goldnead\StatamicBooking\Native\Mail\BookingConfirmationMail;
+use Goldnead\StatamicBooking\Tests\TestCase;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Mail;
+use PHPUnit\Framework\Attributes\PreserveGlobalState;
+use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
+use RuntimeException;
+
+#[RunTestsInSeparateProcesses]
+#[PreserveGlobalState(false)]
+class OptionalBookingIntegrationsTest extends TestCase
+{
+    protected function setUp(): void
+    {
+        require_once __DIR__.'/../Fakes/booking-integrations.php';
+
+        parent::setUp();
+    }
+
+    protected function defineEnvironment($app): void
+    {
+        parent::defineEnvironment($app);
+
+        $app->instance('leadhub', new class
+        {
+            public array $events = [];
+
+            public bool $fail = false;
+
+            public function ingest(array $event): void
+            {
+                if ($this->fail) {
+                    throw new RuntimeException('CRM unavailable.');
+                }
+
+                $this->events[] = $event;
+            }
+        });
+        $app->instance('webhook-manager', new class
+        {
+            public array $triggers = [];
+
+            public function registerEventTrigger(string $event, array $config): void
+            {
+                $this->triggers[$event] = $config;
+            }
+        });
+        $app->instance('email-templates.registry', new class
+        {
+            public array $definitions = [];
+
+            public function register(array $definition): void
+            {
+                $this->definitions[$definition['slug']] = $definition;
+            }
+        });
+        $app->instance('email-templates', new class
+        {
+            public array $overrides = [];
+
+            public function resolve(string $slug): ?object
+            {
+                return $this->overrides[$slug] ?? null;
+            }
+        });
+    }
+
+    public function test_leadhub_receives_native_events_after_commit_and_ignores_provider_bookings(): void
+    {
+        $booking = $this->booking();
+        $crm = app('leadhub');
+
+        DB::transaction(function () use ($booking, $crm): void {
+            BookingRequested::dispatch($booking);
+            $this->assertSame([], $crm->events);
+        });
+        BookingMade::dispatch($booking);
+        BookingMade::dispatch(new Booking(['email' => 'guest@example.com']));
+        $this->assertSame([
+            'email' => 'guest@example.com',
+            'type' => 'booking.requested',
+            'summary' => 'Consultation 2026-12-10T13:30:00+00:00',
+            'source_type' => 'booking',
+            'source_id' => 'abc',
+            'dedupe_key' => 'booking:abc:booking.requested',
+            'contact' => ['full_name' => '<Maria>'],
+        ], $crm->events[0]);
+        $this->assertSame(['booking.requested', 'booking.made'], array_column($crm->events, 'type'));
+        $this->assertSame('booking:abc:booking.made', $crm->events[1]['dedupe_key']);
+
+        Log::spy();
+        $crm->fail = true;
+        BookingMade::dispatch($booking);
+        Log::shouldHaveReceived('warning')->once();
+    }
+
+    public function test_webhook_manager_receives_flat_payloads_for_the_four_events(): void
+    {
+        $triggers = app('webhook-manager')->triggers;
+        $this->assertSame([
+            BookingMade::class, BookingRequested::class, BookingRescheduled::class, BookingCancelled::class,
+        ], array_keys($triggers));
+        $this->assertSame(['booking.made', 'booking.requested', 'booking.rescheduled', 'booking.cancelled'], array_column($triggers, 'handle'));
+
+        $booking = $this->booking();
+        foreach ($triggers as $event => $trigger) {
+            $this->assertSame([
+                'reference' => 'abc',
+                'external_id' => 'abc',
+                'status' => 'booked',
+                'event_type' => 'consultation',
+                'scheduled_at' => '2026-12-10T13:30:00+00:00',
+                'duration' => 30,
+                'timezone' => 'Europe/Berlin',
+                'name' => '<Maria>',
+                'email' => 'guest@example.com',
+                'meeting_url' => 'https://meeting.example.com',
+                'endpoint' => 'native:consultation',
+            ], $trigger['payload'](new $event($booking)));
+        }
+    }
+
+    public function test_managed_mail_uses_brand_sender_and_keeps_calendar_and_host_refund_notice(): void
+    {
+        $definitions = app('email-templates.registry')->definitions;
+        $this->assertSame(['booking-confirmed', 'booking-requested', 'booking-host', 'booking-cancelled'], array_keys($definitions));
+        $this->assertSame(['name', 'event_type', 'start_local', 'timezone', 'location', 'manage_url'], array_keys($definitions['booking-confirmed']['placeholders']));
+        $sender = new class implements SenderIdentityResolver
+        {
+            public array $brands = [];
+
+            public function resolve(?int $brandId): SenderIdentity
+            {
+                $this->brands[] = $brandId;
+
+                return SenderIdentity::of('array', 'bookings@example.com', 'Booking host', 'en');
+            }
+        };
+        $this->app->instance(SenderIdentityResolver::class, $sender);
+        config(['queue.default' => 'sync']);
+
+        app('email-templates')->overrides = [
+            'booking-confirmed' => (object) [
+                'subject' => 'Your {{ event_type }}',
+                'body' => '<p>{{ name }} · {{ start_local }} · {{ timezone }} · {{ location }} · {{ manage_url }}</p>',
+            ],
+            'booking-cancelled' => (object) ['subject' => 'Cancelled', 'body' => '<html><body>{{ event_type }}</body></html>'],
+        ];
+        $booking = $this->booking();
+        $type = $booking->eventType;
+        $mailer = app(BookingMailer::class);
+        $mailer->queue($booking, 'guest@example.com', new BookingConfirmationMail($booking, $type, 'host@example.com', 'https://example.com/manage'));
+
+        $booking->status = Booking::STATUS_CANCELLED;
+        $mailer->queue($booking, 'host@example.com', new BookingCancelledMail($booking, $type, 'host@example.com', true));
+
+        $messages = Mail::mailer('array')->getSymfonyTransport()->messages();
+        $confirmation = $messages[0]->getOriginalMessage();
+        $cancellation = $messages[1]->getOriginalMessage();
+        $this->assertSame([12, 12], $sender->brands);
+        $this->assertSame('bookings@example.com', $confirmation->getFrom()[0]->getAddress());
+        $this->assertSame('Your Consultation', $confirmation->getSubject());
+        $this->assertStringContainsString('&lt;Maria&gt; · 2026-12-10 14:30 CET · Europe/Berlin · https://meeting.example.com · https://example.com/manage', $confirmation->getHtmlBody());
+        $this->assertStringContainsString('METHOD:REQUEST', $confirmation->getAttachments()[0]->getBody());
+        $this->assertStringContainsString('Please refund the payment', $cancellation->getHtmlBody());
+        $this->assertStringContainsString('METHOD:CANCEL', $cancellation->getAttachments()[0]->getBody());
+    }
+
+    private function booking(): Booking
+    {
+        $type = EventType::create(['handle' => 'consultation', 'title' => 'Consultation', 'duration_minutes' => 30]);
+
+        return Booking::create([
+            'external_id' => 'abc',
+            'endpoint' => 'native:consultation',
+            'status' => 'booked',
+            'event_type_id' => $type->id,
+            'name' => '<Maria>',
+            'email' => 'guest@example.com',
+            'scheduled_at' => '2026-12-10T13:30:00Z',
+            'duration_minutes' => 30,
+            'timezone' => 'Europe/Berlin',
+            'meeting_url' => 'https://meeting.example.com',
+            'meta' => ['brand_id' => 12],
+        ]);
+    }
+}

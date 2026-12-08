@@ -3,20 +3,25 @@
 namespace Goldnead\StatamicBooking\Native;
 
 use Carbon\CarbonImmutable;
+use Goldnead\BrandContext\Facades\BrandContext;
 use Goldnead\StatamicBooking\Availability\SlotFinder;
+use Goldnead\StatamicBooking\Casts\UtcDateTime;
 use Goldnead\StatamicBooking\Events\BookingCancelled;
 use Goldnead\StatamicBooking\Events\BookingMade;
 use Goldnead\StatamicBooking\Events\BookingRequested;
 use Goldnead\StatamicBooking\Events\BookingRescheduled;
+use Goldnead\StatamicBooking\Integrations\BrandContext\BookingMailer;
+use Goldnead\StatamicBooking\Integrations\Payments\PaymentsBridge;
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Models\Schedule;
 use Goldnead\StatamicBooking\Native\Mail\BookingCancelledMail;
 use Goldnead\StatamicBooking\Native\Mail\BookingConfirmationMail;
 use Goldnead\StatamicBooking\Native\Mail\HostNotificationMail;
+use Illuminate\Contracts\Encryption\DecryptException;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
-use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
 use LogicException;
 
@@ -26,33 +31,160 @@ class BookingService
 
     /**
      * @param  array<string, mixed>  $guest
-     * @return array{booking: Booking, token: string}
+     * @return array{booking: Booking, token: string, checkout_url: string|null}
      */
     public function book(EventType $type, CarbonImmutable $startUtc, array $guest, ?CarbonImmutable $now = null): array
     {
-        $this->ensureFreeEvent($type);
+        $paid = $type->price_cents !== null;
+        if ($paid && ! PaymentsBridge::available()) {
+            $this->ensureFreeEvent($type);
+        }
+
+        $now ??= CarbonImmutable::now();
         $guest = GuestValidation::validate($type, $guest);
         Schedule::current();
 
-        return DB::transaction(function () use ($type, $startUtc, $guest, $now): array {
+        $result = DB::transaction(function () use ($type, $startUtc, $guest, $now, $paid): array {
             $schedule = $this->lockSchedule();
             $result = $this->reserve($type, $startUtc, [
                 'name' => $guest['name'],
                 'email' => $guest['email'],
                 'timezone' => $guest['timezone'] ?? $schedule->timezone,
                 'meta' => ['answers' => $guest['answers'] ?? [], 'source' => 'native'],
-            ], $now);
+            ], $now, $paid);
 
-            if ($type->requires_confirmation) {
-                BookingRequested::dispatch($result['booking'], []);
-            } else {
-                BookingMade::dispatch($result['booking'], []);
+            if (! $paid) {
+                $this->announce($result['booking'], $type, $result['token']);
             }
-
-            $this->notify($result['booking'], $type, $result['token']);
 
             return $result;
         });
+
+        $result['checkout_url'] = null;
+        if ($paid) {
+            try {
+                $result['checkout_url'] = PaymentsBridge::start($type, $result['booking'], $this->manageUrl($result['token']));
+            } catch (CheckoutRefusedException $e) {
+                $this->releaseHold($result['booking']->external_id, 'checkout_refused');
+
+                throw $e;
+            }
+        }
+
+        return $result;
+    }
+
+    public function paymentPaid(string $externalId, int|string $paymentId): void
+    {
+        Schedule::current();
+
+        DB::transaction(function () use ($externalId, $paymentId): void {
+            $this->lockSchedule();
+            $booking = $this->lockNativeBooking($externalId);
+            $type = $booking?->eventType;
+            if ($booking === null || $type === null) {
+                return;
+            }
+
+            $meta = $booking->meta ?? [];
+            $released = $booking->status === Booking::STATUS_CANCELLED
+                && in_array($meta['reason'] ?? null, ['hold_expired', 'payment_failed', 'checkout_abandoned', 'checkout_refused'], true);
+            if ($booking->status !== Booking::STATUS_HELD && ! $released) {
+                return;
+            }
+
+            $now = CarbonImmutable::now();
+            $conflict = ($released || $booking->hold_expires_at <= $now)
+                && $this->slots->overlapsBooking($booking, $type, $now);
+            if ($conflict) {
+                $meta['conflict'] = true;
+                Log::warning('statamic-booking: payment received for a slot occupied after the hold expired.', [
+                    'booking_external_id' => $externalId,
+                    'payment_id' => $paymentId,
+                ]);
+            }
+
+            $encryptedToken = $meta['checkout_manage_token'] ?? null;
+            $token = null;
+            if (is_string($encryptedToken)) {
+                try {
+                    $token = Crypt::decryptString($encryptedToken);
+                } catch (DecryptException) {
+                    Log::warning('statamic-booking: could not recover the checkout manage link.', ['booking_external_id' => $externalId]);
+                }
+            }
+            unset($meta['checkout_manage_token'], $meta['reason']);
+            $meta['payment_id'] = $paymentId;
+            $booking->update([
+                'status' => $type->requires_confirmation && ! $conflict ? Booking::STATUS_REQUESTED : Booking::STATUS_BOOKED,
+                'cancelled_at' => null,
+                'hold_expires_at' => null,
+                'meta' => $meta,
+            ]);
+            $this->announce($booking, $type, $token);
+        });
+    }
+
+    public function paymentRefunded(string $externalId, int|string $paymentId): void
+    {
+        DB::transaction(function () use ($externalId, $paymentId): void {
+            $booking = $this->lockNativeBooking($externalId);
+            if ($booking === null || (string) ($booking->meta['payment_id'] ?? '') !== (string) $paymentId) {
+                return;
+            }
+
+            $booking->update(['meta' => array_replace($booking->meta ?? [], ['refunded' => true])]);
+        });
+    }
+
+    public function releaseExpiredHolds(): void
+    {
+        $now = CarbonImmutable::now();
+
+        foreach (Booking::query()->where('status', Booking::STATUS_HELD)
+            ->whereNotNull('event_type_id')->where('hold_expires_at', '<=', UtcDateTime::format($now))->lazyById() as $booking) {
+            $this->releaseHold($booking->external_id, 'hold_expired', $now);
+        }
+    }
+
+    public function releaseHold(string $externalId, string $reason, ?CarbonImmutable $expiredAt = null): void
+    {
+        DB::transaction(function () use ($externalId, $reason, $expiredAt): void {
+            $booking = $this->lockNativeBooking($externalId);
+            if ($booking === null || $booking->status !== Booking::STATUS_HELD
+                || ($expiredAt !== null && ($booking->hold_expires_at === null || $booking->hold_expires_at > $expiredAt))
+                || PaymentsBridge::hasPaid($externalId)) {
+                return;
+            }
+
+            $booking->update([
+                'status' => Booking::STATUS_CANCELLED,
+                'cancelled_at' => CarbonImmutable::now()->utc(),
+                'hold_expires_at' => null,
+                'meta' => array_replace($booking->meta ?? [], ['reason' => $reason]),
+            ]);
+        });
+    }
+
+    private function lockNativeBooking(string $externalId): ?Booking
+    {
+        $query = Booking::query()->where('external_id', $externalId)->whereNotNull('event_type_id');
+        if (DB::connection()->getDriverName() === 'sqlite') {
+            $query->toBase()->update(['id' => DB::raw('id')]);
+        }
+
+        return $query->lockForUpdate()->first();
+    }
+
+    private function announce(Booking $booking, EventType $type, ?string $token): void
+    {
+        if ($booking->status === Booking::STATUS_REQUESTED) {
+            BookingRequested::dispatch($booking, []);
+        } else {
+            BookingMade::dispatch($booking, []);
+        }
+
+        $this->notify($booking, $type, $token);
     }
 
     public function cancel(Booking $b, ?CarbonImmutable $now = null): void
@@ -64,6 +196,10 @@ class BookingService
 
             if (! $this->canManage($booking, $now) || $type === null) {
                 throw new CancelNotAllowedException;
+            }
+
+            if (isset($booking->meta['payment_id'])) {
+                $booking->meta = array_replace($booking->meta ?? [], ['refund_due' => true]);
             }
 
             $this->close($booking, Booking::STATUS_CANCELLED, $now);
@@ -88,6 +224,10 @@ class BookingService
             }
 
             $this->ensureFreeEvent($type);
+            if (isset($booking->meta['payment_id'])) {
+                throw new CancelNotAllowedException;
+            }
+
             $this->close($booking, Booking::STATUS_CANCELLED, $now);
             $result = $this->reserve($type, $newStartUtc, [
                 'name' => $booking->name,
@@ -186,13 +326,24 @@ class BookingService
      * @param  array<string, mixed>  $guest
      * @return array{booking: Booking, token: string}
      */
-    private function reserve(EventType $type, CarbonImmutable $start, array $guest, ?CarbonImmutable $now): array
+    private function reserve(EventType $type, CarbonImmutable $start, array $guest, ?CarbonImmutable $now, bool $hold = false): array
     {
         if (! $this->slots->isFree($type, $start, $now)) {
             throw new SlotTakenException;
         }
 
         $token = Str::random(40);
+        if ($hold) {
+            $guest['meta']['checkout_manage_token'] = Crypt::encryptString($token);
+            $guest['status'] = Booking::STATUS_HELD;
+            $guest['hold_expires_at'] = ($now ?? CarbonImmutable::now())->utc()
+                ->addMinutes((int) config('statamic-booking.native.hold_minutes', 15));
+        }
+
+        if (! isset($guest['meta']['brand_id']) && BrandContext::multiBrandEnabled()) {
+            $guest['meta']['brand_id'] = BrandContext::currentId();
+        }
+
         $booking = Booking::query()->create($guest + [
             'endpoint' => Str::substr('native:'.$type->handle, 0, 64),
             'external_id' => (string) Str::uuid(),
@@ -217,29 +368,53 @@ class BookingService
 
     private function notify(Booking $booking, EventType $type, ?string $token): void
     {
-        DB::afterCommit(function () use ($booking, $type, $token): void {
+        $this->afterCommitForBrand($booking, function () use ($booking, $type, $token): void {
             $host = $this->hostEmail();
-            $manageUrl = $token === null ? null : route('statamic-booking.native.manage', ['token' => $token]);
+            $manageUrl = $token === null ? null : $this->manageUrl($token);
 
-            Mail::to($booking->email)->locale(app()->getLocale())->queue(new BookingConfirmationMail($booking, $type, $host, $manageUrl));
+            $mailer = app(BookingMailer::class);
+            if ($booking->email !== null) {
+                $mailer->queue($booking, $booking->email, new BookingConfirmationMail($booking, $type, $host, $manageUrl));
+            }
 
             if ($host !== null) {
-                Mail::to($host)->locale(app()->getLocale())->queue(new HostNotificationMail($booking, $type));
+                $mailer->queue($booking, $host, new HostNotificationMail($booking, $type));
             }
         });
     }
 
     private function notifyCancellation(Booking $booking, EventType $type): void
     {
-        DB::afterCommit(function () use ($booking, $type): void {
+        $this->afterCommitForBrand($booking, function () use ($booking, $type): void {
             $host = $this->hostEmail();
-            $mail = new BookingCancelledMail($booking, $type, $host);
-            Mail::to($booking->email)->locale(app()->getLocale())->queue(clone $mail);
+            $mailer = app(BookingMailer::class);
+            if ($booking->email !== null) {
+                $mailer->queue($booking, $booking->email, new BookingCancelledMail($booking, $type, $host));
+            }
 
             if ($host !== null) {
-                Mail::to($host)->locale(app()->getLocale())->queue($mail);
+                $mailer->queue($booking, $host, new BookingCancelledMail($booking, $type, $host, (bool) ($booking->meta['refund_due'] ?? false)));
             }
         });
+    }
+
+    private function afterCommitForBrand(Booking $booking, \Closure $callback): void
+    {
+        DB::afterCommit(function () use ($booking, $callback): void {
+            $brandId = $booking->meta['brand_id'] ?? null;
+            if (is_int($brandId) && BrandContext::multiBrandEnabled()) {
+                BrandContext::runFor($brandId, $callback);
+
+                return;
+            }
+
+            $callback();
+        });
+    }
+
+    private function manageUrl(string $token): string
+    {
+        return route('statamic-booking.native.manage', ['token' => $token]);
     }
 
     private function hostEmail(): ?string

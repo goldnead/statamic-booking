@@ -1,6 +1,8 @@
 <?php
 
 return [
+    'checkout_refused' => 'Die Zahlung konnte nicht gestartet werden.',
+    'refund_due' => 'Bitte erstatte die Zahlung für diese Buchung in Payments.',
     'requested' => ':title wurde angefragt',
     'confirmed' => ':title wurde bestätigt',
     'cancelled_mail' => ':title wurde abgesagt',

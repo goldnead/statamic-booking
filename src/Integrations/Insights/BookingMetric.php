@@ -60,7 +60,7 @@ abstract class BookingMetric extends TableMetric
         $column ??= $this->timestamp();
         $from = $query->period->from;
         $to = $query->period->toExclusive();
-        $rows = DB::table($this->table())->whereNotNull($column);
+        $rows = DB::table($this->table())->whereNotNull($column)->where('status', '!=', Booking::STATUS_HELD);
 
         if ($from !== null) {
             $rows->where($column, '>=', UtcDateTime::format($from));

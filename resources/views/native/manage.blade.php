@@ -25,7 +25,7 @@
             @csrf
             <button type="submit">{{ __('statamic-booking::native.cancel') }}</button>
         </form>
-        @if ($type->active && $type->price_cents === null)
+        @if ($type->active && $type->price_cents === null && ! isset($booking->meta['payment_id']))
             <p><a href="{{ route('statamic-booking.native.manage', ['token' => $token, 'reschedule' => 1]) }}">{{ __('statamic-booking::native.reschedule') }}</a></p>
         @endif
         @if ($showSlots)

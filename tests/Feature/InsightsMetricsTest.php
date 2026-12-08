@@ -69,6 +69,22 @@ class InsightsMetricsTest extends TestCase
         $this->assertSame(['2026-09-09' => 1], $metric->series($query));
     }
 
+    #[Test]
+    public function payment_holds_do_not_count_as_scheduled_appointments_or_booked_time(): void
+    {
+        $query = new MetricQuery(Period::between(Carbon::parse('2026-09-10'), Carbon::parse('2026-09-11')));
+        $this->booking(['external_id' => 'held', 'status' => Booking::STATUS_HELD, 'scheduled_at' => '2026-09-10 10:00:00', 'duration_minutes' => 90]);
+        $this->booking(['external_id' => 'booked', 'scheduled_at' => '2026-09-10 11:00:00', 'duration_minutes' => 30]);
+
+        $scheduled = new Scheduled;
+        $hours = new HoursBooked;
+        $this->assertSame(1, $scheduled->value($query));
+        $this->assertSame(['2026-09-10' => 1], $scheduled->series($query));
+        $this->assertSame(['booked'], array_column($scheduled->breakdown($query, 'status'), 'key'));
+        $this->assertSame(1800, $hours->value($query));
+        $this->assertSame(['2026-09-10' => 1800], $hours->series($query));
+    }
+
     protected function setUp(): void
     {
         // Before the application exists, all three. The contracts have to be

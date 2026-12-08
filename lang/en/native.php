@@ -1,6 +1,8 @@
 <?php
 
 return [
+    'checkout_refused' => 'Checkout could not be started.',
+    'refund_due' => 'Please refund the payment for this booking in Payments.',
     'requested' => ':title was requested',
     'confirmed' => ':title was confirmed',
     'cancelled_mail' => ':title was cancelled',
