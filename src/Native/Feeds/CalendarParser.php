@@ -9,6 +9,12 @@ use Sabre\VObject\Parser\MimeDir;
 
 class CalendarParser extends MimeDir
 {
+    /** VEVENT blocks met while parsing, including the ones dropped below. */
+    public int $eventsRead = 0;
+
+    /** VEVENT blocks dropped because a property could not be parsed. */
+    public int $eventsDropped = 0;
+
     private ?bool $invalidEvent = null;
 
     /** @return Node|false */
@@ -18,10 +24,12 @@ class CalendarParser extends MimeDir
             return parent::parseLine($line);
         }
 
+        $this->eventsRead++;
         $this->invalidEvent = false;
         try {
             $event = parent::parseLine($line);
             if ($this->eventHasInvalidProperty()) {
+                $this->eventsDropped++;
                 Log::debug('Skipping invalid booking calendar event.');
 
                 return false;

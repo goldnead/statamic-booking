@@ -14,6 +14,12 @@ use Illuminate\Database\Eloquent\Builder;
 
 class SlotFinder
 {
+    /**
+     * The longest appointment the lookup for existing bookings allows for. The event type form
+     * enforces it (EventTypesController, duration_minutes max:1440), so raise both together.
+     */
+    private const MAX_DURATION_MINUTES = 1440;
+
     /** @param iterable<BusySource> $busySources */
     public function __construct(private readonly iterable $busySources = []) {}
 
@@ -129,10 +135,17 @@ class SlotFinder
      */
     private function bookingAvailability(EventType $type, CarbonImmutable $from, CarbonImmutable $to, CarbonImmutable $now, ?Booking $ignore): array
     {
+        // An existing booking blocks its own buffers too, so the buffers of every type decide how
+        // far from the window a booking can still reach into it.
+        $buffers = EventType::query()->get(['id', 'buffer_before_minutes', 'buffer_after_minutes'])->keyBy('id');
+        $maxBefore = (int) $buffers->max('buffer_before_minutes');
+        $maxAfter = (int) $buffers->max('buffer_after_minutes');
+
         $bookings = Booking::query()
-            // Look back one day, assuming appointments last at most 24 hours.
-            ->where('scheduled_at', '>=', UtcDateTime::format($from->subDay()))
-            ->where('scheduled_at', '<', UtcDateTime::format($to))
+            // Look back for the longest appointment (see self::MAX_DURATION_MINUTES) plus the longest
+            // after-buffer, and ahead for the longest before-buffer.
+            ->where('scheduled_at', '>=', UtcDateTime::format($from->subMinutes(self::MAX_DURATION_MINUTES + $maxAfter)))
+            ->where('scheduled_at', '<', UtcDateTime::format($to->addMinutes($maxBefore)))
             ->where(function (Builder $query) use ($now): void {
                 $query->whereIn('status', [Booking::STATUS_BOOKED, Booking::STATUS_RESCHEDULED, Booking::STATUS_REQUESTED])
                     ->orWhere(function (Builder $query) use ($now): void {
@@ -161,9 +174,12 @@ class SlotFinder
 
             $duration = $booking->duration_minutes ?? $type->duration_minutes;
             if ($duration > 0) {
-                $end = $start->addMinutes($duration);
-                if ($end > $from) {
-                    $busy[] = [$start, $end];
+                // Bookings without a type of their own (Cal.com) carry no buffers.
+                $own = $booking->event_type_id === null ? null : $buffers->get($booking->event_type_id);
+                $blockStart = $start->subMinutes($own->buffer_before_minutes ?? 0);
+                $blockEnd = $start->addMinutes($duration + ($own->buffer_after_minutes ?? 0));
+                if ($blockEnd > $from && $blockStart < $to) {
+                    $busy[] = [$blockStart, $blockEnd];
                 }
             }
         }

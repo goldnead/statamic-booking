@@ -36,8 +36,11 @@ class RefreshCalendarFeed extends Action
         $feed = $items->first();
         try {
             app(FeedFetcher::class)->refresh($feed);
-        } catch (\Exception) {
-            // Database exceptions may include bound values. Keep the error shown by the action generic.
+        } catch (\Exception $exception) {
+            // Database exceptions may include bound values. Keep the error shown by the action generic,
+            // and report only the class, so neither the screen nor the log carries the address.
+            report(new RuntimeException('Calendar feed '.$feed->id.' refresh failed ('.$exception::class.').'));
+
             throw new RuntimeException(__('statamic-booking::cp.refresh_failed'));
         }
 

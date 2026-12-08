@@ -5,6 +5,7 @@ namespace Goldnead\StatamicBooking\Commands;
 use Goldnead\StatamicBooking\Models\Feed;
 use Goldnead\StatamicBooking\Native\Feeds\FeedFetcher;
 use Illuminate\Console\Command;
+use Throwable;
 
 class RefreshFeedsCommand extends Command
 {
@@ -14,10 +15,27 @@ class RefreshFeedsCommand extends Command
 
     public function handle(FeedFetcher $fetcher): int
     {
+        $total = 0;
+        $failed = 0;
+
         foreach (Feed::query()->where('active', true)->lazyById() as $feed) {
-            $fetcher->refresh($feed);
+            $total++;
+
+            try {
+                $ok = $fetcher->refresh($feed);
+            } catch (Throwable $exception) {
+                // One broken feed must not keep the others from refreshing.
+                report($exception);
+                $ok = false;
+            }
+
+            if (! $ok) {
+                $failed++;
+            }
         }
 
-        return self::SUCCESS;
+        $this->line(__('statamic-booking::cp.feeds_summary', ['total' => $total, 'ok' => $total - $failed, 'failed' => $failed]));
+
+        return $failed > 0 ? self::FAILURE : self::SUCCESS;
     }
 }

@@ -3,6 +3,7 @@
 namespace Goldnead\StatamicBooking\Http\Controllers\Cp;
 
 use Goldnead\StatamicBooking\Models\Feed;
+use Goldnead\StatamicBooking\Native\Feeds\FeedHealth;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Illuminate\Validation\ValidationException;
@@ -31,6 +32,7 @@ class CalendarsController extends SetupListingController
             'active' => $record->active,
             'fetched_at' => $record->fetched_at?->toIso8601String(),
             'error' => $record->last_error !== null,
+            'unhealthy_since' => FeedHealth::since($record)?->toIso8601String(),
             'edit_url' => cp_route('booking.calendars.edit', $record->id),
         ];
     }

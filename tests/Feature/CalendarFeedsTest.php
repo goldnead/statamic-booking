@@ -18,6 +18,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use PHPUnit\Framework\Attributes\DataProvider;
+use Sabre\VObject\ParseException;
 use Sabre\VObject\Settings;
 
 class CalendarFeedsTest extends TestCase
@@ -171,11 +172,15 @@ class CalendarFeedsTest extends TestCase
 
     public static function failures(): array
     {
-        return ['http' => [500, 2], 'invalid calendar' => [200, 1], 'too large' => [201, 1]];
+        return [
+            'http' => [500, 2, \RuntimeException::class],
+            'invalid calendar' => [200, 1, ParseException::class],
+            'too large' => [201, 1, \LengthException::class],
+        ];
     }
 
     #[DataProvider('failures')]
-    public function test_failures_preserve_the_cache_and_keep_the_address_out_of_diagnostics(int $status, int $attempts): void
+    public function test_failures_preserve_the_cache_and_keep_the_address_out_of_diagnostics(int $status, int $attempts, string $exception): void
     {
         $body = $status === 201 ? str_repeat('x', 5 * 1024 * 1024 + 1) : self::URL;
         Http::fake([self::URL => Http::response($body, $status)]);
@@ -195,6 +200,8 @@ class CalendarFeedsTest extends TestCase
         Log::shouldHaveReceived('warning')->once()->with('Booking calendar refresh failed.', [
             'feed_id' => $feed->id,
             'label' => $feed->label,
+            'error' => $feed->last_error,
+            'exception' => $exception,
         ]);
     }
 
