@@ -26,6 +26,7 @@ parameters:
     scanFiles:
         - tests/Fakes/insights-contracts.php
         - tests/Fakes/insights-table-metric.php
+        - tests/Fakes/coaching.php
 
     # A ratchet for new code. The baseline is empty because the findings from the
     # first run were fixed; keep it that way rather than appending to it.

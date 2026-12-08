@@ -11,12 +11,15 @@ class HostNotificationMail extends BookingMail
 
     private int|string|null $duplicatePaymentId = null;
 
+    private bool $coachingFailed = false;
+
     public ?string $notice = null;
 
     public function __construct(Booking $booking, EventType $type, int|string|null $duplicatePaymentId = null)
     {
         parent::__construct($booking, $type);
         $this->duplicatePaymentId = $duplicatePaymentId;
+        $this->coachingFailed = in_array($booking->meta['coaching']['outcome'] ?? null, ['rejected', 'error'], true);
         $this->pastPayment = ($booking->meta['conflict'] ?? null) === 'past';
     }
 
@@ -27,6 +30,11 @@ class HostNotificationMail extends BookingMail
             $this->pastPayment => __('statamic-booking::native.payment_past'),
             default => null,
         };
+
+        if ($this->coachingFailed) {
+            $coachingNotice = __('statamic-booking::native.coaching_failed');
+            $this->notice = $this->notice === null ? $coachingNotice : $this->notice.' '.$coachingNotice;
+        }
 
         return $this->template(
             'host',

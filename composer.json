@@ -58,6 +58,7 @@
     "phpunit/phpunit": "^11.0|^12.0"
   },
   "suggest": {
+    "goldnead/statamic-coaching": "Track native appointments as coaching sessions or book them with coaching credit",
     "goldnead/statamic-email-templates": "Customize the native booking emails",
     "goldnead/statamic-insights": "Show appointments, cancellations, the cancellation rate and the hours booked on the Insights dashboard, split by status and endpoint",
     "goldnead/statamic-leadhub": "Record native booking guests and appointments in LeadHub",

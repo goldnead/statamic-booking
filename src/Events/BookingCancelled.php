@@ -26,5 +26,6 @@ class BookingCancelled implements ShouldDispatchAfterCommit
     public function __construct(
         public readonly Booking $booking,
         public readonly array $payload = [],
+        public readonly bool $byGuest = false,
     ) {}
 }

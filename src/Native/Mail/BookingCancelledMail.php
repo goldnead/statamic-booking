@@ -15,6 +15,7 @@ class BookingCancelledMail extends BookingMail
         ?string $host,
         public readonly bool $refundDue = false,
         bool $guestRefundDue = false,
+        public readonly ?int $coachingNoticeHours = null,
     ) {
         parent::__construct($booking, $type);
         $this->guestRefundDue = $guestRefundDue;
@@ -30,6 +31,11 @@ class BookingCancelledMail extends BookingMail
             $this->guestRefundDue => __('statamic-booking::native.refund_guest'),
             default => null,
         };
+
+        if ($this->coachingNoticeHours !== null) {
+            $coachingNotice = __('statamic-booking::native.coaching_cancellation', ['hours' => $this->coachingNoticeHours]);
+            $notice = $notice === null ? $coachingNotice : $notice.' '.$coachingNotice;
+        }
 
         return $this->template(
             'cancelled',

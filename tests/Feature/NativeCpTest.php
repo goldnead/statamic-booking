@@ -20,7 +20,6 @@ use Goldnead\StatamicBooking\Native\Mail\BookingCancelledMail;
 use Goldnead\StatamicBooking\Tests\TestCase;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Mail;
-use Illuminate\Support\Facades\Schema;
 use PHPUnit\Framework\Attributes\DataProvider;
 use Statamic\Facades\Role;
 use Statamic\Facades\User;
@@ -62,12 +61,11 @@ class NativeCpTest extends TestCase
     public function test_event_type_publish_form_and_persistence(): void
     {
         $this->signIn('manage booking setup');
+        $migration = require __DIR__.'/../../database/migrations/2026_12_09_000300_add_coaching_to_event_types.php';
+        $migration->down();
         $this->getJson('/cp/booking/event-types/create')
             ->assertOk()->assertJsonPath('submitMethod', 'POST')->assertDontSee('coaching_mode');
-        Schema::table((new EventType)->getTable(), function ($table): void {
-            $table->string('coaching_mode', 16)->nullable();
-            $table->unsignedBigInteger('coaching_session_type_id')->nullable();
-        });
+        $migration->up();
         $this->getJson('/cp/booking/event-types/create')->assertOk()->assertSee('coaching_mode')->assertSee('coaching_session_type_id');
         $data = [
             'title' => 'Consultation',

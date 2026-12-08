@@ -1,6 +1,9 @@
 <?php
 
 return [
+    'no_coaching_credit' => 'Für diesen Termin und diese E-Mail-Adresse ist kein Coaching-Guthaben verfügbar.',
+    'coaching_cancellation' => 'Bei einer Absage weniger als :hours Stunden vor dem Termin verfällt eine dafür reservierte Coaching-Einheit.',
+    'coaching_failed' => 'Die Buchung wurde gespeichert, aber die Coaching-Sitzung konnte nicht synchronisiert werden.',
     'status_held' => 'Zahlung wird bestätigt',
     'payment_pending' => 'Deine Zahlung wird gerade bestätigt. Diese Seite aktualisiert sich in ein paar Sekunden.',
     'status_expired' => 'Verfallen',

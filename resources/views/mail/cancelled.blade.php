@@ -8,4 +8,8 @@
 @elseif (! empty($guestRefundDue))
 {{ __('statamic-booking::native.refund_guest') }}
 @endif
+
+@if (isset($coachingNoticeHours))
+{{ __('statamic-booking::native.coaching_cancellation', ['hours' => $coachingNoticeHours]) }}
+@endif
 </x-mail::message>

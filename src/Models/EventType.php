@@ -24,11 +24,17 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property string $currency
  * @property int|null $reminder_minutes_before
  * @property int $cancel_cutoff_hours
+ * @property int|null $coaching_session_type_id
+ * @property string|null $coaching_mode
  * @property bool $requires_confirmation
  * @property list<array{handle: string, label: string, type: string, required?: bool, options?: list<string>}>|null $questions
  */
 class EventType extends Model
 {
+    public const COACHING_TRACK = 'track';
+
+    public const COACHING_CREDIT = 'credit';
+
     protected $guarded = [];
 
     protected $attributes = [
@@ -52,6 +58,7 @@ class EventType extends Model
     {
         return [
             'questions' => 'array',
+            'coaching_session_type_id' => 'integer',
             'reminder_minutes_before' => 'integer',
             'active' => 'boolean',
             'requires_confirmation' => 'boolean',

@@ -1,6 +1,9 @@
 <?php
 
 return [
+    'no_coaching_credit' => 'There is no available coaching credit for this appointment and email address.',
+    'coaching_cancellation' => 'If you cancel less than :hours hours before the appointment, any reserved coaching credit will be used.',
+    'coaching_failed' => 'The booking was saved, but the coaching session could not be synchronized.',
     'status_held' => 'Confirming payment',
     'payment_pending' => 'Your payment is being confirmed. This page will refresh in a few seconds.',
     'status_expired' => 'Expired',
