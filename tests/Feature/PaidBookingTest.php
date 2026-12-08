@@ -6,12 +6,16 @@ use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Events\BookingCancelled;
 use Goldnead\StatamicBooking\Events\BookingMade;
 use Goldnead\StatamicBooking\Events\BookingRequested;
+use Goldnead\StatamicBooking\Models\Block;
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\EventType;
+use Goldnead\StatamicBooking\Models\Feed;
 use Goldnead\StatamicBooking\Models\Schedule;
 use Goldnead\StatamicBooking\Native\BookingService;
+use Goldnead\StatamicBooking\Native\CancelNotAllowedException;
 use Goldnead\StatamicBooking\Native\Mail\BookingCancelledMail;
 use Goldnead\StatamicBooking\Native\Mail\BookingConfirmationMail;
+use Goldnead\StatamicBooking\Native\Mail\HostNotificationMail;
 use Goldnead\StatamicBooking\Tests\Fakes\BookingCatalogue;
 use Goldnead\StatamicBooking\Tests\Fakes\BookingCheckout;
 use Goldnead\StatamicBooking\Tests\Fakes\BookingPayment;
@@ -21,6 +25,7 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Schema;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\PreserveGlobalState;
 use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 
@@ -53,7 +58,7 @@ class PaidBookingTest extends TestCase
         });
 
         $this->travelTo(CarbonImmutable::parse('2026-12-07T08:00:00Z'));
-        config(['statamic-booking.native.host_email' => 'host@example.com']);
+        config(['statamic-booking.native.host_email' => 'host@example.com', 'mail.default' => 'array']);
         Schedule::current()->update(['weekly' => ['tue' => [['09:00', '17:00']]]]);
         $this->type = EventType::create([
             'handle' => 'beratung',
@@ -144,7 +149,8 @@ class PaidBookingTest extends TestCase
         $this->postJson(self::PREFIX.'beratung/book', self::GUEST + ['start' => self::START])->assertUnprocessable()
             ->assertJsonPath('errors.start.0', 'Checkout refused for this buyer.');
         $booking = Booking::firstOrFail();
-        $this->assertSame('cancelled', $booking->status);
+        $this->assertSame('expired', $booking->status);
+        $this->assertNull($booking->cancelled_at);
         $this->assertSame('checkout_refused', $booking->meta['reason']);
         $this->assertNull($booking->hold_expires_at);
         Mail::assertNothingQueued();
@@ -157,7 +163,8 @@ class PaidBookingTest extends TestCase
         foreach (['PaymentFailed' => 'payment_failed', 'CheckoutAbandoned' => 'checkout_abandoned'] as $event => $reason) {
             $booking = $this->reserve();
             $this->paymentEvent($event, $this->payment($booking, 'open'));
-            $this->assertSame('cancelled', $booking->refresh()->status);
+            $this->assertSame('expired', $booking->refresh()->status);
+            $this->assertNull($booking->cancelled_at);
             $this->assertSame($reason, $booking->meta['reason']);
         }
 
@@ -175,7 +182,7 @@ class PaidBookingTest extends TestCase
         $unexpired = $this->reserve('2026-12-08T12:00:00Z');
 
         $this->artisan('statamic:booking:release-holds')->assertSuccessful();
-        $this->assertSame('cancelled', $expired->refresh()->status);
+        $this->assertSame('expired', $expired->refresh()->status);
         $this->assertSame('hold_expired', $expired->meta['reason']);
         $this->assertSame('held', $paid->refresh()->status);
         $this->assertSame('held', $unexpired->refresh()->status);
@@ -201,6 +208,158 @@ class PaidBookingTest extends TestCase
         $this->paymentEvent('PaymentPaid', $this->payment($booking));
         $this->assertSame('booked', $booking->refresh()->status);
         $this->assertArrayNotHasKey('conflict', $booking->meta);
+    }
+
+    public function test_manage_shows_payment_progress_then_failure_in_german(): void
+    {
+        app()->setLocale('de');
+        $booking = $this->reserve();
+        $url = $this->checkout->arguments[2];
+        $this->get($url)->assertOk()
+            ->assertSee('Zahlung wird bestätigt')
+            ->assertSee('Deine Zahlung wird gerade bestätigt. Diese Seite aktualisiert sich in ein paar Sekunden.')
+            ->assertSee('<meta http-equiv="refresh" content="5">', false)
+            ->assertDontSee('Dieser Termin kann nicht mehr geändert werden.');
+
+        // An installation upgrading from the previous release can still have this state.
+        $booking->update(['status' => 'cancelled', 'cancelled_at' => now(), 'meta' => ['reason' => 'payment_failed']]);
+        $this->get($url)->assertOk()
+            ->assertSee('Die Zahlung ist nicht durchgegangen, der Termin ist nicht gebucht.')
+            ->assertDontSee('Abgesagt')
+            ->assertDontSee('http-equiv="refresh"', false);
+
+        $booking->update(['status' => 'expired', 'cancelled_at' => null]);
+        $this->get($url)->assertOk()
+            ->assertSee('Die Zahlung ist nicht durchgegangen, der Termin ist nicht gebucht.')
+            ->assertDontSee('http-equiv="refresh"', false);
+    }
+
+    public function test_checkout_failure_releases_slot_and_returns_retriable_json_and_form_errors(): void
+    {
+        app()->setLocale('de');
+        $message = 'Die Zahlung konnte gerade nicht gestartet werden. Bitte versuch es gleich nochmal.';
+        $this->checkout->failure = new \RuntimeException('Gateway unavailable.');
+        $this->postJson(self::PREFIX.'beratung/book', self::GUEST + ['start' => self::START])
+            ->assertStatus(502)->assertExactJson(['message' => $message]);
+        $booking = Booking::firstOrFail();
+        $this->assertSame('expired', $booking->status);
+        $this->assertSame('checkout_failed', $booking->meta['reason']);
+        $this->assertNull($booking->hold_expires_at);
+
+        $this->from('/book')->post(self::PREFIX.'beratung/book', self::GUEST + ['start' => self::START])
+            ->assertRedirect('/book')->assertSessionHasErrors(['start' => $message]);
+        $this->checkout->failure = null;
+        $this->postJson(self::PREFIX.'beratung/book', self::GUEST + ['start' => self::START])->assertOk();
+    }
+
+    public function test_past_payment_books_even_when_confirmation_is_required_and_warns_host(): void
+    {
+        $this->type->update(['requires_confirmation' => true]);
+        $booking = $this->reserve();
+        $this->travelTo(CarbonImmutable::parse(self::START)->addMinute());
+        Log::spy();
+        $this->paymentEvent('PaymentPaid', $this->payment($booking));
+
+        $this->assertSame('booked', $booking->refresh()->status);
+        $this->assertSame('past', $booking->meta['conflict']);
+        Log::shouldHaveReceived('warning')->once();
+        Mail::assertQueued(HostNotificationMail::class, fn ($mail) => $mail->hasTo('host@example.com')
+            && str_contains($mail->render(), 'in the past'));
+        Event::assertDispatchedTimes(BookingMade::class, 1);
+    }
+
+    public function test_duplicate_payment_warns_host_and_records_each_extra_payment_once(): void
+    {
+        $booking = $this->reserve();
+        $first = $this->payment($booking);
+        $extra = $this->payment($booking);
+        $this->paymentEvent('PaymentPaid', $first);
+        Log::spy();
+        $this->paymentEvent('PaymentPaid', $extra);
+        $this->paymentEvent('PaymentPaid', $extra);
+
+        $this->assertSame($first->getKey(), $booking->refresh()->meta['payment_id']);
+        $this->assertSame([$extra->getKey()], $booking->meta['duplicate_payment_ids'] ?? null);
+        Log::shouldHaveReceived('warning')->once();
+        Mail::assertQueued(HostNotificationMail::class, fn ($mail) => $mail->hasTo('host@example.com')
+            && str_contains($mail->render(), 'paid twice'));
+        Mail::assertQueuedCount(3);
+        Event::assertDispatchedTimes(BookingMade::class, 1);
+    }
+
+    public function test_paid_rejection_mentions_refund_to_guest_and_host(): void
+    {
+        app()->setLocale('de');
+        $this->type->update(['requires_confirmation' => true]);
+        $booking = $this->reserve();
+        $this->paymentEvent('PaymentPaid', $this->payment($booking));
+        app(BookingService::class)->reject($booking);
+
+        $this->assertSame('rejected', $booking->refresh()->status);
+        $this->assertTrue($booking->meta['refund_due'] ?? false);
+        Mail::assertQueued(BookingCancelledMail::class, fn ($mail) => $mail->hasTo('maria@example.com')
+            && str_contains($mail->render(), 'Du bekommst dein Geld zurück.'));
+        Mail::assertQueued(BookingCancelledMail::class, fn ($mail) => $mail->hasTo('host@example.com') && $mail->refundDue);
+    }
+
+    public function test_cancelling_a_fully_refunded_booking_does_not_request_another_refund(): void
+    {
+        $booking = $this->reserve();
+        $payment = $this->payment($booking);
+        $this->paymentEvent('PaymentPaid', $payment);
+        $this->paymentEvent('PaymentRefunded', $payment, true);
+        app(BookingService::class)->cancel($booking);
+
+        $this->assertArrayNotHasKey('refund_due', $booking->refresh()->meta);
+        Mail::assertQueued(BookingCancelledMail::class, fn ($mail) => $mail->hasTo('host@example.com') && ! $mail->refundDue);
+    }
+
+    public function test_paid_rescheduling_is_rejected_by_service_without_a_checkout(): void
+    {
+        $booking = $this->reserve();
+        $this->paymentEvent('PaymentPaid', $this->payment($booking));
+        $url = $this->checkout->arguments[2];
+        $start = '2026-12-08T11:00:00Z';
+        $this->postJson($url.'/reschedule', ['start' => $start])->assertUnprocessable();
+        $this->assertDatabaseCount(Booking::tableName(), 1);
+        $this->expectException(CancelNotAllowedException::class);
+        app(BookingService::class)->reschedule($booking, CarbonImmutable::parse($start));
+    }
+
+    public static function busySources(): array
+    {
+        return ['manual block' => [false], 'calendar feed' => [true]];
+    }
+
+    #[DataProvider('busySources')]
+    public function test_late_payment_detects_blocks_and_feed_conflicts(bool $feed): void
+    {
+        $booking = $this->reserve();
+        $this->travel(16)->minutes();
+        $start = CarbonImmutable::parse(self::START);
+        $end = $start->addMinutes(30);
+        if ($feed) {
+            Feed::create([
+                'label' => 'Calendar',
+                'url' => 'https://calendar.example.com/feed.ics',
+                'busy' => [[$start->toIso8601String(), $end->toIso8601String()]],
+            ]);
+        } else {
+            Block::create(['starts_at' => $start, 'ends_at' => $end]);
+        }
+
+        $this->paymentEvent('PaymentPaid', $this->payment($booking));
+        $this->assertTrue($booking->refresh()->meta['conflict'] ?? false);
+    }
+
+    public function test_releasing_a_hold_removes_the_encrypted_manage_token_only(): void
+    {
+        $booking = $this->reserve();
+        $this->assertArrayHasKey('checkout_manage_token', $booking->meta);
+        app(BookingService::class)->releaseHold($booking->external_id, 'checkout_abandoned');
+        $this->assertArrayNotHasKey('checkout_manage_token', $booking->refresh()->meta);
+        $this->assertFalse(Booking::query()->upcoming()->whereKey($booking->id)->exists());
+        $this->get($this->checkout->arguments[2])->assertOk();
     }
 
     private function reserve(string $start = self::START): Booking

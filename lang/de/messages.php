@@ -22,6 +22,7 @@ return [
     'status_rescheduled' => 'Verschoben',
     'status_requested' => 'Angefragt',
     'status_held' => 'Reserviert',
+    'status_expired' => 'Verfallen',
     'status_cancelled' => 'Abgesagt',
     'status_rejected' => 'Abgelehnt',
     'column_email' => 'Adresse',

@@ -26,21 +26,18 @@ class LeadhubBridge
             return;
         }
 
-        $type = $event instanceof BookingMade ? 'booking.made' : 'booking.requested';
         $facade = self::FACADE;
 
         try {
-            $facade::ingest([
-                'email' => $booking->email,
-                'type' => $type,
-                'summary' => trim(($booking->eventType->title ?? $booking->endpoint).' '.$booking->scheduled_at?->utc()->toIso8601String()),
-                'source_type' => 'booking',
-                'source_id' => $booking->external_id,
-                'dedupe_key' => 'booking:'.$booking->external_id.':'.$type,
-                'contact' => ['full_name' => $booking->name],
-            ]);
+            if ($facade::findByEmail($booking->email) === null) {
+                $facade::create([
+                    'email' => $booking->email,
+                    'full_name' => $booking->name,
+                    'source' => 'booking',
+                ]);
+            }
         } catch (Throwable $e) {
-            Log::warning('statamic-booking: could not record the booking in Leadhub.', [
+            Log::warning('statamic-booking: could not ensure a guest contact in Leadhub.', [
                 'booking_external_id' => $booking->external_id,
                 'exception' => $e->getMessage(),
             ]);

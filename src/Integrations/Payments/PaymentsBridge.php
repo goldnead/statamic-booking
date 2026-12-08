@@ -5,8 +5,10 @@ namespace Goldnead\StatamicBooking\Integrations\Payments;
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Native\BookingService;
+use Goldnead\StatamicBooking\Native\CheckoutFailedException;
 use Goldnead\StatamicBooking\Native\CheckoutRefusedException;
 use Illuminate\Support\Facades\Event;
+use Throwable;
 
 class PaymentsBridge
 {
@@ -77,17 +79,23 @@ class PaymentsBridge
 
     public static function start(EventType $type, Booking $booking, string $manageUrl): string
     {
-        $checkout = app(self::CHECKOUT);
-        $result = $checkout->start('booking.'.$type->handle, [
-            'email' => $booking->email,
-            'name' => $booking->name,
-        ], $manageUrl, null, ['meta' => ['booking_external_id' => $booking->external_id]]);
+        try {
+            $checkout = app(self::CHECKOUT);
+            $result = $checkout->start('booking.'.$type->handle, [
+                'email' => $booking->email,
+                'name' => $booking->name,
+            ], $manageUrl, null, ['meta' => ['booking_external_id' => $booking->external_id]]);
 
-        if ($result === null) {
-            throw new CheckoutRefusedException($checkout->refusal() ?? __('statamic-booking::native.checkout_refused'));
+            if ($result === null) {
+                throw new CheckoutRefusedException($checkout->refusal() ?? __('statamic-booking::native.checkout_refused'));
+            }
+
+            return $result->checkoutUrl;
+        } catch (CheckoutRefusedException $e) {
+            throw $e;
+        } catch (Throwable $e) {
+            throw new CheckoutFailedException('Could not start the booking checkout.', previous: $e);
         }
-
-        return $result->checkoutUrl;
     }
 
     public static function hasPaid(string $externalId): bool

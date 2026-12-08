@@ -47,6 +47,16 @@ class Booking extends Model
 
     public const STATUS_HELD = 'held';
 
+    public const STATUS_EXPIRED = 'expired';
+
+    public const HOLD_RELEASE_REASONS = [
+        'payment_failed',
+        'checkout_abandoned',
+        'hold_expired',
+        'checkout_refused',
+        'checkout_failed',
+    ];
+
     protected $guarded = [];
 
     /**
@@ -83,6 +93,7 @@ class Booking extends Model
             self::STATUS_RESCHEDULED,
             self::STATUS_REQUESTED,
             self::STATUS_HELD,
+            self::STATUS_EXPIRED,
             self::STATUS_CANCELLED,
             self::STATUS_REJECTED,
         ];
@@ -107,9 +118,9 @@ class Booking extends Model
      */
     public function scopeUpcoming(Builder $query): Builder
     {
-        // Requests and holds have yet to become confirmed appointments.
+        // Include only appointments that have been confirmed.
         return $query->whereNull('cancelled_at')
-            ->whereNotIn('status', [self::STATUS_REQUESTED, self::STATUS_HELD])
+            ->whereNotIn('status', [self::STATUS_REQUESTED, self::STATUS_HELD, self::STATUS_EXPIRED])
             ->where('scheduled_at', '>=', UtcDateTime::format(now()))
             ->orderBy('scheduled_at');
     }
@@ -127,6 +138,12 @@ class Booking extends Model
     public function eventType(): BelongsTo
     {
         return $this->belongsTo(EventType::class);
+    }
+
+    public function isExpiredHold(): bool
+    {
+        return $this->status === self::STATUS_EXPIRED
+            || ($this->status === self::STATUS_CANCELLED && in_array($this->meta['reason'] ?? null, self::HOLD_RELEASE_REASONS, true));
     }
 
     public function isCancelled(): bool

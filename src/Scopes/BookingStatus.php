@@ -34,6 +34,7 @@ class BookingStatus extends Filter
                     Booking::STATUS_RESCHEDULED => __('statamic-booking::messages.status_rescheduled'),
                     Booking::STATUS_REQUESTED => __('statamic-booking::messages.status_requested'),
                     Booking::STATUS_HELD => __('statamic-booking::messages.status_held'),
+                    Booking::STATUS_EXPIRED => __('statamic-booking::messages.status_expired'),
                     Booking::STATUS_CANCELLED => __('statamic-booking::messages.status_cancelled'),
                     Booking::STATUS_REJECTED => __('statamic-booking::messages.status_rejected'),
                 ],

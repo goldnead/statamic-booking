@@ -5,5 +5,7 @@
 
 @if ($refundDue)
 {{ __('statamic-booking::native.refund_due') }}
+@elseif (! empty($guestRefundDue))
+{{ __('statamic-booking::native.refund_guest') }}
 @endif
 </x-mail::message>

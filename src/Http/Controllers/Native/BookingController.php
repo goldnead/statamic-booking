@@ -10,6 +10,7 @@ use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Models\Schedule;
 use Goldnead\StatamicBooking\Native\BookingService;
 use Goldnead\StatamicBooking\Native\CancelNotAllowedException;
+use Goldnead\StatamicBooking\Native\CheckoutFailedException;
 use Goldnead\StatamicBooking\Native\CheckoutRefusedException;
 use Goldnead\StatamicBooking\Native\SlotTakenException;
 use Illuminate\Http\JsonResponse;
@@ -72,6 +73,13 @@ class BookingController
             return $this->conflict($request, 'slot_taken');
         } catch (CheckoutRefusedException $e) {
             throw ValidationException::withMessages(['start' => $e->getMessage()]);
+        } catch (CheckoutFailedException $e) {
+            report($e);
+            $message = __('statamic-booking::native.checkout_failed');
+
+            return $request->expectsJson()
+                ? response()->json(['message' => $message], 502)
+                : back()->withInput()->withErrors(['start' => $message]);
         }
 
         if ($result['checkout_url'] !== null) {

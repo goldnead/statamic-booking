@@ -121,7 +121,7 @@ class SlotFinder
         $to = $booking->scheduled_at->addMinutes(($booking->duration_minutes ?? $type->duration_minutes) + $type->buffer_after_minutes);
         [$busy] = $this->bookingAvailability($type, $from, $to, $now, $booking);
 
-        return $this->overlaps($from, $to, $busy);
+        return $this->overlaps($from, $to, array_merge($busy, $this->otherBusyTimes($from, $to)));
     }
 
     /**

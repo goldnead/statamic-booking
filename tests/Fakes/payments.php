@@ -24,6 +24,8 @@ class BookingCatalogue
 
 class BookingCheckout
 {
+    public ?\Throwable $failure = null;
+
     public bool $refuse = false;
 
     public array $arguments = [];
@@ -31,6 +33,10 @@ class BookingCheckout
     public function start(string $product, array $buyer, ?string $returnUrl, mixed $discount, array $details): ?object
     {
         $this->arguments = func_get_args();
+
+        if ($this->failure !== null) {
+            throw $this->failure;
+        }
 
         return $this->refuse ? null : (object) ['checkoutUrl' => 'https://payments.example.com/checkout'];
     }

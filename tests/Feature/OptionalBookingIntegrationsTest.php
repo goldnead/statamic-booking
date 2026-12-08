@@ -40,6 +40,22 @@ class OptionalBookingIntegrationsTest extends TestCase
         {
             public array $events = [];
 
+            public array $contacts = [];
+
+            public function findByEmail(string $email): ?array
+            {
+                if ($this->fail) {
+                    throw new RuntimeException('CRM unavailable.');
+                }
+
+                return $this->contacts[$email] ?? null;
+            }
+
+            public function create(array $attributes): void
+            {
+                $this->contacts[$attributes['email']] = $attributes;
+            }
+
             public bool $fail = false;
 
             public function ingest(array $event): void
@@ -80,28 +96,27 @@ class OptionalBookingIntegrationsTest extends TestCase
         });
     }
 
-    public function test_leadhub_receives_native_events_after_commit_and_ignores_provider_bookings(): void
+    public function test_leadhub_creates_only_missing_native_contacts_after_commit(): void
     {
         $booking = $this->booking();
         $crm = app('leadhub');
 
         DB::transaction(function () use ($booking, $crm): void {
             BookingRequested::dispatch($booking);
-            $this->assertSame([], $crm->events);
+            $this->assertSame([], $crm->contacts);
         });
-        BookingMade::dispatch($booking);
-        BookingMade::dispatch(new Booking(['email' => 'guest@example.com']));
         $this->assertSame([
             'email' => 'guest@example.com',
-            'type' => 'booking.requested',
-            'summary' => 'Consultation 2026-12-10T13:30:00+00:00',
-            'source_type' => 'booking',
-            'source_id' => 'abc',
-            'dedupe_key' => 'booking:abc:booking.requested',
-            'contact' => ['full_name' => '<Maria>'],
-        ], $crm->events[0]);
-        $this->assertSame(['booking.requested', 'booking.made'], array_column($crm->events, 'type'));
-        $this->assertSame('booking:abc:booking.made', $crm->events[1]['dedupe_key']);
+            'full_name' => '<Maria>',
+            'source' => 'booking',
+        ], $crm->contacts['guest@example.com'] ?? null);
+
+        $crm->contacts['guest@example.com']['full_name'] = 'Existing Name';
+        BookingMade::dispatch($booking);
+        BookingMade::dispatch(new Booking(['email' => 'provider@example.com']));
+        $this->assertSame('Existing Name', $crm->contacts['guest@example.com']['full_name']);
+        $this->assertCount(1, $crm->contacts);
+        $this->assertSame([], $crm->events);
 
         Log::spy();
         $crm->fail = true;

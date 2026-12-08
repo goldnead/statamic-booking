@@ -24,6 +24,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 use LogicException;
+use Throwable;
 
 class BookingService
 {
@@ -68,6 +69,10 @@ class BookingService
                 $this->releaseHold($result['booking']->external_id, 'checkout_refused');
 
                 throw $e;
+            } catch (Throwable $e) {
+                $this->releaseHold($result['booking']->external_id, 'checkout_failed');
+
+                throw $e;
             }
         }
 
@@ -87,16 +92,26 @@ class BookingService
             }
 
             $meta = $booking->meta ?? [];
-            $released = $booking->status === Booking::STATUS_CANCELLED
-                && in_array($meta['reason'] ?? null, ['hold_expired', 'payment_failed', 'checkout_abandoned', 'checkout_refused'], true);
+            if (isset($meta['payment_id'])) {
+                $this->recordDuplicatePayment($booking, $type, $paymentId);
+
+                return;
+            }
+
+            $released = $booking->isExpiredHold();
             if ($booking->status !== Booking::STATUS_HELD && ! $released) {
                 return;
             }
 
             $now = CarbonImmutable::now();
-            $conflict = ($released || $booking->hold_expires_at <= $now)
-                && $this->slots->overlapsBooking($booking, $type, $now);
-            if ($conflict) {
+            $past = $booking->scheduled_at !== null && $booking->scheduled_at < $now;
+            if ($past) {
+                $meta['conflict'] = 'past';
+                Log::warning('statamic-booking: payment received for an appointment in the past.', [
+                    'booking_external_id' => $externalId,
+                    'payment_id' => $paymentId,
+                ]);
+            } elseif (($released || $booking->hold_expires_at <= $now) && $this->slots->overlapsBooking($booking, $type, $now)) {
                 $meta['conflict'] = true;
                 Log::warning('statamic-booking: payment received for a slot occupied after the hold expired.', [
                     'booking_external_id' => $externalId,
@@ -116,12 +131,36 @@ class BookingService
             unset($meta['checkout_manage_token'], $meta['reason']);
             $meta['payment_id'] = $paymentId;
             $booking->update([
-                'status' => $type->requires_confirmation && ! $conflict ? Booking::STATUS_REQUESTED : Booking::STATUS_BOOKED,
+                'status' => $type->requires_confirmation && ! isset($meta['conflict']) ? Booking::STATUS_REQUESTED : Booking::STATUS_BOOKED,
                 'cancelled_at' => null,
                 'hold_expires_at' => null,
                 'meta' => $meta,
             ]);
             $this->announce($booking, $type, $token);
+        });
+    }
+
+    private function recordDuplicatePayment(Booking $booking, EventType $type, int|string $paymentId): void
+    {
+        $meta = $booking->meta ?? [];
+        $duplicates = $meta['duplicate_payment_ids'] ?? [];
+        if ((string) $meta['payment_id'] === (string) $paymentId || in_array((string) $paymentId, array_map('strval', $duplicates), true)) {
+            return;
+        }
+
+        $meta['duplicate_payment_ids'][] = $paymentId;
+        $booking->update(['meta' => $meta]);
+        Log::warning('statamic-booking: another payment received for the same booking.', [
+            'booking_external_id' => $booking->external_id,
+            'payment_id' => $paymentId,
+            'original_payment_id' => $meta['payment_id'],
+        ]);
+
+        $this->afterCommitForBrand($booking, function () use ($booking, $type, $paymentId): void {
+            $host = $this->hostEmail();
+            if ($host !== null) {
+                app(BookingMailer::class)->queue($booking, $host, new HostNotificationMail($booking, $type, $paymentId));
+            }
         });
     }
 
@@ -133,7 +172,10 @@ class BookingService
                 return;
             }
 
-            $booking->update(['meta' => array_replace($booking->meta ?? [], ['refunded' => true])]);
+            $meta = $booking->meta ?? [];
+            unset($meta['refund_due']);
+            $meta['refunded'] = true;
+            $booking->update(['meta' => $meta]);
         });
     }
 
@@ -157,11 +199,14 @@ class BookingService
                 return;
             }
 
+            $meta = $booking->meta ?? [];
+            unset($meta['checkout_manage_token']);
+            $meta['reason'] = $reason;
             $booking->update([
-                'status' => Booking::STATUS_CANCELLED,
-                'cancelled_at' => CarbonImmutable::now()->utc(),
+                'status' => Booking::STATUS_EXPIRED,
+                'cancelled_at' => null,
                 'hold_expires_at' => null,
-                'meta' => array_replace($booking->meta ?? [], ['reason' => $reason]),
+                'meta' => $meta,
             ]);
         });
     }
@@ -198,10 +243,7 @@ class BookingService
                 throw new CancelNotAllowedException;
             }
 
-            if (isset($booking->meta['payment_id'])) {
-                $booking->meta = array_replace($booking->meta ?? [], ['refund_due' => true]);
-            }
-
+            $this->markRefundDue($booking);
             $this->close($booking, Booking::STATUS_CANCELLED, $now);
             BookingCancelled::dispatch($booking, []);
             $this->notifyCancellation($booking, $type);
@@ -223,8 +265,7 @@ class BookingService
                 throw new CancelNotAllowedException;
             }
 
-            $this->ensureFreeEvent($type);
-            if (isset($booking->meta['payment_id'])) {
+            if ($type->price_cents !== null || isset($booking->meta['payment_id'])) {
                 throw new CancelNotAllowedException;
             }
 
@@ -287,6 +328,7 @@ class BookingService
                 return;
             }
 
+            $this->markRefundDue($booking);
             $this->close($booking, Booking::STATUS_REJECTED, CarbonImmutable::now());
             BookingCancelled::dispatch($booking, []);
             $this->notifyCancellation($booking, $type);
@@ -358,6 +400,13 @@ class BookingService
         return ['booking' => $booking, 'token' => $token];
     }
 
+    private function markRefundDue(Booking $booking): void
+    {
+        if (isset($booking->meta['payment_id']) && ! ($booking->meta['refunded'] ?? false)) {
+            $booking->meta = array_replace($booking->meta, ['refund_due' => true]);
+        }
+    }
+
     private function close(Booking $booking, string $status, CarbonImmutable $now): void
     {
         $booking->update([
@@ -389,7 +438,10 @@ class BookingService
             $host = $this->hostEmail();
             $mailer = app(BookingMailer::class);
             if ($booking->email !== null) {
-                $mailer->queue($booking, $booking->email, new BookingCancelledMail($booking, $type, $host));
+                $mailer->queue($booking, $booking->email, new BookingCancelledMail(
+                    $booking, $type, $host,
+                    guestRefundDue: $booking->status === Booking::STATUS_REJECTED && (bool) ($booking->meta['refund_due'] ?? false),
+                ));
             }
 
             if ($host !== null) {
