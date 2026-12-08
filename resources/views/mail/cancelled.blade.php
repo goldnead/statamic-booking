@@ -9,7 +9,7 @@
 {{ __('statamic-booking::native.refund_guest') }}
 @endif
 
-@if (isset($coachingNoticeHours))
-{{ __('statamic-booking::native.coaching_cancellation', ['hours' => $coachingNoticeHours]) }}
+@if (isset($coachingCreditEffect))
+{{ __('statamic-booking::native.'.$coachingCreditEffect) }}
 @endif
 </x-mail::message>

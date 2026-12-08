@@ -13,6 +13,7 @@ use Goldnead\Coaching\Contracts\SessionCommands;
 use Goldnead\Coaching\Contracts\SessionResult;
 use Goldnead\Coaching\Credits\PackageCreditService;
 use Goldnead\Coaching\Models\CoachingPackagePurchase;
+use Goldnead\Coaching\Models\CoachingSession;
 use Goldnead\Coaching\Models\CoachingSessionType;
 use Goldnead\Coaching\Models\CoachingStudent;
 use Goldnead\StatamicBooking\Events\BookingCancelled;
@@ -20,10 +21,12 @@ use Goldnead\StatamicBooking\Events\BookingMade;
 use Goldnead\StatamicBooking\Events\BookingRescheduled;
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\EventType;
+use Goldnead\StatamicBooking\Native\CoachingCreditCheckFailedException;
 use Goldnead\StatamicBooking\Native\NoCoachingCreditException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
+use Statamic\Facades\User;
 use Throwable;
 
 class CoachingBridge
@@ -43,9 +46,9 @@ class CoachingBridge
             && in_array($type->coaching_mode, [EventType::COACHING_TRACK, EventType::COACHING_CREDIT], true);
     }
 
-    public static function noticeHours(EventType $type): ?int
+    public static function noticeHours(EventType $type, ?Booking $booking = null): ?int
     {
-        return self::enabled($type)
+        return (self::enabled($type) || isset($booking->meta['coaching']['session_external_id']))
             ? max(0, (int) config('coaching.min_cancellation_notice_hours', 24))
             : null;
     }
@@ -63,6 +66,8 @@ class CoachingBridge
             }
         } catch (Throwable $e) {
             Log::warning('statamic-booking: could not check coaching credit.', ['exception' => $e]);
+
+            throw new CoachingCreditCheckFailedException(previous: $e);
         }
 
         throw new NoCoachingCreditException;
@@ -75,9 +80,15 @@ class CoachingBridge
             return null;
         }
 
-        return CoachingStudent::query()->where('brand_id', BrandContext::currentId())->lazyById()
-            ->first(fn (CoachingStudent $student) => $email === mb_strtolower(trim($student->email ?? ''))
-                || $email === mb_strtolower(trim($student->user()?->email() ?? '')));
+        $students = CoachingStudent::query()->where('brand_id', BrandContext::currentId());
+        $student = (clone $students)->whereRaw('lower(trim(email)) = ?', [$email])->orderBy('id')->first();
+        if ($student !== null) {
+            return $student;
+        }
+
+        $user = User::findByEmail($email);
+
+        return $user === null ? null : $students->where('user_id', $user->getAuthIdentifier())->orderBy('id')->first();
     }
 
     private static function purchase(CoachingStudent $student, EventType $type): ?CoachingPackagePurchase
@@ -113,7 +124,7 @@ class CoachingBridge
     private static function sync(BookingMade|BookingCancelled|BookingRescheduled $event): void
     {
         $booking = $event->booking;
-        if (! $booking->isNative()) {
+        if (! $booking->isNative() && ! (str_starts_with($booking->endpoint, 'native:') && isset($booking->meta['coaching']['session_external_id']))) {
             return;
         }
 
@@ -126,26 +137,21 @@ class CoachingBridge
 
             $booking->setRawAttributes($query->lockForUpdate()->firstOrFail()->getAttributes(), true);
             $booking->unsetRelation('eventType');
-            $type = $booking->eventType;
-            if ($type === null || ! self::enabled($type)) {
-                return;
-            }
-
             $previous = $booking->meta['coaching'] ?? [];
             $sessionId = $previous['session_external_id'] ?? null;
 
             if ($event instanceof BookingCancelled) {
-                $result = app(SessionCommands::class)->cancel(new CancelSession(
-                    source: self::SOURCE,
-                    externalId: $sessionId ?? $booking->external_id,
-                    actor: $event->byGuest ? Actor::Student : Actor::Coach,
-                    occurredAt: $booking->cancelled_at,
-                ));
-
-                // A request can be declined or withdrawn before any session exists.
-                if ($sessionId === null && $result->reason === 'session_not_found') {
+                if ($sessionId === null) {
                     return;
                 }
+
+                $result = app(SessionCommands::class)->cancel(new CancelSession(
+                    source: self::SOURCE,
+                    externalId: $sessionId,
+                    actor: $event->byGuest ? Actor::Student : Actor::Coach,
+                    eventId: 'cancel:'.$booking->external_id,
+                    occurredAt: $booking->cancelled_at,
+                ));
 
                 self::recordResult($booking, $result, $sessionId);
 
@@ -163,7 +169,14 @@ class CoachingBridge
                 return;
             }
 
-            if ($booking->status === Booking::STATUS_BOOKED && $sessionId === null) {
+            $type = $booking->eventType;
+            if ($booking->status === Booking::STATUS_BOOKED && $sessionId === null && $type !== null && self::enabled($type)) {
+                if (($booking->meta['conflict'] ?? null) === 'past') {
+                    self::record($booking, 'skipped_past');
+
+                    return;
+                }
+
                 self::schedule($booking, $type, $scheduledAt);
             }
         };
@@ -257,10 +270,15 @@ class CoachingBridge
 
     private static function recordResult(Booking $booking, SessionResult $result, ?string $sessionId): void
     {
-        self::record($booking, $result->outcome->value, $result->reason, $sessionId);
+        $creditEffect = $result->creditEffect;
+        if ($result->outcome->value === 'replayed' && $creditEffect === 'none') {
+            $creditEffect = $booking->meta['coaching']['credit_effect'] ?? 'none';
+        }
+
+        self::record($booking, $result->outcome->value, $result->reason, $sessionId, $creditEffect, $result->session?->credit_state === CoachingSession::CREDIT_RESERVED);
     }
 
-    private static function record(Booking $booking, string $outcome, ?string $reason = null, ?string $sessionId = null): void
+    private static function record(Booking $booking, string $outcome, ?string $reason = null, ?string $sessionId = null, string $creditEffect = 'none', bool $hasReservedCredit = false): void
     {
         if ($outcome === 'rejected') {
             Log::warning('statamic-booking: coaching refused synchronization.', [
@@ -275,6 +293,13 @@ class CoachingBridge
         }
         if ($sessionId !== null) {
             $coaching['session_external_id'] = $sessionId;
+        }
+
+        if ($hasReservedCredit) {
+            $coaching['has_reserved_credit'] = true;
+        }
+        if (in_array($creditEffect, ['released', 'consumed'], true)) {
+            $coaching['credit_effect'] = $creditEffect;
         }
 
         $booking->update(['meta' => array_replace($booking->meta ?? [], ['coaching' => $coaching])]);

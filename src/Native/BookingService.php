@@ -42,7 +42,8 @@ class BookingService
      */
     public function book(EventType $type, CarbonImmutable $startUtc, array $guest, ?CarbonImmutable $now = null): array
     {
-        GuestValidation::validate($type, $guest);
+        $validated = GuestValidation::validate($type, $guest);
+        CoachingBridge::requireCredit($type, $validated['email']);
         Schedule::current();
         if (Feed::query()->where('active', true)->exists()) {
             $this->feeds->refreshStale(60);
@@ -57,7 +58,6 @@ class BookingService
             }
 
             $guest = GuestValidation::validate($type, $guest);
-            CoachingBridge::requireCredit($type, $guest['email']);
             $result = $this->reserve($type, $startUtc, [
                 'name' => $guest['name'],
                 'email' => $guest['email'],
@@ -65,12 +65,12 @@ class BookingService
                 'meta' => ['answers' => $guest['answers'] ?? [], 'source' => 'native'],
             ], $now, $paid);
 
-            if (! $paid) {
-                $this->announce($result['booking'], $type, $result['token']);
-            }
-
             return [$type, $result];
         });
+
+        if ($result['booking']->status !== Booking::STATUS_HELD) {
+            $this->announce($result['booking'], $type, $result['token']);
+        }
 
         $result['checkout_url'] = null;
         if ($result['booking']->status === Booking::STATUS_HELD) {
@@ -257,7 +257,7 @@ class BookingService
             $this->markRefundDue($booking);
             $this->close($booking, Booking::STATUS_CANCELLED, $now);
             BookingCancelled::dispatch($booking, byGuest: true);
-            $this->notifyCancellation($booking, $type, byGuest: true);
+            $this->notifyCancellation($booking, $type);
         });
     }
 
@@ -341,12 +341,25 @@ class BookingService
     {
         $type = $booking->eventType;
 
+        $coaching = $type !== null && CoachingBridge::noticeHours($type, $booking) !== null;
+        $now ??= CarbonImmutable::now();
+
         return $type !== null && $booking->cancelled_at === null
             && in_array($booking->status, [Booking::STATUS_BOOKED, Booking::STATUS_REQUESTED, Booking::STATUS_RESCHEDULED], true)
             && $booking->scheduled_at !== null
             && $booking->scheduled_at->subHours(
-                $forCancellation && CoachingBridge::enabled($type) ? 0 : $type->cancel_cutoff_hours,
-            ) > ($now ?? CarbonImmutable::now());
+                $coaching ? 0 : $type->cancel_cutoff_hours,
+            ) > $now
+            && ($forCancellation || ! $this->missesCoachingMoveDeadline($booking, $now));
+    }
+
+    public function missesCoachingMoveDeadline(Booking $booking, ?CarbonImmutable $now = null): bool
+    {
+        $type = $booking->eventType;
+        $noticeHours = $type === null ? null : CoachingBridge::noticeHours($type, $booking);
+
+        return $noticeHours !== null && $booking->scheduled_at !== null
+            && $booking->scheduled_at->subHours(max($type->cancel_cutoff_hours, $noticeHours)) < ($now ?? CarbonImmutable::now());
     }
 
     private function decide(Booking $b, bool $confirm): void
@@ -452,15 +465,14 @@ class BookingService
         });
     }
 
-    private function notifyCancellation(Booking $booking, EventType $type, bool $tellGuestAboutRefund = false, bool $byGuest = false): void
+    private function notifyCancellation(Booking $booking, EventType $type, bool $tellGuestAboutRefund = false): void
     {
-        $this->afterCommitForBrand($booking, function () use ($booking, $type, $tellGuestAboutRefund, $byGuest): void {
+        $this->afterCommitForBrand($booking, function () use ($booking, $type, $tellGuestAboutRefund): void {
             $host = $this->hostEmail();
             $mailer = app(BookingMailer::class);
             if ($booking->email !== null) {
                 $mailer->queue($booking, $booking->email, new BookingCancelledMail(
                     $booking, $type, $host,
-                    coachingNoticeHours: $byGuest ? CoachingBridge::noticeHours($type) : null,
                     guestRefundDue: ($tellGuestAboutRefund || $booking->status === Booking::STATUS_REJECTED) && (bool) ($booking->meta['refund_due'] ?? false),
                 ));
             }

@@ -31,7 +31,10 @@
         <p>{{ __('statamic-booking::native.payment_unsuccessful') }}</p>
     @elseif ($canCancel || $canManage)
         @if ($canCancel)
-            @if ($coachingNoticeHours !== null)
+            @if ($coachingMoveClosed)
+                <p>{{ __('statamic-booking::native.'.($coachingCreditForfeited ? 'coaching_move_closed_forfeit' : 'coaching_move_closed')) }}</p>
+            @endif
+            @if ($coachingNoticeHours !== null && ! $coachingCreditForfeited)
                 <p>{{ __('statamic-booking::native.coaching_cancellation', ['hours' => $coachingNoticeHours]) }}</p>
             @endif
             <form method="post" action="{{ route('statamic-booking.native.cancel', ['token' => $token]) }}">
