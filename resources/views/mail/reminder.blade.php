@@ -3,8 +3,8 @@
 
 {{ $appointment }}
 
-@if ($location)
-{{ __('statamic-booking::native.reminder_location', ['location' => $location]) }}
+@if ($locationLabel)
+{{ __('statamic-booking::native.reminder_location', ['location' => $locationLabel]) }}
 @endif
 
 @if ($meetingUrl)
