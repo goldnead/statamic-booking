@@ -4,6 +4,7 @@ namespace Goldnead\StatamicBooking\Tests\Feature;
 
 use Goldnead\StatamicBooking\Actions\CancelBooking;
 use Goldnead\StatamicBooking\Actions\ConfirmBooking;
+use Goldnead\StatamicBooking\Actions\DeleteCalendarFeed;
 use Goldnead\StatamicBooking\Actions\DeleteEventType;
 use Goldnead\StatamicBooking\Actions\RefreshCalendarFeed;
 use Goldnead\StatamicBooking\Actions\RejectBooking;
@@ -99,7 +100,9 @@ class NativeCpTest extends TestCase
         $this->getJson('/cp/booking/event-types')
             ->assertJsonPath('data.0.snippet', '{{ booking:picker type="consultation" }}')
             ->assertJsonPath('data.0.actions.0.handle', DeleteEventType::handle())
-            ->assertJsonPath('data.0.actions.0.confirm', true);
+            ->assertJsonPath('data.0.actions.0.confirm', true)
+            ->assertJsonPath('data.0.actions.0.icon', 'trash')
+            ->assertJsonPath('data.0.actions.0.dangerous', true);
         $data['price'] = '22.30';
         $data['active'] = false;
         $this->patchJson("/cp/booking/event-types/{$type->id}", $data)->assertOk();
@@ -111,6 +114,11 @@ class NativeCpTest extends TestCase
     {
         $this->signIn('manage booking setup');
         $this->travelTo(now()->setDate(2026, 12, 8)->setTime(12, 0));
+        Schedule::current()->update(['weekly' => [
+            'sun' => [['09:00', '10:00']],
+            'wed' => [['08:00', '10:00']],
+            'mon' => [['14:00', '16:00'], ['09:00', '11:00']],
+        ]]);
         $past = Override::create(['date' => '2026-12-07', 'ranges' => []]);
         Override::create(['date' => '2026-12-10', 'ranges' => []]);
         $pastBlock = Block::create(['starts_at' => '2026-12-07T10:00:00Z', 'ends_at' => '2026-12-07T12:00:00Z']);
@@ -119,18 +127,25 @@ class NativeCpTest extends TestCase
             'timezone' => 'Europe/Berlin',
             'weekly' => [['day' => 'mon', 'from' => '09:00', 'to' => '11:00']],
             'overrides' => [
-                ['date' => '2026-12-11', 'available' => true, 'from' => '10:00', 'to' => '12:00', 'note' => 'December'],
-                ['date' => '2026-12-11', 'available' => true, 'from' => '14:00', 'to' => '15:00', 'note' => 'December'],
-                ['date' => '2026-12-12', 'available' => false],
+                ['date' => '2026-12-11', 'whole_day_blocked' => false, 'from' => '10:00', 'to' => '12:00', 'note' => 'December'],
+                ['date' => '2026-12-11', 'whole_day_blocked' => false, 'from' => '14:00', 'to' => '15:00', 'note' => 'December'],
+                ['date' => '2026-12-12', 'whole_day_blocked' => true, 'from' => 'invalid', 'to' => 'invalid'],
             ],
             'blocks' => [['from' => '2026-12-11T13:00:00.000Z', 'to' => '2026-12-11T14:00:00.000Z']],
         ];
-        $this->getJson('/cp/booking/availability')->assertJsonCount(1, 'values.overrides')->assertJsonCount(1, 'values.blocks');
+        $form = $this->getJson('/cp/booking/availability')->assertOk()
+            ->assertJsonCount(1, 'values.overrides')->assertJsonCount(1, 'values.blocks')
+            ->assertJsonPath('values.overrides.0.whole_day_blocked', true);
+        $this->assertSame(['mon', 'mon', 'wed', 'sun'], array_column($form->json('values.weekly'), 'day'));
+        $this->assertSame(['09:00', '14:00', '08:00', '09:00'], array_column($form->json('values.weekly'), 'from'));
         $invalid = $data;
         $invalid['weekly'][0]['to'] = '09:00';
         $this->patchJson('/cp/booking/availability', $invalid)->assertUnprocessable()->assertJsonValidationErrors('weekly.0.to');
         $invalid['weekly'][0]['to'] = '9:30';
         $this->patchJson('/cp/booking/availability', $invalid)->assertUnprocessable()->assertJsonValidationErrors('weekly.0.to');
+        $invalid = $data;
+        $invalid['overrides'][2]['whole_day_blocked'] = false;
+        $this->patchJson('/cp/booking/availability', $invalid)->assertUnprocessable()->assertJsonValidationErrors('overrides.2.from');
         $invalid = $data;
         $invalid['blocks'][0]['to'] = '2026-12-11T12:59:00.000Z';
         $this->patchJson('/cp/booking/availability', $invalid)->assertUnprocessable()->assertJsonValidationErrors('blocks.0.to');
@@ -138,6 +153,9 @@ class NativeCpTest extends TestCase
         $this->assertSame(['mon' => [['09:00', '11:00']]], Schedule::current()->weekly);
         $this->assertSame([['10:00', '12:00'], ['14:00', '15:00']], Override::where('date', '2026-12-11')->sole()->ranges);
         $this->assertSame([], Override::where('date', '2026-12-12')->sole()->ranges);
+        $this->getJson('/cp/booking/availability')
+            ->assertJsonPath('values.overrides.0.whole_day_blocked', false)
+            ->assertJsonPath('values.overrides.2.whole_day_blocked', true);
         $this->assertNotNull($past->fresh());
         $this->assertNotNull($pastBlock->fresh());
         $this->assertFalse(Override::where('date', '2026-12-10')->exists());
@@ -170,6 +188,28 @@ class NativeCpTest extends TestCase
         });
         $this->postJson('/cp/booking/calendars/actions', ['action' => RefreshCalendarFeed::handle(), 'selections' => [$feed->id]])
             ->assertOk()->assertJsonPath('success', true)->assertDontSee('private-url-with-token');
+    }
+
+    public function test_calendar_deletion_requires_setup_permission(): void
+    {
+        $feed = Feed::create(['label' => 'Calendar', 'url' => 'https://calendar.example.test/private.ics']);
+        $path = '/cp/booking/calendars/actions';
+        $request = ['action' => DeleteCalendarFeed::handle(), 'selections' => [$feed->id]];
+
+        $this->signIn();
+        $this->postJson($path, $request)->assertForbidden();
+        $this->assertNotNull($feed->fresh());
+
+        $this->signIn('manage booking setup');
+        $actions = collect($this->getJson('/cp/booking/calendars')->assertOk()->json('data.0.actions'))->keyBy('handle');
+        $this->assertSame('sync', $actions[RefreshCalendarFeed::handle()]['icon']);
+        $delete = $actions[DeleteCalendarFeed::handle()];
+        $this->assertSame('trash', $delete['icon']);
+        $this->assertTrue($delete['dangerous']);
+        $this->assertTrue($delete['confirm']);
+
+        $this->postJson($path, $request)->assertOk()->assertJsonPath('success', true);
+        $this->assertNull($feed->fresh());
     }
 
     public function test_a_type_with_bookings_cannot_be_deleted(): void

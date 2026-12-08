@@ -2,6 +2,7 @@
 
 namespace Goldnead\StatamicBooking\Http\Controllers\Cp;
 
+use Goldnead\StatamicBooking\Actions\DeleteCalendarFeed;
 use Goldnead\StatamicBooking\Actions\DeleteEventType;
 use Goldnead\StatamicBooking\Actions\RefreshCalendarFeed;
 use Goldnead\StatamicBooking\Models\EventType;
@@ -17,6 +18,6 @@ class SetupActionController extends ListingActionController
 
     protected function actions(): array
     {
-        return $this->model() instanceof EventType ? [DeleteEventType::class] : [RefreshCalendarFeed::class];
+        return $this->model() instanceof EventType ? [DeleteEventType::class] : [RefreshCalendarFeed::class, DeleteCalendarFeed::class];
     }
 }

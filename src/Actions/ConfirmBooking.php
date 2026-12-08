@@ -9,6 +9,8 @@ class ConfirmBooking extends BookingStatusAction
 {
     protected static $handle = 'statamic_booking_confirm_booking';
 
+    protected $icon = 'checkmark';
+
     protected const LABEL = 'confirm_booking';
 
     protected const STATUSES = [Booking::STATUS_REQUESTED];

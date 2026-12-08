@@ -65,6 +65,8 @@ class EventTypesController extends SetupListingController
 
     public function update(Request $request, EventType $record): array
     {
+        $this->authorize('manage booking setup');
+
         $blueprint = $this->blueprint($record);
         $values = PublishForm::make($blueprint)->submit($request->only($blueprint->fields()->all()->keys()->all()));
         $price = Arr::pull($values, 'price');

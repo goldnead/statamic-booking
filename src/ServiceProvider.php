@@ -34,16 +34,6 @@ use Throwable;
 
 class ServiceProvider extends AddonServiceProvider
 {
-    protected $commands = [RefreshFeedsCommand::class, ReleaseHoldsCommand::class, SendRemindersCommand::class];
-
-    protected $actions = [
-        Actions\DeleteEventType::class,
-        Actions\RefreshCalendarFeed::class,
-        Actions\ConfirmBooking::class,
-        Actions\RejectBooking::class,
-        Actions\CancelBooking::class,
-    ];
-
     protected $viewNamespace = 'statamic-booking';
 
     protected $routes = [

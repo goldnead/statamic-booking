@@ -54,6 +54,8 @@ class CalendarsController extends SetupListingController
 
     public function update(Request $request, Feed $record): array
     {
+        $this->authorize('manage booking setup');
+
         try {
             $values = PublishForm::make($this->blueprint($record))->submit($request->only('label', 'url', 'active'));
         } catch (ValidationException $exception) {

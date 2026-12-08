@@ -11,6 +11,8 @@ class RefreshCalendarFeed extends Action
 {
     protected static $handle = 'statamic_booking_refresh_calendar_feed';
 
+    protected $icon = 'sync';
+
     protected $confirm = false;
 
     public static function title(): string

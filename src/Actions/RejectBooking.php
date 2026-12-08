@@ -9,6 +9,8 @@ class RejectBooking extends BookingStatusAction
 {
     protected static $handle = 'statamic_booking_reject_booking';
 
+    protected $icon = 'x';
+
     protected const LABEL = 'reject_booking';
 
     protected const STATUSES = [Booking::STATUS_REQUESTED];

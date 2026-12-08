@@ -9,6 +9,8 @@ class CancelBooking extends BookingStatusAction
 {
     protected static $handle = 'statamic_booking_cancel_booking';
 
+    protected $icon = 'x';
+
     protected const LABEL = 'cancel_booking';
 
     protected const STATUSES = [Booking::STATUS_BOOKED, Booking::STATUS_RESCHEDULED];

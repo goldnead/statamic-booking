@@ -1,7 +1,7 @@
 <script setup>
 import { Head, Link } from '@statamic/cms/inertia';
 import {
-    Badge, Button, Card, CommandPaletteItem, Description, DropdownItem,
+    Alert, Badge, Button, CommandPaletteItem, DropdownItem,
     EmptyStateItem, EmptyStateMenu, Header, Icon, Input, Listing,
 } from '@statamic/cms/ui';
 
@@ -49,12 +49,12 @@ function formatPrice(row) {
             </CommandPaletteItem>
         </Header>
 
-        <Card v-if="page === 'calendars'" class="mb-6">
-            <Description>{{ __('statamic-booking::cp.calendar_google') }}</Description>
-            <Description>{{ __('statamic-booking::cp.calendar_outlook') }}</Description>
-            <Description>{{ __('statamic-booking::cp.calendar_icloud') }}</Description>
-            <Description>{{ __('statamic-booking::cp.calendar_delay') }}</Description>
-        </Card>
+        <Alert v-if="page === 'calendars'" class="mb-6" :live="false">
+            <p>{{ __('statamic-booking::cp.calendar_google') }}</p>
+            <p>{{ __('statamic-booking::cp.calendar_outlook') }}</p>
+            <p>{{ __('statamic-booking::cp.calendar_icloud') }}</p>
+            <p>{{ __('statamic-booking::cp.calendar_delay') }}</p>
+        </Alert>
 
         <EmptyStateMenu v-if="!hasAny" :heading="__('statamic-booking::cp.empty_' + page)">
             <EmptyStateItem :href="createUrl" :icon="icon" :heading="__('statamic-booking::cp.create_' + page)" />

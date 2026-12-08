@@ -12,6 +12,8 @@ class DeleteEventType extends Action
 {
     protected static $handle = 'statamic_booking_delete_event_type';
 
+    protected $icon = 'trash';
+
     protected $dangerous = true;
 
     public static function title(): string
