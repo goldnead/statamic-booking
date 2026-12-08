@@ -402,6 +402,32 @@ class CoachingBookingTest extends TestCase
         $this->assertDatabaseHas('coaching_package_purchases', ['id' => $purchase, 'reserved_sessions' => 0, 'used_sessions' => 0]);
     }
 
+    #[RunInSeparateProcess]
+    public function test_paid_booking_cancelled_by_guest_inside_notice_consumes_credit(): void
+    {
+        require_once __DIR__.'/../Fakes/payments.php';
+
+        $purchase = $this->purchase($this->student());
+        $this->type->update(['price_cents' => 2500]);
+        $this->book()->assertOk()->assertJsonPath('status', 'held');
+        $booking = Booking::firstOrFail();
+        $this->bookings->paymentPaid($booking->external_id, 123);
+        $this->assertArrayHasKey($booking->external_id, $this->coaching->sessions);
+        $this->assertDatabaseHas('coaching_package_purchases', ['id' => $purchase, 'reserved_sessions' => 1]);
+
+        $this->travelTo(CarbonImmutable::parse('2026-12-08T08:00:00Z'));
+        $this->bookings->cancel($booking->refresh(), CarbonImmutable::parse('2026-12-08T08:00:00Z'));
+
+        $booking->refresh();
+        $this->assertSame(Booking::STATUS_CANCELLED, $booking->status);
+        $this->assertSame('consumed', $booking->meta['coaching']['credit_effect']);
+        $this->assertTrue($booking->meta['refund_due']);
+        $command = $this->coaching->cancellations[0];
+        $this->assertSame(Actor::Student, $command->actor);
+        $this->assertTrue($command->occurredAt->equalTo('2026-12-08T08:00:00Z'));
+        $this->assertDatabaseHas('coaching_package_purchases', ['id' => $purchase, 'reserved_sessions' => 0, 'used_sessions' => 1]);
+    }
+
     public static function cancellationTimes(): array
     {
         return [
@@ -590,6 +616,22 @@ class CoachingBookingTest extends TestCase
             actor: Actor::Student,
         ))->outcome->value);
         $this->assertDatabaseHas('coaching_package_purchases', ['id' => $purchase, 'reserved_sessions' => 0, 'used_sessions' => 0]);
+    }
+
+    #[RunInSeparateProcess]
+    public function test_booking_made_redelivered_through_the_event_keeps_one_session_and_one_credit(): void
+    {
+        $purchase = $this->purchase($this->student());
+        $this->book()->assertOk();
+        $booking = Booking::firstOrFail();
+        $this->assertCount(1, $this->coaching->sessions);
+        $this->assertDatabaseHas('coaching_package_purchases', ['id' => $purchase, 'reserved_sessions' => 1]);
+
+        event(new BookingMade($booking, []));
+
+        $this->assertCount(1, $this->coaching->sessions);
+        $this->assertSame('applied', $booking->refresh()->meta['coaching']['outcome']);
+        $this->assertDatabaseHas('coaching_package_purchases', ['id' => $purchase, 'reserved_sessions' => 1, 'used_sessions' => 0]);
     }
 
     #[RunInSeparateProcess]
