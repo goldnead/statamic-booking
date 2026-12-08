@@ -14,30 +14,28 @@ for (const form of document.querySelectorAll('[data-booking-picker]')) {
   const submit = form.querySelector('[type=submit]');
   const errors = [...form.querySelectorAll('[data-field-error]')];
   const days = +data.days;
-  let from = data.first;
-  let to = data.last;
-  let booked;
+  let from = data.first, to = data.last, booked;
 
   function move(date, offset) {
     return new Date(Date.parse(date) + offset * 864e5).toISOString().slice(0, 10);
   }
-  function element(tag, text) {
+  function element(tag, text = '') {
     return Object.assign(document.createElement(tag), { textContent: text });
   }
-  function render(starts, selected) {
+  function render(starts, blocked, selected) {
     const groups = new Map();
     for (const start of starts) {
       const date = Date.parse(start);
       const label = day(date);
       if (!groups.has(label)) {
-        const group = document.createElement('fieldset');
-        const grid = document.createElement('div');
+        const group = element('fieldset');
+        const grid = element('div');
         grid.className = 'booking-picker__times';
         group.append(element('legend', label), grid);
         groups.set(label, { group, grid });
       }
-      const option = document.createElement('label');
-      const input = document.createElement('input');
+      const option = element('label');
+      const input = element('input');
       Object.assign(input, { type: 'radio', name: 'start', value: start, required: true, checked: start === selected });
       input.setAttribute('aria-describedby', errors[0].id);
       option.append(input, element('span', time(date)));
@@ -58,7 +56,7 @@ for (const form of document.querySelectorAll('[data-booking-picker]')) {
     }
     dates.replaceChildren(...buttons);
     dates.hidden = !buttons.length;
-    if (dates.hidden) list.replaceChildren(element('p', from === data.first ? data.empty : data.emptyPage));
+    if (dates.hidden) list.replaceChildren(element('p', blocked ? data.unavailable : from === data.first ? data.empty : data.emptyPage));
   }
   function controls(busy) {
     previous.disabled = busy || from <= data.first;
@@ -68,17 +66,15 @@ for (const form of document.querySelectorAll('[data-booking-picker]')) {
   }
   async function load(first, message = '') {
     const last = move(first, days - 1);
-    const url = `${data.slots}?from=${first}&to=${last}`;
     controls(true);
     status.textContent = message || data.loading;
     try {
-      const response = await fetch(url, { headers, cache: 'no-store' });
-      if (!response.ok) throw new Error();
-      const { slots } = await response.json();
+      const response = await fetch(`${data.slots}?from=${first}&to=${last}`, { headers, cache: 'no-store' });
+      const { slots, unavailable } = await response.json();
       from = first;
       to = last;
-      render(slots.map(({ start }) => start));
-      status.textContent = message;
+      render(slots.map(({ start }) => start), unavailable);
+      status.textContent = unavailable ? data.unavailable : message;
     } catch {
       status.textContent = (message + ' ' + data.error).trim();
     } finally {
@@ -86,7 +82,7 @@ for (const form of document.querySelectorAll('[data-booking-picker]')) {
     }
   }
 
-  render([...list.querySelectorAll('[name=start]')].map(input => input.value), list.querySelector(':checked')?.value);
+  render([...list.querySelectorAll('[name=start]')].map(input => input.value), 0, list.querySelector(':checked')?.value);
   form.elements.timezone.value = zone;
   form.querySelector('[data-zone]').textContent = zone;
   navigation.hidden = false;

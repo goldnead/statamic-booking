@@ -81,6 +81,13 @@
     outline-offset: 3px;
 }
 
+/* Blocked controls: while loading, once booked, with no slot to book, or when online booking is closed. */
+.booking-picker :is(button, input):disabled,
+.booking-picker__times label:has(:disabled) {
+    opacity: .5;
+    cursor: not-allowed;
+}
+
 .booking-picker .booking-picker__trap {
     position: absolute;
     inline-size: 1px;

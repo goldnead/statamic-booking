@@ -14,6 +14,7 @@ use Goldnead\StatamicBooking\Native\CancelNotAllowedException;
 use Goldnead\StatamicBooking\Native\CheckoutFailedException;
 use Goldnead\StatamicBooking\Native\CheckoutRefusedException;
 use Goldnead\StatamicBooking\Native\CoachingCreditCheckFailedException;
+use Goldnead\StatamicBooking\Native\Feeds\FeedHealth;
 use Goldnead\StatamicBooking\Native\NoCoachingCreditException;
 use Goldnead\StatamicBooking\Native\SlotTakenException;
 use Goldnead\StatamicBooking\Native\TooManyOpenBookingsException;
@@ -43,13 +44,17 @@ class BookingController
             throw ValidationException::withMessages(['to' => __('statamic-booking::native.date_range')]);
         }
 
+        $slots = array_map(
+            fn (array $slot) => ['start' => $slot['start']->toIso8601ZuluString()],
+            $this->slots->slots($event, $from, $to),
+        );
+
         return response()->json([
             'timezone' => $timezone,
             'duration' => $event->duration_minutes,
-            'slots' => array_map(
-                fn (array $slot) => ['start' => $slot['start']->toIso8601ZuluString()],
-                $this->slots->slots($event, $from, $to),
-            ),
+            'slots' => $slots,
+            // Closed because a calendar feed does not load, not because nothing is free.
+            'unavailable' => $slots === [] && FeedHealth::anyBlocking(),
         ]);
     }
 
@@ -74,7 +79,7 @@ class BookingController
                 $request->only(['name', 'email', 'timezone', 'answers']),
             );
         } catch (SlotTakenException) {
-            return $this->conflict($request, 'slot_taken');
+            return $this->conflict($request, FeedHealth::anyBlocking() ? 'picker_unavailable' : 'slot_taken');
         } catch (TooManyOpenBookingsException) {
             throw ValidationException::withMessages(['email' => __('statamic-booking::native.booking_limit')]);
         } catch (NoCoachingCreditException) {
@@ -188,7 +193,7 @@ class BookingController
         try {
             $result = $this->bookings->reschedule($booking, $this->start($request));
         } catch (SlotTakenException) {
-            return $this->conflict($request, 'slot_taken', $token);
+            return $this->conflict($request, FeedHealth::anyBlocking() ? 'picker_unavailable' : 'slot_taken', $token);
         } catch (CancelNotAllowedException) {
             $booking->refresh();
             $key = 'closed';

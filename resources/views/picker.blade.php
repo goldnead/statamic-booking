@@ -11,10 +11,10 @@
     data-slots="{{ route('statamic-booking.native.slots', $event->handle) }}"
     data-first="{{ $first->toDateString() }}" data-last="{{ $last->toDateString() }}"
     data-limit="{{ $limit->toDateString() }}" data-days="{{ $days }}"
-    data-empty="{{ $t('empty', ['days' => $days]) }}" data-empty-page="{{ $t('empty_page') }}"
+    data-empty="{{ $unavailable ? $t('unavailable') : $t('empty', ['days' => $days]) }}" data-empty-page="{{ $t('empty_page') }}"
     data-loading="{{ $t('loading') }}" data-error="{{ $t('error') }}"
     data-conflict="{{ $t('conflict') }}" data-validation="{{ $t('validation') }}"
-    data-check-email="{{ $t('check_email') }}">
+    data-check-email="{{ $t('check_email') }}" data-unavailable="{{ $t('unavailable') }}">
     @csrf
     @if (session('statamic-booking.check_email') === $event->handle)
         <p role="status">{{ $t('check_email') }}</p>
@@ -54,7 +54,7 @@
                 </div>
             </fieldset>
         @empty
-            <p>{{ $t('empty', ['days' => $days]) }}</p>
+            <p>{{ $unavailable ? $t('unavailable') : $t('empty', ['days' => $days]) }}</p>
         @endforelse
     </div>
     <p id="{{ $id }}-start" data-field-error="start" @if (!$formErrors->has('start')) hidden @endif>{{ $formErrors->first('start') }}</p>

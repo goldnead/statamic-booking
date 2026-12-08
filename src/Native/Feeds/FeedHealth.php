@@ -46,6 +46,22 @@ class FeedHealth
         return config('statamic-booking.native.feeds.when_unhealthy', 'block') !== 'ignore';
     }
 
+    /** Whether an unhealthy active calendar currently keeps every slot closed. */
+    public static function anyBlocking(?CarbonImmutable $now = null): bool
+    {
+        if (! self::blocks()) {
+            return false;
+        }
+
+        foreach (Feed::query()->where('active', true)->cursor() as $feed) {
+            if (self::reason($feed, $now) !== null) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private static function createdAt(Feed $feed): ?CarbonImmutable
     {
         $createdAt = $feed->getAttribute('created_at');

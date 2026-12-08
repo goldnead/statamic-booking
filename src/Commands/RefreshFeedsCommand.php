@@ -3,6 +3,7 @@
 namespace Goldnead\StatamicBooking\Commands;
 
 use Goldnead\StatamicBooking\Models\Feed;
+use Goldnead\StatamicBooking\Native\Feeds\FeedAlert;
 use Goldnead\StatamicBooking\Native\Feeds\FeedFetcher;
 use Illuminate\Console\Command;
 use Throwable;
@@ -13,7 +14,7 @@ class RefreshFeedsCommand extends Command
 
     protected $description = 'Refresh active external booking calendars';
 
-    public function handle(FeedFetcher $fetcher): int
+    public function handle(FeedFetcher $fetcher, FeedAlert $alert): int
     {
         $total = 0;
         $failed = 0;
@@ -32,6 +33,13 @@ class RefreshFeedsCommand extends Command
             if (! $ok) {
                 $failed++;
             }
+        }
+
+        try {
+            $alert->check();
+        } catch (Throwable $exception) {
+            // A failed warning must not hide the refresh result.
+            report($exception);
         }
 
         $this->line(__('statamic-booking::cp.feeds_summary', ['total' => $total, 'ok' => $total - $failed, 'failed' => $failed]));

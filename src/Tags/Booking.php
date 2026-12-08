@@ -7,6 +7,7 @@ use Goldnead\StatamicBooking\Availability\SlotFinder;
 use Goldnead\StatamicBooking\Http\Controllers\Native\PickerAssetController;
 use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Models\Schedule;
+use Goldnead\StatamicBooking\Native\Feeds\FeedHealth;
 use Illuminate\Support\Facades\Log;
 use Statamic\Facades\Site;
 use Statamic\Tags\Tags;
@@ -46,8 +47,11 @@ class Booking extends Tags
             $slots[$local->toDateString()]['times'][$slot['start']->toIso8601ZuluString()] = $local->isoFormat('LT');
         }
 
+        // Nothing is free because a calendar feed does not load, not because the host is booked out.
+        $unavailable = $slots === [] && FeedHealth::anyBlocking();
+
         return view('statamic-booking::picker', compact(
-            'event', 'days', 'locale', 'language', 'timezone', 'first', 'last', 'limit', 'slots'
+            'event', 'days', 'locale', 'language', 'timezone', 'first', 'last', 'limit', 'slots', 'unavailable'
         ) + [
             'class' => (string) $this->params->get('class', ''),
             'css' => PickerAssetController::url('picker.css'),

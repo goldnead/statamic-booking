@@ -5,6 +5,7 @@ namespace Goldnead\StatamicBooking\Integrations\BrandContext;
 use Goldnead\BrandContext\Contracts\SenderIdentityResolver;
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Native\Mail\BookingMail;
+use Illuminate\Mail\Mailable;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 
@@ -19,12 +20,26 @@ class BookingMailer
     public function queue(Booking $booking, string $recipient, BookingMail $mail): bool
     {
         $brandId = $booking->meta['brand_id'] ?? null;
-        $identity = $this->identities->resolve(is_int($brandId) ? $brandId : null);
+
+        return $this->send(is_int($brandId) ? $brandId : null, $recipient, $mail, [
+            'brand_id' => $brandId,
+            'booking_external_id' => $booking->external_id,
+        ]);
+    }
+
+    /** A mail to the host that belongs to no booking, sent from the default brand's sender. Same return value as `queue`. */
+    public function queueForHost(string $recipient, Mailable $mail): bool
+    {
+        return $this->send(null, $recipient, $mail, []);
+    }
+
+    /** @param array<string, mixed> $context */
+    private function send(?int $brandId, string $recipient, Mailable $mail, array $context): bool
+    {
+        $identity = $this->identities->resolve($brandId);
 
         if (! $identity->maySend()) {
-            Log::error($identity->refusal ?? 'statamic-booking: brand sender refused.', [
-                'brand_id' => $brandId,
-                'booking_external_id' => $booking->external_id,
+            Log::error($identity->refusal ?? 'statamic-booking: brand sender refused.', $context + [
                 'mail' => class_basename($mail),
             ]);
 
