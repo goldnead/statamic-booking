@@ -4,16 +4,19 @@ namespace Goldnead\StatamicBooking;
 
 use Goldnead\BrandContext\Settings\SettingsRegistry;
 use Goldnead\StatamicBooking\Availability\SlotFinder;
+use Goldnead\StatamicBooking\Commands\RefreshFeedsCommand;
 use Goldnead\StatamicBooking\Http\Controllers\Cp\BookingsController;
 use Goldnead\StatamicBooking\Integrations\Insights\CancellationRate;
 use Goldnead\StatamicBooking\Integrations\Insights\Cancelled;
 use Goldnead\StatamicBooking\Integrations\Insights\HoursBooked;
 use Goldnead\StatamicBooking\Integrations\Insights\Scheduled;
+use Goldnead\StatamicBooking\Native\Feeds\FeedBusySource;
 use Goldnead\StatamicBooking\Support\BookingRecorder;
 use Goldnead\StatamicBooking\Support\Settings;
 use Goldnead\StatamicBooking\Support\SignatureVerifier;
 use Goldnead\StatamicPayments\Cp\SuiteNav;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Console\Scheduling\Schedule;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
 use Statamic\Facades\CP\Nav;
@@ -24,6 +27,8 @@ use Throwable;
 
 class ServiceProvider extends AddonServiceProvider
 {
+    protected $commands = [RefreshFeedsCommand::class];
+
     protected $viewNamespace = 'statamic-booking';
 
     protected $routes = [
@@ -58,6 +63,7 @@ class ServiceProvider extends AddonServiceProvider
 
         $this->app->scoped(SignatureVerifier::class);
         $this->app->scoped(BookingRecorder::class);
+        $this->app->tag(FeedBusySource::class, 'statamic-booking.busy-sources');
         $this->app->when(SlotFinder::class)
             ->needs('$busySources')
             ->giveTagged('statamic-booking.busy-sources');
@@ -77,6 +83,11 @@ class ServiceProvider extends AddonServiceProvider
         parent::boot();
 
         $this->app->make(SettingsRegistry::class)->register(Settings::class);
+    }
+
+    protected function schedule(Schedule $schedule): void
+    {
+        $schedule->command(RefreshFeedsCommand::class)->everyTenMinutes()->withoutOverlapping();
     }
 
     public function bootAddon()
