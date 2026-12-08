@@ -9,16 +9,22 @@ class BookingCancelledMail extends BookingMail
 {
     public bool $guestRefundDue = false;
 
+    public readonly ?string $coachingCreditEffect;
+
     public function __construct(
         Booking $booking,
         EventType $type,
         ?string $host,
         public readonly bool $refundDue = false,
         bool $guestRefundDue = false,
-        public readonly ?int $coachingNoticeHours = null,
     ) {
         parent::__construct($booking, $type);
         $this->guestRefundDue = $guestRefundDue;
+        $this->coachingCreditEffect = match ($booking->meta['coaching']['credit_effect'] ?? null) {
+            'released' => 'coaching_credit_released',
+            'consumed' => 'coaching_credit_consumed',
+            default => null,
+        };
         $this->calendar($booking, $type, $host, true);
     }
 
@@ -32,8 +38,8 @@ class BookingCancelledMail extends BookingMail
             default => null,
         };
 
-        if ($this->coachingNoticeHours !== null) {
-            $coachingNotice = __('statamic-booking::native.coaching_cancellation', ['hours' => $this->coachingNoticeHours]);
+        if ($this->coachingCreditEffect !== null) {
+            $coachingNotice = __('statamic-booking::native.'.$this->coachingCreditEffect);
             $notice = $notice === null ? $coachingNotice : $notice.' '.$coachingNotice;
         }
 

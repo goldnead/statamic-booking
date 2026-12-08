@@ -3,6 +3,11 @@
 return [
     'no_coaching_credit' => 'There is no available coaching credit for this appointment and email address.',
     'coaching_cancellation' => 'If you cancel less than :hours hours before the appointment, any reserved coaching credit will be used.',
+    'booking_unavailable' => 'Booking is currently unavailable.',
+    'coaching_move_closed' => 'This appointment can no longer be rescheduled.',
+    'coaching_move_closed_forfeit' => 'This appointment can no longer be rescheduled. The reserved coaching credit will be used if you cancel.',
+    'coaching_credit_released' => 'The reserved coaching credit was returned.',
+    'coaching_credit_consumed' => 'The reserved coaching credit was used.',
     'coaching_failed' => 'The booking was saved, but the coaching session could not be synchronized.',
     'status_held' => 'Confirming payment',
     'payment_pending' => 'Your payment is being confirmed. This page will refresh in a few seconds.',
@@ -62,4 +67,5 @@ return [
     'picker_validation' => 'Check the highlighted fields.',
     'picker_timezone' => 'Time zone',
     'picker_choose' => 'Choose an option',
+    'picker_check_email' => 'Booked. We\'ve emailed you the link to manage your appointment.',
 ];

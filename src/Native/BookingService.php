@@ -42,7 +42,8 @@ class BookingService
      */
     public function book(EventType $type, CarbonImmutable $startUtc, array $guest, ?CarbonImmutable $now = null): array
     {
-        GuestValidation::validate($type, $guest);
+        $validated = GuestValidation::validate($type, $guest);
+        CoachingBridge::requireCredit($type, $validated['email']);
         Schedule::current();
         if (Feed::query()->where('active', true)->exists()) {
             $this->feeds->refreshStale(60);
@@ -57,7 +58,6 @@ class BookingService
             }
 
             $guest = GuestValidation::validate($type, $guest);
-            CoachingBridge::requireCredit($type, $guest['email']);
             $result = $this->reserve($type, $startUtc, [
                 'name' => $guest['name'],
                 'email' => $guest['email'],
@@ -65,17 +65,17 @@ class BookingService
                 'meta' => ['answers' => $guest['answers'] ?? [], 'source' => 'native'],
             ], $now, $paid);
 
-            if (! $paid) {
-                $this->announce($result['booking'], $type, $result['token']);
-            }
-
             return [$type, $result];
         });
+
+        if ($result['booking']->status !== Booking::STATUS_HELD) {
+            $this->announce($result['booking'], $type, $result['token']);
+        }
 
         $result['checkout_url'] = null;
         if ($result['booking']->status === Booking::STATUS_HELD) {
             try {
-                $result['checkout_url'] = PaymentsBridge::start($type, $result['booking'], $this->manageUrl($result['token']));
+                $result['checkout_url'] = PaymentsBridge::start($type, $result['booking'], $this->checkoutReturnUrl($type, $result['token']));
             } catch (CheckoutRefusedException $e) {
                 $this->releaseHold($result['booking']->external_id, 'checkout_refused');
 
@@ -257,7 +257,7 @@ class BookingService
             $this->markRefundDue($booking);
             $this->close($booking, Booking::STATUS_CANCELLED, $now);
             BookingCancelled::dispatch($booking, byGuest: true);
-            $this->notifyCancellation($booking, $type, byGuest: true);
+            $this->notifyCancellation($booking, $type);
         });
     }
 
@@ -340,8 +340,10 @@ class BookingService
     public function canManage(Booking $booking, ?CarbonImmutable $now = null, bool $forCancellation = false): bool
     {
         $hours = $this->managementCutoffHours($booking, $forCancellation);
+        $now ??= CarbonImmutable::now();
 
-        return $hours !== null && $booking->scheduled_at?->subHours($hours) > ($now ?? CarbonImmutable::now());
+        return $hours !== null && $booking->scheduled_at?->subHours($hours) > $now
+            && ($forCancellation || ! $this->missesCoachingMoveDeadline($booking, $now));
     }
 
     public function managementCutoffHours(Booking $booking, bool $forCancellation = false): ?int
@@ -352,7 +354,16 @@ class BookingService
             return null;
         }
 
-        return $forCancellation && CoachingBridge::enabled($type) ? 0 : $type->cancel_cutoff_hours;
+        return $forCancellation && CoachingBridge::noticeHours($type, $booking) !== null ? 0 : $type->cancel_cutoff_hours;
+    }
+
+    public function missesCoachingMoveDeadline(Booking $booking, ?CarbonImmutable $now = null): bool
+    {
+        $type = $booking->eventType;
+        $noticeHours = $type === null ? null : CoachingBridge::noticeHours($type, $booking);
+
+        return $noticeHours !== null && $booking->scheduled_at !== null
+            && $booking->scheduled_at->subHours(max($type->cancel_cutoff_hours, $noticeHours)) < ($now ?? CarbonImmutable::now());
     }
 
     private function decide(Booking $b, bool $confirm): void
@@ -458,15 +469,14 @@ class BookingService
         });
     }
 
-    private function notifyCancellation(Booking $booking, EventType $type, bool $tellGuestAboutRefund = false, bool $byGuest = false): void
+    private function notifyCancellation(Booking $booking, EventType $type, bool $tellGuestAboutRefund = false): void
     {
-        $this->afterCommitForBrand($booking, function () use ($booking, $type, $tellGuestAboutRefund, $byGuest): void {
+        $this->afterCommitForBrand($booking, function () use ($booking, $type, $tellGuestAboutRefund): void {
             $host = $this->hostEmail();
             $mailer = app(BookingMailer::class);
             if ($booking->email !== null) {
                 $mailer->queue($booking, $booking->email, new BookingCancelledMail(
                     $booking, $type, $host,
-                    coachingNoticeHours: $byGuest ? CoachingBridge::noticeHours($type) : null,
                     guestRefundDue: ($tellGuestAboutRefund || $booking->status === Booking::STATUS_REJECTED) && (bool) ($booking->meta['refund_due'] ?? false),
                 ));
             }
@@ -489,6 +499,14 @@ class BookingService
 
             $callback();
         });
+    }
+
+    /** The payer's browser returns here. For coaching the manage link would open the booked student's credit to whoever typed the email, so it goes by mail only. */
+    private function checkoutReturnUrl(EventType $type, string $token): string
+    {
+        return CoachingBridge::enabled($type)
+            ? route('statamic-booking.native.booked')
+            : $this->manageUrl($token);
     }
 
     private function manageUrl(string $token): string

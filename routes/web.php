@@ -44,6 +44,7 @@ Route::prefix('/!/statamic-booking/native')
     ->group(function (): void {
         Route::get('{type}/slots', 'slots')->name('slots');
         Route::post('{type}/book', 'book')->name('book');
+        Route::get('booked', 'booked')->name('booked');
         Route::get('manage/{token}', 'manage')->where('token', '[A-Za-z0-9]{40}')->name('manage');
         Route::get('manage/{token}/cancel', 'confirmCancellation')->where('token', '[A-Za-z0-9]{40}')->name('confirm-cancellation');
         Route::post('manage/{token}/cancel', 'cancel')->where('token', '[A-Za-z0-9]{40}')->name('cancel');

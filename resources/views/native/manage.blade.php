@@ -43,7 +43,10 @@
         <p><a href="{{ route('statamic-booking.native.manage', ['token' => $token]) }}">{{ __('statamic-booking::native.back_to_manage') }}</a></p>
     @elseif ($canCancel || $canManage)
         @if ($canCancel)
-            @if ($coachingNoticeHours !== null)
+            @if ($coachingMoveClosed)
+                <p>{{ __('statamic-booking::native.'.($coachingCreditForfeited ? 'coaching_move_closed_forfeit' : 'coaching_move_closed')) }}</p>
+            @endif
+            @if ($coachingNoticeHours !== null && ! $coachingCreditForfeited)
                 <p>{{ __('statamic-booking::native.coaching_cancellation', ['hours' => $coachingNoticeHours]) }}</p>
             @endif
             <p><a href="{{ route('statamic-booking.native.confirm-cancellation', ['token' => $token]) }}">{{ __('statamic-booking::native.cancel') }}</a></p>

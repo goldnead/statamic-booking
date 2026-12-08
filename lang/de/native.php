@@ -3,6 +3,11 @@
 return [
     'no_coaching_credit' => 'Für diesen Termin und diese E-Mail-Adresse ist kein Coaching-Guthaben verfügbar.',
     'coaching_cancellation' => 'Bei einer Absage weniger als :hours Stunden vor dem Termin verfällt eine dafür reservierte Coaching-Einheit.',
+    'booking_unavailable' => 'Die Buchung ist gerade nicht möglich.',
+    'coaching_move_closed' => 'Dieser Termin kann nicht mehr verschoben werden.',
+    'coaching_move_closed_forfeit' => 'Dieser Termin kann nicht mehr verschoben werden. Bei einer Absage verfällt die reservierte Coaching-Einheit.',
+    'coaching_credit_released' => 'Die reservierte Coaching-Einheit wurde zurückgegeben.',
+    'coaching_credit_consumed' => 'Die reservierte Coaching-Einheit ist verfallen.',
     'coaching_failed' => 'Die Buchung wurde gespeichert, aber die Coaching-Sitzung konnte nicht synchronisiert werden.',
     'status_held' => 'Zahlung wird bestätigt',
     'payment_pending' => 'Deine Zahlung wird gerade bestätigt. Diese Seite aktualisiert sich in ein paar Sekunden.',
@@ -62,4 +67,5 @@ return [
     'picker_validation' => 'Bitte prüfe die markierten Felder.',
     'picker_timezone' => 'Zeitzone',
     'picker_choose' => 'Bitte auswählen',
+    'picker_check_email' => 'Gebucht. Den Link zum Verwalten schicken wir dir per E-Mail.',
 ];

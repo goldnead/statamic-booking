@@ -1,5 +1,4 @@
 const headers = { Accept: 'application/json' };
-
 for (const form of document.querySelectorAll('[data-booking-picker]')) {
   const data = form.dataset;
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || form.elements.timezone.value;
@@ -17,17 +16,14 @@ for (const form of document.querySelectorAll('[data-booking-picker]')) {
   const days = +data.days;
   let from = data.first;
   let to = data.last;
+  let booked;
 
   function move(date, offset) {
-    return new Date(Date.parse(date) + offset * 86400000).toISOString().slice(0, 10);
+    return new Date(Date.parse(date) + offset * 864e5).toISOString().slice(0, 10);
   }
-
   function element(tag, text) {
-    const node = document.createElement(tag);
-    node.textContent = text;
-    return node;
+    return Object.assign(document.createElement(tag), { textContent: text });
   }
-
   function render(starts, selected) {
     const groups = new Map();
     for (const start of starts) {
@@ -42,11 +38,7 @@ for (const form of document.querySelectorAll('[data-booking-picker]')) {
       }
       const option = document.createElement('label');
       const input = document.createElement('input');
-      input.type = 'radio';
-      input.name = 'start';
-      input.value = start;
-      input.required = true;
-      input.checked = start === selected;
+      Object.assign(input, { type: 'radio', name: 'start', value: start, required: true, checked: start === selected });
       input.setAttribute('aria-describedby', errors[0].id);
       option.append(input, element('span', time(date)));
       groups.get(label).grid.append(option);
@@ -56,7 +48,6 @@ for (const form of document.querySelectorAll('[data-booking-picker]')) {
       buttons.forEach(day => day.setAttribute('aria-pressed', String(day === button)));
       list.replaceChildren(group);
     }
-
     for (const [label, { group }] of groups) {
       const button = element('button', label);
       button.setAttribute('aria-pressed', 'false');
@@ -67,19 +58,17 @@ for (const form of document.querySelectorAll('[data-booking-picker]')) {
     }
     dates.replaceChildren(...buttons);
     dates.hidden = !buttons.length;
-    if (!buttons.length) list.replaceChildren(element('p', from === data.first ? data.empty : data.emptyPage));
+    if (dates.hidden) list.replaceChildren(element('p', from === data.first ? data.empty : data.emptyPage));
   }
-
   function controls(busy) {
     previous.disabled = busy || from <= data.first;
     next.disabled = busy || to >= data.limit;
     submit.disabled = busy || !list.querySelector('input');
     range.textContent = `${shortDay(Date.parse(from))} – ${shortDay(Date.parse(to))}`;
   }
-
   async function load(first, message = '') {
     const last = move(first, days - 1);
-    const url = data.slots + '?from=' + first + '&to=' + last;
+    const url = `${data.slots}?from=${first}&to=${last}`;
     controls(true);
     status.textContent = message || data.loading;
     try {
@@ -97,29 +86,25 @@ for (const form of document.querySelectorAll('[data-booking-picker]')) {
     }
   }
 
-  const initial = [...list.querySelectorAll('[name=start]')];
-  render(initial.map(input => input.value), list.querySelector(':checked')?.value);
+  render([...list.querySelectorAll('[name=start]')].map(input => input.value), list.querySelector(':checked')?.value);
   form.elements.timezone.value = zone;
   form.querySelector('[data-zone]').textContent = zone;
   navigation.hidden = false;
   controls(false);
-
   for (const [button, step] of [[previous, -days], [next, days]]) {
     button.addEventListener('click', async () => {
       await load(move(from, step));
       (button.disabled ? (step < 0 ? next : previous) : button).focus();
     });
   }
-
-  form.addEventListener('submit', async (event) => {
+  form.addEventListener('submit', async event => {
     event.preventDefault();
     if (submit.disabled) return;
     const body = new FormData(form);
     controls(true);
     for (const error of errors) error.hidden = true;
-    form.querySelectorAll('[aria-invalid]').forEach(field => field.removeAttribute('aria-invalid'));
+    for (const field of form.querySelectorAll('[aria-invalid]')) field.removeAttribute('aria-invalid');
     status.textContent = data.loading;
-
     try {
       const response = await fetch(form.action, { method: 'POST', headers, body });
       if (response.status === 409) {
@@ -127,32 +112,29 @@ for (const form of document.querySelectorAll('[data-booking-picker]')) {
         (list.querySelector('input') || (!next.disabled ? next : previous)).focus();
         return;
       }
-
       const result = await response.json();
       if (response.status === 422) {
-        let firstInvalid;
         for (const error of errors) {
           const message = result.errors?.[error.dataset.fieldError]?.[0];
           if (!message) continue;
           error.textContent = message;
           error.hidden = false;
-          for (const field of form.querySelectorAll('[aria-describedby="' + error.id + '"]')) {
-            field.setAttribute('aria-invalid', 'true');
-            firstInvalid ??= field;
-          }
+          for (const field of form.querySelectorAll('[aria-describedby="' + error.id + '"]')) field.setAttribute('aria-invalid', 'true');
         }
+        const firstInvalid = form.querySelector('[aria-invalid]');
         status.textContent = firstInvalid ? data.validation : result.message || data.error;
         firstInvalid?.focus();
         return;
       }
-
+      if (!response.ok) throw new Error();
       const url = result.checkout_url || result.manage_url;
-      if (!response.ok || !url) throw new Error();
-      location.assign(url);
+      if (url) return location.assign(url);
+      status.textContent = data.checkEmail;
+      for (const field of form.elements) field.disabled = booked = true;
     } catch {
       status.textContent = data.error;
     } finally {
-      controls(false);
+      if (!booked) controls(false);
     }
   });
 }

@@ -13,6 +13,7 @@ use Goldnead\StatamicBooking\Native\BookingService;
 use Goldnead\StatamicBooking\Native\CancelNotAllowedException;
 use Goldnead\StatamicBooking\Native\CheckoutFailedException;
 use Goldnead\StatamicBooking\Native\CheckoutRefusedException;
+use Goldnead\StatamicBooking\Native\CoachingCreditCheckFailedException;
 use Goldnead\StatamicBooking\Native\NoCoachingCreditException;
 use Goldnead\StatamicBooking\Native\SlotTakenException;
 use Illuminate\Http\JsonResponse;
@@ -75,6 +76,12 @@ class BookingController
             return $this->conflict($request, 'slot_taken');
         } catch (NoCoachingCreditException) {
             throw ValidationException::withMessages(['email' => __('statamic-booking::native.no_coaching_credit')]);
+        } catch (CoachingCreditCheckFailedException) {
+            $message = __('statamic-booking::native.booking_unavailable');
+
+            return $request->expectsJson()
+                ? response()->json(['message' => $message], 503)
+                : back()->withInput()->withErrors(['start' => $message]);
         } catch (CheckoutRefusedException $e) {
             throw ValidationException::withMessages(['start' => $e->getMessage()]);
         } catch (CheckoutFailedException $e) {
@@ -92,7 +99,21 @@ class BookingController
                 : redirect()->away($result['checkout_url']);
         }
 
+        // A coaching booking reserves a unit of whoever owns the typed email address. The
+        // link only goes to that address by mail, never back to the browser that booked.
+        if (CoachingBridge::enabled($event)) {
+            return $request->expectsJson()
+                ? response()->json(['status' => $result['booking']->status, 'manage_url' => null, 'check_email' => true])->header('Cache-Control', 'no-store')
+                : back()->with('statamic-booking.check_email', $event->handle);
+        }
+
         return $this->bookingResponse($request, $result['booking'], $result['token']);
+    }
+
+    public function booked(): Response
+    {
+        return response()->view('statamic-booking::native.booked')
+            ->header('Cache-Control', 'no-store')->header('Referrer-Policy', 'no-referrer');
     }
 
     public function manage(Request $request, string $token): Response|RedirectResponse
@@ -121,7 +142,9 @@ class BookingController
         $contactEmail = trim((string) config('statamic-booking.native.contact_email'))
             ?: trim((string) config('statamic-booking.native.host_email'));
         $css = PickerAssetController::url('picker.css');
-        $coachingNoticeHours = $type === null ? null : CoachingBridge::noticeHours($type);
+        $coachingNoticeHours = $type === null ? null : CoachingBridge::noticeHours($type, $booking);
+        $coachingMoveClosed = $canCancel && $this->bookings->missesCoachingMoveDeadline($booking);
+        $coachingCreditForfeited = $this->coachingCreditForfeited($booking);
         $showSlots = ! $confirmingCancellation && $canManage && $type->active && $type->price_cents === null && ! isset($booking->meta['payment_id']) && $request->boolean('reschedule');
         $slots = [];
 
@@ -134,7 +157,7 @@ class BookingController
         }
 
         return response()->view('statamic-booking::native.manage', compact(
-            'booking', 'type', 'timezone', 'token', 'canManage', 'canCancel', 'coachingNoticeHours', 'showSlots', 'slots',
+            'booking', 'type', 'timezone', 'token', 'canManage', 'canCancel', 'coachingNoticeHours', 'coachingMoveClosed', 'coachingCreditForfeited', 'showSlots', 'slots',
             'confirmingCancellation', 'cancellationHours', 'contactEmail', 'css',
         ))->header('Cache-Control', 'no-store')->header('Referrer-Policy', 'no-referrer');
     }
@@ -164,10 +187,26 @@ class BookingController
         } catch (SlotTakenException) {
             return $this->conflict($request, 'slot_taken', $token);
         } catch (CancelNotAllowedException) {
-            return $this->conflict($request, 'closed', $token);
+            $booking->refresh();
+            $key = 'closed';
+            if ($this->bookings->canCancel($booking) && $this->bookings->missesCoachingMoveDeadline($booking)) {
+                $key = $this->coachingCreditForfeited($booking) ? 'coaching_move_closed_forfeit' : 'coaching_move_closed';
+            }
+
+            return $this->conflict($request, $key, $token);
         }
 
         return $this->bookingResponse($request, $result['booking'], $result['token']);
+    }
+
+    private function coachingCreditForfeited(Booking $booking): bool
+    {
+        $type = $booking->eventType;
+        $hours = $type === null ? null : CoachingBridge::noticeHours($type, $booking);
+
+        return $hours !== null
+            && ($booking->meta['coaching']['has_reserved_credit'] ?? false)
+            && $booking->scheduled_at?->subHours($hours) < CarbonImmutable::now();
     }
 
     private function activeType(string $handle): EventType

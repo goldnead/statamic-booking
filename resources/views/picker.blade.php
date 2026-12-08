@@ -13,8 +13,12 @@
     data-limit="{{ $limit->toDateString() }}" data-days="{{ $days }}"
     data-empty="{{ $t('empty', ['days' => $days]) }}" data-empty-page="{{ $t('empty_page') }}"
     data-loading="{{ $t('loading') }}" data-error="{{ $t('error') }}"
-    data-conflict="{{ $t('conflict') }}" data-validation="{{ $t('validation') }}">
+    data-conflict="{{ $t('conflict') }}" data-validation="{{ $t('validation') }}"
+    data-check-email="{{ $t('check_email') }}">
     @csrf
+    @if (session('statamic-booking.check_email') === $event->handle)
+        <p role="status">{{ $t('check_email') }}</p>
+    @endif
     <input type="hidden" name="_booking_type" value="{{ $event->handle }}">
     <input type="hidden" name="timezone" value="{{ $timezone }}">
     <label class="booking-picker__trap" aria-hidden="true">
