@@ -16,6 +16,7 @@ use Goldnead\StatamicBooking\Native\CheckoutRefusedException;
 use Goldnead\StatamicBooking\Native\CoachingCreditCheckFailedException;
 use Goldnead\StatamicBooking\Native\NoCoachingCreditException;
 use Goldnead\StatamicBooking\Native\SlotTakenException;
+use Goldnead\StatamicBooking\Native\TooManyOpenBookingsException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -74,6 +75,8 @@ class BookingController
             );
         } catch (SlotTakenException) {
             return $this->conflict($request, 'slot_taken');
+        } catch (TooManyOpenBookingsException) {
+            throw ValidationException::withMessages(['email' => __('statamic-booking::native.booking_limit')]);
         } catch (NoCoachingCreditException) {
             throw ValidationException::withMessages(['email' => __('statamic-booking::native.no_coaching_credit')]);
         } catch (CoachingCreditCheckFailedException) {

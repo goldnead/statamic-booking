@@ -68,4 +68,8 @@ return [
     'picker_timezone' => 'Time zone',
     'picker_choose' => 'Choose an option',
     'picker_check_email' => 'Booked. We\'ve emailed you the link to manage your appointment.',
+    'reminders_summary' => ':due due, :sent sent, :failed failed',
+    'holds_summary' => ':released released, :failed failed',
+    'payment_conflict' => 'Double booked, please move one of the appointments. Payment arrived after the hold expired and the slot had been taken in the meantime.',
+    'booking_limit' => 'No further booking is possible for this email address right now. Please get in touch directly.',
 ];

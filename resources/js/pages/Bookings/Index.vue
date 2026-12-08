@@ -82,7 +82,10 @@ const statusColor = (status) => ({
             </template>
 
             <template #cell-status="{ row }">
-                <Badge pill :color="statusColor(row.status)" :text="row.status_label" />
+                <div class="flex flex-wrap items-center gap-1">
+                    <Badge pill :color="statusColor(row.status)" :text="row.status_label" />
+                    <Badge v-if="row.conflict_label" pill color="red" :text="row.conflict_label" />
+                </div>
             </template>
 
             <template #cell-duration_minutes="{ row }">

@@ -11,6 +11,8 @@ class HostNotificationMail extends BookingMail
 
     private int|string|null $duplicatePaymentId = null;
 
+    private bool $doubleBooked = false;
+
     private bool $coachingFailed = false;
 
     public ?string $notice = null;
@@ -21,6 +23,7 @@ class HostNotificationMail extends BookingMail
         $this->duplicatePaymentId = $duplicatePaymentId;
         $this->coachingFailed = in_array($booking->meta['coaching']['outcome'] ?? null, ['rejected', 'error'], true);
         $this->pastPayment = ($booking->meta['conflict'] ?? null) === 'past';
+        $this->doubleBooked = ($booking->meta['conflict'] ?? null) === true;
     }
 
     public function build(): self
@@ -28,6 +31,7 @@ class HostNotificationMail extends BookingMail
         $this->notice = match (true) {
             $this->duplicatePaymentId !== null => __('statamic-booking::native.duplicate_payment', ['payment_id' => $this->duplicatePaymentId]),
             $this->pastPayment => __('statamic-booking::native.payment_past'),
+            $this->doubleBooked => __('statamic-booking::native.payment_conflict'),
             default => null,
         };
 

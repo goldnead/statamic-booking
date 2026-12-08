@@ -15,8 +15,8 @@ class GuestValidation
     public static function validate(EventType $type, array $guest): array
     {
         $rules = [
-            'name' => ['required', 'string', 'max:255'],
-            'email' => ['required', 'string', 'email', 'max:255'],
+            'name' => ['required', 'string', 'max:200'],
+            'email' => ['required', 'string', 'email', 'max:254'],
             'timezone' => ['nullable', 'timezone:all'],
             'answers' => ['nullable', 'array'],
         ];
@@ -33,10 +33,11 @@ class GuestValidation
             $rules[$field] = [
                 ($question['required'] ?? false) ? 'required' : 'nullable',
                 ...match ($question['type']) {
-                    'email' => ['string', 'email'],
+                    'email' => ['string', 'email', 'max:254'],
                     'select' => ['string', Rule::in($question['options'] ?? [])],
                     'checkbox' => [($question['required'] ?? false) ? 'accepted' : 'boolean'],
-                    default => ['string'],
+                    'textarea' => ['string', 'max:5000'],
+                    default => ['string', 'max:2000'],
                 },
             ];
             $labels[$field] = $question['label'];

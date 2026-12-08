@@ -46,4 +46,6 @@ return [
     'metric_breakdown_endpoint' => 'Endpunkt',
     'metric_no_status' => 'Ohne Status',
     'metric_no_endpoint' => 'Ohne Endpunkt',
+    'conflict_double' => 'Doppelt belegt',
+    'conflict_past' => 'Zahlung nach dem Termin',
 ];

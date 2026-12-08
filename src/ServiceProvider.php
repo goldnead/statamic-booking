@@ -119,6 +119,13 @@ class ServiceProvider extends AddonServiceProvider
             (int) config('statamic-booking.rate_limit', 60)
         )->by($request->ip()));
 
+        // Writing endpoints of the public form get a tighter bucket of their own,
+        // so a script that hammers book or reschedule is stopped long before the
+        // general limit above, and browsing slots never eats into it.
+        RateLimiter::for('statamic-booking-book', fn ($request) => Limit::perMinute(
+            max(1, (int) config('statamic-booking.native.throttle.book_per_minute', 10))
+        )->by($request->ip()));
+
         // Unlike an optional feature, the table is the addon. There is nothing
         // this package does without it, so the migrations load unconditionally
         // and `php artisan migrate` is part of installing it.

@@ -13,8 +13,10 @@ class ReleaseHoldsCommand extends Command
 
     public function handle(BookingService $bookings): int
     {
-        $bookings->releaseExpiredHolds();
+        ['released' => $released, 'failed' => $failed] = $bookings->releaseExpiredHolds();
 
-        return self::SUCCESS;
+        $this->line(__('statamic-booking::native.holds_summary', ['released' => $released, 'failed' => $failed]));
+
+        return $failed > 0 ? self::FAILURE : self::SUCCESS;
     }
 }

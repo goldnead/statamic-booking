@@ -46,4 +46,6 @@ return [
     'metric_breakdown_endpoint' => 'Endpoint',
     'metric_no_status' => 'No status',
     'metric_no_endpoint' => 'No endpoint',
+    'conflict_double' => 'Double booked',
+    'conflict_past' => 'Paid after the appointment',
 ];

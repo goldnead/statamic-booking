@@ -62,6 +62,14 @@ class AvailabilityController extends CpController
     {
         $this->authorize('manage booking setup');
 
+        // Before the publish form: its date rule throws a TypeError on a value
+        // that is not a string, which is a 500 for what is only bad input.
+        $request->validate([
+            'blocks' => ['nullable', 'array'],
+            'blocks.*.from' => ['required', 'string', 'date'],
+            'blocks.*.to' => ['required', 'string', 'date'],
+        ]);
+
         $input = $request->only('timezone', 'weekly', 'overrides', 'blocks');
         foreach ((array) ($input['overrides'] ?? []) as $index => $row) {
             if (is_array($row) && in_array($row['whole_day_blocked'] ?? false, [true, 1, '1'], true)) {
@@ -92,6 +100,7 @@ class AvailabilityController extends CpController
 
         $blocks = [];
         foreach ($values['blocks'] ?? [] as $index => $row) {
+            // Both values passed `date` above, so what is left is `to` after `from`.
             $start = CarbonImmutable::parse($row['from']);
             $end = CarbonImmutable::parse($row['to']);
             if ($end <= $start) {

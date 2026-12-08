@@ -68,4 +68,8 @@ return [
     'picker_timezone' => 'Zeitzone',
     'picker_choose' => 'Bitte auswählen',
     'picker_check_email' => 'Gebucht. Den Link zum Verwalten schicken wir dir per E-Mail.',
+    'reminders_summary' => ':due fällig, :sent versendet, :failed Fehler',
+    'holds_summary' => ':released freigegeben, :failed Fehler',
+    'payment_conflict' => 'Doppelt belegt, bitte einen der Termine verschieben. Die Zahlung kam nach Ablauf der Reservierung, der Termin war inzwischen vergeben.',
+    'booking_limit' => 'Für diese E-Mail-Adresse ist gerade keine weitere Buchung möglich. Bitte melde dich direkt bei uns.',
 ];

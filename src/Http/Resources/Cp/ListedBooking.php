@@ -26,10 +26,25 @@ class ListedBooking extends JsonResource
             'duration_minutes' => $this->duration_minutes,
             'status' => $this->status,
             'status_label' => $this->statusLabel(),
+            'conflict_label' => $this->conflictLabel(),
             'name' => $this->name,
             'email' => $this->email,
             'created_at' => $this->created_at?->toIso8601String(),
         ];
+    }
+
+    /**
+     * A late payment that landed on a slot somebody else took (`true`) or on an
+     * appointment already in the past (`'past'`). The host has to act on either,
+     * so the row says so instead of looking like any other booking.
+     */
+    protected function conflictLabel(): ?string
+    {
+        return match ($this->meta['conflict'] ?? null) {
+            null, false => null,
+            'past' => __('statamic-booking::messages.conflict_past'),
+            default => __('statamic-booking::messages.conflict_double'),
+        };
     }
 
     /**

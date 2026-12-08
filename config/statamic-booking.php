@@ -51,6 +51,15 @@ return [
         'contact_email' => env('BOOKING_CONTACT_EMAIL'),
         'host_email' => env('BOOKING_HOST_EMAIL'),
         'hold_minutes' => 15,
+        // Brakes on the public booking form. `throttle.book_per_minute` is per
+        // IP and counts book and reschedule requests together, apart from the
+        // general `rate_limit` bucket. `max_open_per_email` caps the future
+        // own bookings (booked, requested, held, rescheduled) one address may
+        // hold at a time; 0 switches the cap off.
+        'throttle' => [
+            'book_per_minute' => 10,
+        ],
+        'max_open_per_email' => 3,
         'feeds' => [
             'allow_private_hosts' => false,
         ],
