@@ -43,7 +43,7 @@ class Booking extends Tags
         foreach (app(SlotFinder::class)->slots($event, $first, $last) as $slot) {
             $local = $slot['start']->setTimezone($timezone)->locale($locale);
             $slots[$local->toDateString()]['day'] = $local->isoFormat('LL');
-            $slots[$local->toDateString()]['times'][$slot['start']->toIso8601ZuluString()] = $local->isoFormat('LT z');
+            $slots[$local->toDateString()]['times'][$slot['start']->toIso8601ZuluString()] = $local->isoFormat('LT');
         }
 
         return view('statamic-booking::picker', compact(

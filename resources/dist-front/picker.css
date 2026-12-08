@@ -20,6 +20,10 @@
     display: block;
 }
 
+.booking-picker > div > label {
+    margin-block-end: .35rem;
+}
+
 .booking-picker fieldset {
     min-inline-size: 0;
     margin: 0 0 calc(var(--booking-gap, 1rem) / 2);

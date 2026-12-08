@@ -29,6 +29,8 @@ return [
     'back_to_manage' => 'Back to appointment',
     'cancel_deadline' => '{0} You can cancel until the appointment starts.|{1} You can cancel up to one hour before the appointment.|[2,*] You can cancel up to :hours hours before the appointment.',
     'contact' => 'For questions, email us.',
+    'contact_direct' => 'Please get in touch with us directly if you can\'t make it.',
+    'cancelled_guest' => 'Your appointment has been cancelled.',
     'picker_days' => 'Available days',
     'manage_date' => 'dddd, MMMM D, YYYY, h:mm A',
     'manage' => 'Manage appointment',

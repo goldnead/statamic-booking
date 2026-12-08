@@ -29,6 +29,8 @@ return [
     'back_to_manage' => 'Zurück zum Termin',
     'cancel_deadline' => '{0} Absagen ist bis zum Beginn des Termins möglich.|{1} Absagen ist bis eine Stunde vor dem Termin möglich.|[2,*] Absagen ist bis :hours Stunden vor dem Termin möglich.',
     'contact' => 'Bei Fragen erreichst du uns per E-Mail.',
+    'contact_direct' => 'Melde dich bitte direkt bei uns, wenn du den Termin nicht wahrnehmen kannst.',
+    'cancelled_guest' => 'Dein Termin ist abgesagt.',
     'picker_days' => 'Verfügbare Tage',
     'manage_date' => 'dddd, D. MMMM YYYY, HH:mm',
     'manage' => 'Termin verwalten',

@@ -5,8 +5,8 @@ for (const form of document.querySelectorAll('[data-booking-picker]')) {
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || form.elements.timezone.value;
   const format = options => new Intl.DateTimeFormat(form.lang, options).format;
   const day = format({ weekday: 'short', day: 'numeric', month: 'short', timeZone: zone });
-  const time = format({ hour: 'numeric', minute: '2-digit', timeZoneName: 'short', timeZone: zone });
-  const calendar = format({ dateStyle: 'medium', timeZone: 'UTC' });
+  const time = format({ hour: 'numeric', minute: '2-digit', timeZone: zone });
+  const shortDay = format({ day: 'numeric', month: 'short', timeZone: 'UTC' });
   const list = form.querySelector('[data-slot-list]');
   const dates = form.querySelector('[data-day-list]');
   const status = form.querySelector('[data-status]');
@@ -74,7 +74,7 @@ for (const form of document.querySelectorAll('[data-booking-picker]')) {
     previous.disabled = busy || from <= data.first;
     next.disabled = busy || to >= data.limit;
     submit.disabled = busy || !list.querySelector('input');
-    range.textContent = `${calendar(Date.parse(from))} – ${calendar(Date.parse(to))}`;
+    range.textContent = `${shortDay(Date.parse(from))} – ${shortDay(Date.parse(to))}`;
   }
 
   async function load(first, message = '') {

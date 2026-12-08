@@ -238,6 +238,38 @@ class NativeBookingTest extends TestCase
             ->assertDontSee('mailto:');
     }
 
+    public function test_manage_asks_guests_without_a_contact_address_to_reach_out_directly(): void
+    {
+        Mail::fake();
+        app()->setLocale('de');
+        $start = $this->start();
+        $result = $this->service->book($this->type, $start, self::GUEST);
+        $url = self::PREFIX.'manage/'.$result['token'];
+        $this->travelTo($start->subDay());
+
+        config(['statamic-booking.native.contact_email' => null, 'statamic-booking.native.host_email' => null]);
+        $this->get($url)->assertOk()
+            ->assertSee('Absagen ist bis 24 Stunden vor dem Termin möglich.')
+            ->assertSee('Melde dich bitte direkt bei uns, wenn du den Termin nicht wahrnehmen kannst.')
+            ->assertDontSee('mailto:');
+
+        config(['statamic-booking.native.contact_email' => 'contact@example.com']);
+        $this->get($url)->assertOk()->assertDontSee('Melde dich bitte direkt bei uns');
+    }
+
+    public function test_manage_confirms_a_cancelled_appointment_in_the_guest_locale(): void
+    {
+        Mail::fake();
+        $result = $this->service->book($this->type, $this->start('2026-12-14T08:00:00Z'), self::GUEST);
+        $url = self::PREFIX.'manage/'.$result['token'];
+        $this->post($url.'/cancel')->assertRedirect($url);
+
+        app()->setLocale('de');
+        $this->get($url)->assertOk()->assertSee('Abgesagt')->assertSee('Dein Termin ist abgesagt.')->assertDontSee('Absagen ist bis');
+        app()->setLocale('en');
+        $this->get($url)->assertOk()->assertSee('Your appointment has been cancelled.');
+    }
+
     public function test_exact_cutoff_blocks_cancellation(): void
     {
         Mail::fake();

@@ -19,6 +19,9 @@
         <p><time datetime="{{ $booking->scheduled_at->toIso8601String() }}">{{ $formatDate($booking->scheduled_at) }}</time></p>
     @endif
     <p><strong>{{ __('statamic-booking::native.status_label') }}</strong> {{ __('statamic-booking::native.status_'.($booking->isExpiredHold() ? 'expired' : $booking->status)) }}</p>
+    @if ($booking->status === \Goldnead\StatamicBooking\Models\Booking::STATUS_CANCELLED)
+        <p>{{ __('statamic-booking::native.cancelled_guest') }}</p>
+    @endif
 
     @foreach ($errors->all() as $error)
         <p role="alert">{{ $error }}</p>
@@ -69,6 +72,8 @@
         <p>{{ trans_choice('statamic-booking::native.cancel_deadline', $cancellationHours, ['hours' => $cancellationHours]) }}</p>
         @if ($contactEmail !== '')
             <p>{{ __('statamic-booking::native.contact') }} <a href="mailto:{{ $contactEmail }}">{{ $contactEmail }}</a></p>
+        @else
+            <p>{{ __('statamic-booking::native.contact_direct') }}</p>
         @endif
     @elseif ($booking->status !== \Goldnead\StatamicBooking\Models\Booking::STATUS_CANCELLED)
         <p>{{ __('statamic-booking::native.closed') }}</p>
