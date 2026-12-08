@@ -11,6 +11,7 @@ use Goldnead\StatamicBooking\Events\BookingMade;
 use Goldnead\StatamicBooking\Events\BookingRequested;
 use Goldnead\StatamicBooking\Events\BookingRescheduled;
 use Goldnead\StatamicBooking\Integrations\BrandContext\BookingMailer;
+use Goldnead\StatamicBooking\Integrations\Coaching\CoachingBridge;
 use Goldnead\StatamicBooking\Integrations\Payments\PaymentsBridge;
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\EventType;
@@ -56,6 +57,7 @@ class BookingService
             }
 
             $guest = GuestValidation::validate($type, $guest);
+            CoachingBridge::requireCredit($type, $guest['email']);
             $result = $this->reserve($type, $startUtc, [
                 'name' => $guest['name'],
                 'email' => $guest['email'],
@@ -248,14 +250,14 @@ class BookingService
             $type = $booking->eventType;
             $now ??= CarbonImmutable::now();
 
-            if (! $this->canManage($booking, $now) || $type === null) {
+            if (! $this->canCancel($booking, $now) || $type === null) {
                 throw new CancelNotAllowedException;
             }
 
             $this->markRefundDue($booking);
             $this->close($booking, Booking::STATUS_CANCELLED, $now);
-            BookingCancelled::dispatch($booking, []);
-            $this->notifyCancellation($booking, $type);
+            BookingCancelled::dispatch($booking, byGuest: true);
+            $this->notifyCancellation($booking, $type, byGuest: true);
         });
     }
 
@@ -330,14 +332,21 @@ class BookingService
         return Booking::query()->where('token_hash', hash('sha256', $token))->first();
     }
 
-    public function canManage(Booking $booking, ?CarbonImmutable $now = null): bool
+    public function canCancel(Booking $booking, ?CarbonImmutable $now = null): bool
+    {
+        return $this->canManage($booking, $now, forCancellation: true);
+    }
+
+    public function canManage(Booking $booking, ?CarbonImmutable $now = null, bool $forCancellation = false): bool
     {
         $type = $booking->eventType;
 
         return $type !== null && $booking->cancelled_at === null
             && in_array($booking->status, [Booking::STATUS_BOOKED, Booking::STATUS_REQUESTED, Booking::STATUS_RESCHEDULED], true)
             && $booking->scheduled_at !== null
-            && $booking->scheduled_at->subHours($type->cancel_cutoff_hours) > ($now ?? CarbonImmutable::now());
+            && $booking->scheduled_at->subHours(
+                $forCancellation && CoachingBridge::enabled($type) ? 0 : $type->cancel_cutoff_hours,
+            ) > ($now ?? CarbonImmutable::now());
     }
 
     private function decide(Booking $b, bool $confirm): void
@@ -443,14 +452,15 @@ class BookingService
         });
     }
 
-    private function notifyCancellation(Booking $booking, EventType $type, bool $tellGuestAboutRefund = false): void
+    private function notifyCancellation(Booking $booking, EventType $type, bool $tellGuestAboutRefund = false, bool $byGuest = false): void
     {
-        $this->afterCommitForBrand($booking, function () use ($booking, $type, $tellGuestAboutRefund): void {
+        $this->afterCommitForBrand($booking, function () use ($booking, $type, $tellGuestAboutRefund, $byGuest): void {
             $host = $this->hostEmail();
             $mailer = app(BookingMailer::class);
             if ($booking->email !== null) {
                 $mailer->queue($booking, $booking->email, new BookingCancelledMail(
                     $booking, $type, $host,
+                    coachingNoticeHours: $byGuest ? CoachingBridge::noticeHours($type) : null,
                     guestRefundDue: ($tellGuestAboutRefund || $booking->status === Booking::STATUS_REJECTED) && (bool) ($booking->meta['refund_due'] ?? false),
                 ));
             }

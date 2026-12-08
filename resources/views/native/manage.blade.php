@@ -29,12 +29,17 @@
         <p>{{ __('statamic-booking::native.payment_pending') }}</p>
     @elseif ($booking->isExpiredHold())
         <p>{{ __('statamic-booking::native.payment_unsuccessful') }}</p>
-    @elseif ($canManage)
-        <form method="post" action="{{ route('statamic-booking.native.cancel', ['token' => $token]) }}">
-            @csrf
-            <button type="submit">{{ __('statamic-booking::native.cancel') }}</button>
-        </form>
-        @if ($type->active && $type->price_cents === null && ! isset($booking->meta['payment_id']))
+    @elseif ($canCancel || $canManage)
+        @if ($canCancel)
+            @if ($coachingNoticeHours !== null)
+                <p>{{ __('statamic-booking::native.coaching_cancellation', ['hours' => $coachingNoticeHours]) }}</p>
+            @endif
+            <form method="post" action="{{ route('statamic-booking.native.cancel', ['token' => $token]) }}">
+                @csrf
+                <button type="submit">{{ __('statamic-booking::native.cancel') }}</button>
+            </form>
+        @endif
+        @if ($canManage && $type->active && $type->price_cents === null && ! isset($booking->meta['payment_id']))
             <p><a href="{{ route('statamic-booking.native.manage', ['token' => $token, 'reschedule' => 1]) }}">{{ __('statamic-booking::native.reschedule') }}</a></p>
         @endif
         @if ($showSlots)

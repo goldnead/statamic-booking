@@ -8,6 +8,7 @@ use Goldnead\StatamicBooking\Commands\RefreshFeedsCommand;
 use Goldnead\StatamicBooking\Commands\ReleaseHoldsCommand;
 use Goldnead\StatamicBooking\Commands\SendRemindersCommand;
 use Goldnead\StatamicBooking\Http\Controllers\Cp\BookingsController;
+use Goldnead\StatamicBooking\Integrations\Coaching\CoachingBridge;
 use Goldnead\StatamicBooking\Integrations\EmailTemplates\BookingTemplates;
 use Goldnead\StatamicBooking\Integrations\Insights\CancellationRate;
 use Goldnead\StatamicBooking\Integrations\Insights\Cancelled;
@@ -105,6 +106,7 @@ class ServiceProvider extends AddonServiceProvider
         $this->bootUtility();
         $this->bootPermissions();
         $this->registerInsightsMetrics();
+        CoachingBridge::register();
         PaymentsBridge::register();
         LeadhubBridge::register();
         $this->app->booted(function (): void {
