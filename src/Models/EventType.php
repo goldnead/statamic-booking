@@ -15,6 +15,15 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property int|null $slot_interval_minutes
  * @property int|null $daily_limit
  * @property bool $active
+ * @property string $handle
+ * @property string $title
+ * @property string|null $description
+ * @property string $location_type
+ * @property string|null $location_value
+ * @property int|null $price_cents
+ * @property int $cancel_cutoff_hours
+ * @property bool $requires_confirmation
+ * @property list<array{handle: string, label: string, type: string, required?: bool, options?: list<string>}>|null $questions
  */
 class EventType extends Model
 {

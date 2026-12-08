@@ -4,6 +4,7 @@ namespace Goldnead\StatamicBooking\Models;
 
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Support\Carbon;
 
 /**
@@ -15,6 +16,9 @@ use Illuminate\Support\Carbon;
  * @property Carbon|null $scheduled_at
  * @property Carbon|null $cancelled_at
  * @property Carbon|null $created_at
+ * @property int|null $id
+ * @property string|null $token_hash
+ * @property-read EventType|null $eventType
  * @property int|null $event_type_id
  * @property string|null $timezone
  * @property int|null $duration_minutes
@@ -113,6 +117,12 @@ class Booking extends Model
     public function scopeForEndpoint(Builder $query, string $endpoint): Builder
     {
         return $query->where('endpoint', $endpoint);
+    }
+
+    /** @return BelongsTo<EventType, $this> */
+    public function eventType(): BelongsTo
+    {
+        return $this->belongsTo(EventType::class);
     }
 
     public function isCancelled(): bool

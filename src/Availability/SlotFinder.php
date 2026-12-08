@@ -17,7 +17,7 @@ class SlotFinder
     public function __construct(private readonly iterable $busySources = []) {}
 
     /** @return list<array{start: CarbonImmutable, end: CarbonImmutable}> */
-    public function slots(EventType $type, CarbonImmutable $fromDate, CarbonImmutable $toDate, ?CarbonImmutable $now = null): array
+    public function slots(EventType $type, CarbonImmutable $fromDate, CarbonImmutable $toDate, ?CarbonImmutable $now = null, ?Booking $ignore = null): array
     {
         $duration = $type->duration_minutes;
         $interval = $type->slot_interval_minutes ?? $duration;
@@ -48,7 +48,7 @@ class SlotFinder
 
         $from = $firstDay->utc()->subMinutes($type->buffer_before_minutes);
         $to = $lastDay->addDay()->utc()->addMinutes($type->buffer_after_minutes);
-        [$busy, $dailyCounts] = $this->bookingAvailability($type, $from, $to, $now);
+        [$busy, $dailyCounts] = $this->bookingAvailability($type, $from, $to, $now, $ignore);
         $busy = array_merge($busy, $this->otherBusyTimes($from, $to));
 
         $slots = [];
@@ -100,7 +100,7 @@ class SlotFinder
     /**
      * @return array{list<array{CarbonImmutable, CarbonImmutable}>, array<string, int>}
      */
-    private function bookingAvailability(EventType $type, CarbonImmutable $from, CarbonImmutable $to, CarbonImmutable $now): array
+    private function bookingAvailability(EventType $type, CarbonImmutable $from, CarbonImmutable $to, CarbonImmutable $now, ?Booking $ignore): array
     {
         $bookings = Booking::query()
             ->where('scheduled_at', '<', $this->databaseTime($to))
@@ -111,6 +111,10 @@ class SlotFinder
                             ->where('hold_expires_at', '>', $this->databaseTime($now));
                     });
             });
+
+        if ($ignore !== null) {
+            $bookings->whereKeyNot($ignore->getKey());
+        }
 
         $busy = [];
         $dailyCounts = [];

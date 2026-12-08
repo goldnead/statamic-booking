@@ -47,6 +47,10 @@ return [
 
     'table' => 'bookings',
 
+    'native' => [
+        'host_email' => env('BOOKING_HOST_EMAIL'),
+    ],
+
     /*
     |--------------------------------------------------------------------------
     | Signature

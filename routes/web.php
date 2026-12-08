@@ -1,7 +1,7 @@
 <?php
 
+use Goldnead\StatamicBooking\Http\Controllers\Native\BookingController;
 use Goldnead\StatamicBooking\Http\Controllers\WebhookController;
-use Illuminate\Foundation\Http\Middleware\VerifyCsrfToken;
 use Illuminate\Support\Facades\Route;
 
 /*
@@ -35,3 +35,15 @@ Route::post('/!/statamic-booking/{endpoint}', WebhookController::class)
     ])
     ->where('endpoint', '[A-Za-z0-9_-]+')
     ->name('statamic-booking.webhook');
+
+Route::prefix('/!/statamic-booking/native')
+    ->name('statamic-booking.native.')
+    ->middleware('throttle:statamic-booking')
+    ->controller(BookingController::class)
+    ->group(function (): void {
+        Route::get('{type}/slots', 'slots')->name('slots');
+        Route::post('{type}/book', 'book')->name('book');
+        Route::get('manage/{token}', 'manage')->where('token', '[A-Za-z0-9]{40}')->name('manage');
+        Route::post('manage/{token}/cancel', 'cancel')->where('token', '[A-Za-z0-9]{40}')->name('cancel');
+        Route::post('manage/{token}/reschedule', 'reschedule')->where('token', '[A-Za-z0-9]{40}')->name('reschedule');
+    });

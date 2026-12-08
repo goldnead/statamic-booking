@@ -1,0 +1,168 @@
+<?php
+
+namespace Goldnead\StatamicBooking\Http\Controllers\Native;
+
+use Carbon\CarbonImmutable;
+use Goldnead\StatamicBooking\Availability\SlotFinder;
+use Goldnead\StatamicBooking\Models\Booking;
+use Goldnead\StatamicBooking\Models\EventType;
+use Goldnead\StatamicBooking\Models\Schedule;
+use Goldnead\StatamicBooking\Native\BookingService;
+use Goldnead\StatamicBooking\Native\CancelNotAllowedException;
+use Goldnead\StatamicBooking\Native\SlotTakenException;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Illuminate\Validation\ValidationException;
+
+class BookingController
+{
+    public function __construct(private readonly BookingService $bookings, private readonly SlotFinder $slots) {}
+
+    public function slots(Request $request, string $type): JsonResponse
+    {
+        $request->headers->set('Accept', 'application/json');
+        $event = $this->activeType($type);
+        $dates = $request->validate([
+            'from' => ['required', 'date_format:Y-m-d'],
+            'to' => ['required', 'date_format:Y-m-d', 'after_or_equal:from'],
+        ]);
+        $timezone = Schedule::current()->timezone;
+        $from = CarbonImmutable::parse($dates['from'], $timezone);
+        $to = CarbonImmutable::parse($dates['to'], $timezone);
+
+        if ($to > $from->addDays(42)) {
+            throw ValidationException::withMessages(['to' => __('statamic-booking::native.date_range')]);
+        }
+
+        return response()->json([
+            'timezone' => $timezone,
+            'duration' => $event->duration_minutes,
+            'slots' => array_map(
+                fn (array $slot) => ['start' => $slot['start']->toIso8601ZuluString()],
+                $this->slots->slots($event, $from, $to),
+            ),
+        ]);
+    }
+
+    public function book(Request $request, string $type): JsonResponse|RedirectResponse
+    {
+        $event = $this->activeType($type);
+
+        if ($request->filled('website')) {
+            return $request->expectsJson()
+                ? response()->json(['status' => $event->requires_confirmation ? Booking::STATUS_REQUESTED : Booking::STATUS_BOOKED, 'manage_url' => null])
+                : back();
+        }
+
+        if ($event->price_cents !== null) {
+            throw ValidationException::withMessages(['start' => __('statamic-booking::native.paid')]);
+        }
+
+        try {
+            $result = $this->bookings->book(
+                $event,
+                $this->start($request),
+                $request->only(['name', 'email', 'timezone', 'answers']),
+            );
+        } catch (SlotTakenException) {
+            return $this->conflict($request, 'slot_taken');
+        }
+
+        return $this->bookingResponse($request, $result['booking'], $result['token']);
+    }
+
+    public function manage(Request $request, string $token): Response
+    {
+        $booking = $this->byToken($token);
+        $type = $booking->eventType;
+        $timezone = $booking->timezone ?? Schedule::current()->timezone;
+        $canManage = $type !== null && $this->bookings->canManage($booking);
+        $showSlots = $canManage && $type->active && $type->price_cents === null && $request->boolean('reschedule');
+        $slots = [];
+
+        if ($showSlots) {
+            $today = CarbonImmutable::now(Schedule::current()->timezone)->startOfDay();
+            $slots = array_filter(
+                $this->slots->slots($type, $today, $today->addDays(13), ignore: $booking),
+                fn (array $slot) => ! $slot['start']->equalTo($booking->scheduled_at),
+            );
+        }
+
+        return response()->view('statamic-booking::native.manage', compact(
+            'booking', 'type', 'timezone', 'token', 'canManage', 'showSlots', 'slots'
+        ))->header('Cache-Control', 'no-store')->header('Referrer-Policy', 'no-referrer');
+    }
+
+    public function cancel(Request $request, string $token): JsonResponse|RedirectResponse
+    {
+        $booking = $this->byToken($token);
+
+        try {
+            $this->bookings->cancel($booking);
+        } catch (CancelNotAllowedException) {
+            return $this->conflict($request, 'closed', $token);
+        }
+
+        return $this->bookingResponse($request, $booking->refresh(), $token);
+    }
+
+    public function reschedule(Request $request, string $token): JsonResponse|RedirectResponse
+    {
+        $booking = $this->byToken($token);
+        if ($booking->eventType?->price_cents !== null) {
+            throw ValidationException::withMessages(['start' => __('statamic-booking::native.paid')]);
+        }
+
+        try {
+            $result = $this->bookings->reschedule($booking, $this->start($request));
+        } catch (SlotTakenException) {
+            return $this->conflict($request, 'slot_taken', $token);
+        } catch (CancelNotAllowedException) {
+            return $this->conflict($request, 'closed', $token);
+        }
+
+        return $this->bookingResponse($request, $result['booking'], $result['token']);
+    }
+
+    private function activeType(string $handle): EventType
+    {
+        return EventType::query()->where('handle', $handle)->where('active', true)->firstOrFail();
+    }
+
+    private function byToken(string $token): Booking
+    {
+        return $this->bookings->findByToken($token) ?? abort(404);
+    }
+
+    private function start(Request $request): CarbonImmutable
+    {
+        $value = $request->validate([
+            'start' => ['bail', 'required', 'string', 'regex:/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|\+00:00)$/D', 'date'],
+        ])['start'];
+
+        return CarbonImmutable::parse($value)->utc();
+    }
+
+    private function bookingResponse(Request $request, Booking $booking, string $token): JsonResponse|RedirectResponse
+    {
+        $url = route('statamic-booking.native.manage', ['token' => $token]);
+
+        return $request->expectsJson()
+            ? response()->json(['status' => $booking->status, 'manage_url' => $url])->header('Cache-Control', 'no-store')
+            : redirect()->to($url);
+    }
+
+    private function conflict(Request $request, string $key, ?string $token = null): JsonResponse|RedirectResponse
+    {
+        $message = __('statamic-booking::native.'.$key);
+        if ($request->expectsJson()) {
+            return response()->json(['message' => $message], 409);
+        }
+
+        $redirect = $token === null ? back() : redirect()->route('statamic-booking.native.manage', ['token' => $token]);
+
+        return $redirect->withErrors(['start' => $message]);
+    }
+}

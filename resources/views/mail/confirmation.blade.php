@@ -1,0 +1,13 @@
+<x-mail::message>
+{{ __('statamic-booking::native.'.($bookingStatus === 'requested' ? 'requested' : 'confirmed'), ['title' => $title]) }}
+
+{{ $appointment }}
+
+@if ($manageUrl)
+<x-mail::button :url="$manageUrl">
+{{ __('statamic-booking::native.manage') }}
+</x-mail::button>
+@else
+{{ __('statamic-booking::native.use_original_link') }}
+@endif
+</x-mail::message>
