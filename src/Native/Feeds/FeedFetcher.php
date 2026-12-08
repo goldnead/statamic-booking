@@ -78,7 +78,7 @@ class FeedFetcher
             }
 
             if ($response->status() === 304) {
-                $feed->update(['fetched_at' => CarbonImmutable::now(), 'last_error' => null]);
+                $this->saveResult($feed, ['fetched_at' => CarbonImmutable::now(), 'last_error' => null]);
 
                 return;
             }
@@ -108,7 +108,7 @@ class FeedFetcher
                 $error = 'Calendar response exceeds 5 MB.';
             }
 
-            $feed->update(['last_error' => $error]);
+            $this->saveResult($feed, ['last_error' => $error]);
             $addresses = array_filter([$address, $url]);
             Log::warning('Booking calendar refresh failed.', [
                 'feed_id' => $feed->id,
@@ -118,13 +118,24 @@ class FeedFetcher
             return;
         }
 
-        $feed->update([
+        $this->saveResult($feed, [
             'busy' => $busy,
             'fetched_at' => CarbonImmutable::now(),
             'last_error' => null,
             'etag' => $this->validator($response, 'ETag'),
             'last_modified' => $this->validator($response, 'Last-Modified'),
         ]);
+    }
+
+    /** @param array<string, mixed> $values */
+    private function saveResult(Feed $feed, array $values): void
+    {
+        $updated = (clone $feed)->fill($values);
+
+        // A feed edited while this fetch was in flight must keep the new URL's state.
+        if (Feed::query()->whereKey($feed->id)->where('url', $feed->getRawOriginal('url'))->update($updated->getDirty())) {
+            $feed->refresh();
+        }
     }
 
     private function download(string $url, Feed $feed, ?int $deadline, string &$error): ?Response

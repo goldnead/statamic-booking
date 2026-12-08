@@ -4,6 +4,7 @@ namespace Goldnead\StatamicBooking\Http\Resources\Cp;
 
 use Goldnead\StatamicBooking\Models\Booking;
 use Illuminate\Http\Resources\Json\JsonResource;
+use Statamic\Facades\Action;
 
 /**
  * One row.
@@ -19,6 +20,7 @@ class ListedBooking extends JsonResource
     {
         return [
             'id' => $this->id,
+            'actions' => $this->resource->isNative() ? Action::for($this->resource) : [],
             'endpoint' => $this->endpoint,
             'scheduled_at' => $this->scheduled_at?->toIso8601String(),
             'duration_minutes' => $this->duration_minutes,

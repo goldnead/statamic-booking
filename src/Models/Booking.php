@@ -129,6 +129,11 @@ class Booking extends Model
         return $this->belongsTo(EventType::class);
     }
 
+    public function isNative(): bool
+    {
+        return $this->event_type_id !== null && str_starts_with($this->endpoint, 'native:');
+    }
+
     public function isCancelled(): bool
     {
         return $this->cancelled_at !== null;

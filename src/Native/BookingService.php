@@ -36,14 +36,17 @@ class BookingService
     public function book(EventType $type, CarbonImmutable $startUtc, array $guest, ?CarbonImmutable $now = null): array
     {
         $this->ensureFreeEvent($type);
-        $guest = GuestValidation::validate($type, $guest);
+        GuestValidation::validate($type, $guest);
         Schedule::current();
         if (Feed::query()->where('active', true)->exists()) {
             $this->feeds->refreshStale(60);
         }
 
         return DB::transaction(function () use ($type, $startUtc, $guest, $now): array {
-            $schedule = $this->lockSchedule();
+            $schedule = Schedule::lockCurrent();
+            $type = EventType::query()->find($type->id) ?? throw new SlotTakenException;
+            $this->ensureFreeEvent($type);
+            $guest = GuestValidation::validate($type, $guest);
             $result = $this->reserve($type, $startUtc, [
                 'name' => $guest['name'],
                 'email' => $guest['email'],
@@ -80,6 +83,23 @@ class BookingService
         });
     }
 
+    public function cancelByHost(Booking $b): void
+    {
+        DB::transaction(function () use ($b): void {
+            $booking = $this->lockBooking($b);
+            $type = $booking->eventType;
+
+            if ($type === null || ! $booking->isNative() || $booking->isCancelled()
+                || ! in_array($booking->status, [Booking::STATUS_BOOKED, Booking::STATUS_RESCHEDULED], true)) {
+                throw new CancelNotAllowedException;
+            }
+
+            $this->close($booking, Booking::STATUS_CANCELLED, CarbonImmutable::now());
+            BookingCancelled::dispatch($booking, []);
+            $this->notifyCancellation($booking, $type);
+        });
+    }
+
     /** @return array{booking: Booking, token: string} */
     public function reschedule(Booking $b, CarbonImmutable $newStartUtc, ?CarbonImmutable $now = null): array
     {
@@ -89,7 +109,7 @@ class BookingService
         }
 
         return DB::transaction(function () use ($b, $newStartUtc, $now): array {
-            $this->lockSchedule();
+            Schedule::lockCurrent();
             $booking = $this->lockBooking($b);
             $type = $booking->eventType;
             $now ??= CarbonImmutable::now();
@@ -162,18 +182,6 @@ class BookingService
             BookingCancelled::dispatch($booking, []);
             $this->notifyCancellation($booking, $type);
         });
-    }
-
-    private function lockSchedule(): Schedule
-    {
-        $query = Schedule::query()->whereKey(1);
-
-        // SQLite ignores FOR UPDATE. Acquire its write lock before reading slots.
-        if (DB::connection()->getDriverName() === 'sqlite') {
-            $query->toBase()->update(['id' => DB::raw('id')]);
-        }
-
-        return $query->lockForUpdate()->firstOrFail();
     }
 
     private function lockBooking(Booking $booking): Booking
