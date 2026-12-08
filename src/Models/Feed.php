@@ -3,6 +3,7 @@
 namespace Goldnead\StatamicBooking\Models;
 
 use Carbon\CarbonImmutable;
+use Goldnead\StatamicBooking\Casts\UtcDateTime;
 use Illuminate\Database\Eloquent\Model;
 
 /**
@@ -11,6 +12,7 @@ use Illuminate\Database\Eloquent\Model;
  * @property string $url
  * @property bool $active
  * @property list<array{string, string}>|null $busy
+ * @property CarbonImmutable|null $attempted_at
  * @property CarbonImmutable|null $fetched_at
  * @property string|null $last_error
  * @property string|null $etag
@@ -36,6 +38,7 @@ class Feed extends Model
             'active' => 'boolean',
             'busy' => 'array',
             'fetched_at' => 'immutable_datetime',
+            'attempted_at' => UtcDateTime::class,
         ];
     }
 }

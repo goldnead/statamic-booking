@@ -3,6 +3,7 @@
 return [
     'status_held' => 'Confirming payment',
     'payment_pending' => 'Your payment is being confirmed. This page will refresh in a few seconds.',
+    'status_expired' => 'Expired',
     'payment_unsuccessful' => 'The payment did not go through. The appointment is unbooked.',
     'checkout_failed' => 'We could not start the payment. Please try again in a moment.',
     'refund_guest' => 'You will get your money back.',
@@ -10,6 +11,10 @@ return [
     'duplicate_payment' => 'This booking was paid twice. Please refund the extra payment (:payment_id) in Payments.',
     'checkout_refused' => 'Checkout could not be started.',
     'refund_due' => 'Please refund the payment for this booking in Payments.',
+    'reminder_subject' => 'Reminder for your appointment :title',
+    'reminder_location' => 'Location: :location',
+    'reminder_join' => 'Join the appointment',
+    'reminder_manage' => 'To cancel or reschedule, use the link in your confirmation email.',
     'requested' => ':title was requested',
     'confirmed' => ':title was confirmed',
     'cancelled_mail' => ':title was cancelled',

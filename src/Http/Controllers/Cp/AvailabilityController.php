@@ -1,0 +1,164 @@
+<?php
+
+namespace Goldnead\StatamicBooking\Http\Controllers\Cp;
+
+use Carbon\CarbonImmutable;
+use DateTimeZone;
+use Goldnead\StatamicBooking\Casts\UtcDateTime;
+use Goldnead\StatamicBooking\Models\Block;
+use Goldnead\StatamicBooking\Models\Override;
+use Goldnead\StatamicBooking\Models\Schedule;
+use Goldnead\StatamicBooking\Support\Setup;
+use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+use Statamic\CP\PublishForm;
+use Statamic\Fields\Blueprint;
+use Statamic\Http\Controllers\CP\CpController;
+
+class AvailabilityController extends CpController
+{
+    private const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
+
+    public function index()
+    {
+        $title = __('statamic-booking::cp.availability');
+        if ($setup = Setup::guard($title, (new Schedule)->getTable(), (new Override)->getTable(), (new Block)->getTable())) {
+            return $setup;
+        }
+
+        $schedule = Schedule::query()->find(1) ?? new Schedule;
+        $now = CarbonImmutable::now($schedule->timezone);
+        $weekly = [];
+        foreach ($schedule->weekly ?? [] as $day => $ranges) {
+            foreach ($ranges as [$from, $to]) {
+                $weekly[] = compact('day', 'from', 'to');
+            }
+        }
+
+        $overrides = [];
+        foreach (Override::query()->where('date', '>=', $now->toDateString())->orderBy('date')->get() as $override) {
+            $date = $override->date->toDateString();
+            $note = $override->getAttribute('note');
+            foreach ($override->ranges ?: [[null, null]] as [$from, $to]) {
+                $overrides[] = compact('date', 'note', 'from', 'to') + ['available' => $from !== null];
+            }
+        }
+
+        $blocks = Block::query()->where('ends_at', '>', UtcDateTime::format($now))->orderBy('starts_at')->get()
+            ->map(fn (Block $block) => [
+                'from' => $block->starts_at->toIso8601String(),
+                'to' => $block->ends_at->toIso8601String(),
+                'note' => $block->getAttribute('note'),
+            ])->all();
+
+        return PublishForm::make($this->blueprint())->asConfig()->title($title)->submittingTo(cp_route('booking.availability'))
+            ->values(['timezone' => $schedule->timezone] + compact('weekly', 'overrides', 'blocks'));
+    }
+
+    public function update(Request $request): array
+    {
+        $values = PublishForm::make($this->blueprint())->submit($request->only('timezone', 'weekly', 'overrides', 'blocks'));
+        $weekly = [];
+        foreach ($values['weekly'] ?? [] as $index => $row) {
+            $weekly[$row['day']][] = $this->range($row, "weekly.$index");
+        }
+
+        $overrides = [];
+        foreach ($values['overrides'] ?? [] as $index => $row) {
+            $date = $row['date'];
+            $note = $row['note'] ?? null;
+            $range = $row['available'] ? $this->range($row, "overrides.$index") : [];
+            if (isset($overrides[$date]) && ($overrides[$date]['ranges'] === [] || $range === [] || $overrides[$date]['note'] !== $note)) {
+                throw ValidationException::withMessages(["overrides.$index.date" => __('statamic-booking::cp.override_conflict')]);
+            }
+
+            $overrides[$date] ??= ['date' => $date, 'ranges' => [], 'note' => $note];
+            if ($range !== []) {
+                $overrides[$date]['ranges'][] = $range;
+            }
+        }
+
+        $blocks = [];
+        foreach ($values['blocks'] ?? [] as $index => $row) {
+            $start = CarbonImmutable::parse($row['from']);
+            $end = CarbonImmutable::parse($row['to']);
+            if ($end <= $start) {
+                throw ValidationException::withMessages(["blocks.$index.to" => __('statamic-booking::cp.end_after_start')]);
+            }
+            $blocks[] = ['starts_at' => $start, 'ends_at' => $end, 'note' => $row['note'] ?? null];
+        }
+
+        Schedule::current();
+        DB::transaction(function () use ($values, $weekly, $overrides, $blocks): void {
+            $schedule = Schedule::lockCurrent();
+            $now = CarbonImmutable::now($schedule->timezone);
+            $today = $now->toDateString();
+            foreach ($overrides as $date => $override) {
+                if ($date < $today) {
+                    throw ValidationException::withMessages(['overrides' => __('statamic-booking::cp.past_override')]);
+                }
+            }
+
+            $schedule->update(['timezone' => $values['timezone'], 'weekly' => $weekly]);
+            Override::query()->where('date', '>=', $today)->delete();
+            Block::query()->where('ends_at', '>', UtcDateTime::format($now))->delete();
+            foreach ($overrides as $override) {
+                Override::query()->create($override);
+            }
+            foreach ($blocks as $block) {
+                if ($block['ends_at'] > $now) {
+                    Block::query()->create($block);
+                }
+            }
+        });
+
+        return [];
+    }
+
+    /**
+     * @param  array<string, mixed>  $row
+     * @return array{string, string}
+     */
+    private function range(array $row, string $path): array
+    {
+        if (! isset($row['from'], $row['to']) || $row['to'] <= $row['from']) {
+            throw ValidationException::withMessages(["$path.to" => __('statamic-booking::cp.end_after_start')]);
+        }
+
+        return [$row['from'], $row['to']];
+    }
+
+    private function blueprint(): Blueprint
+    {
+        $zones = DateTimeZone::listIdentifiers(DateTimeZone::ALL);
+        $time = ['validate' => ['nullable', 'date_format:H:i']];
+        $note = SetupBlueprint::field('note', 'text', ['validate' => ['nullable', 'string', 'max:255']]);
+        $datetime = ['time_enabled' => true, 'time_seconds_enabled' => true, 'format' => 'Y-m-d\TH:i:sP', 'validate' => ['required']];
+
+        return SetupBlueprint::make([
+            'availability' => [
+                SetupBlueprint::field('timezone', 'select', ['options' => array_combine($zones, $zones), 'validate' => ['required', 'timezone:all']]),
+                SetupBlueprint::field('weekly', 'grid', ['fields' => [
+                    SetupBlueprint::field('day', 'select', ['options' => SetupBlueprint::options(self::DAYS), 'validate' => ['required', 'in:'.implode(',', self::DAYS)]]),
+                    SetupBlueprint::field('from', 'time', $time),
+                    SetupBlueprint::field('to', 'time', $time),
+                ]]),
+            ],
+            'exceptions' => [
+                SetupBlueprint::field('overrides', 'grid', ['mode' => 'stacked', 'instructions' => __('statamic-booking::cp.override_hours_help'), 'fields' => [
+                    SetupBlueprint::field('date', 'date', ['format' => 'Y-m-d', 'validate' => ['required']]),
+                    SetupBlueprint::field('available', 'toggle', ['validate' => ['boolean']]),
+                    SetupBlueprint::field('from', 'time', $time + ['if' => ['available' => true]]),
+                    SetupBlueprint::field('to', 'time', $time + ['if' => ['available' => true]]),
+                    $note,
+                ]]),
+                SetupBlueprint::field('blocks', 'grid', ['mode' => 'stacked', 'fields' => [
+                    SetupBlueprint::field('from', 'date', $datetime),
+                    SetupBlueprint::field('to', 'date', $datetime),
+                    $note,
+                ]]),
+            ],
+        ]);
+    }
+}

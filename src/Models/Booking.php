@@ -146,6 +146,11 @@ class Booking extends Model
             || ($this->status === self::STATUS_CANCELLED && in_array($this->meta['reason'] ?? null, self::HOLD_RELEASE_REASONS, true));
     }
 
+    public function isNative(): bool
+    {
+        return $this->event_type_id !== null && str_starts_with($this->endpoint, 'native:');
+    }
+
     public function isCancelled(): bool
     {
         return $this->cancelled_at !== null;

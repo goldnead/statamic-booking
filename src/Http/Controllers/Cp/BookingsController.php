@@ -14,17 +14,6 @@ use Statamic\Http\Requests\FilteredRequest;
 use Statamic\Query\Scopes\Filters\Concerns\QueriesFilters;
 use Statamic\Statamic;
 
-/**
- * The bookings screen in the Control Panel.
- *
- * Read-only on purpose. Cal.com owns these appointments; a cancel button here
- * would put the site and the calendar out of step, with the site being the one
- * that is wrong.
- *
- * The Inertia response deliberately carries no rows. The Listing fetches them
- * itself, so handing them over as well would mean every page load queries the
- * same list twice — and it is what core's own listings do.
- */
 class BookingsController extends CpController
 {
     use QueriesFilters;
@@ -52,6 +41,7 @@ class BookingsController extends CpController
 
         return Inertia::render('statamic-booking::Bookings/Index', [
             'listingUrl' => cp_route('utilities.bookings'),
+            'actionUrl' => Gate::allows('manage bookings') ? cp_route('booking.bookings.actions') : null,
             'filters' => Scope::filters(self::SCOPE),
             'sortColumn' => 'scheduled_at',
             'sortDirection' => 'asc',

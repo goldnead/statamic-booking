@@ -15,6 +15,7 @@ import { Header, Badge, Listing, EmptyStateMenu, EmptyStateItem, DocsCallout, Co
  */
 defineProps({
     listingUrl: { type: String, required: true },
+    actionUrl: { type: String, default: null },
     filters: { type: Array, default: () => [] },
     sortColumn: { type: String, default: 'scheduled_at' },
     sortDirection: { type: String, default: 'asc' },
@@ -39,9 +40,6 @@ const statusColor = (status) => ({
 
         <Header :title="__('statamic-booking::messages.utility_title')" icon="calendar" />
 
-        <!-- Reachable from ⌘K like every core screen. There is no primary
-             action to register here — the screen only reads — so what the
-             palette gets is the screen itself. -->
         <CommandPaletteItem
             :text="[__('Utilities'), __('statamic-booking::messages.utility_title')]"
             :url="listingUrl"
@@ -60,6 +58,8 @@ const statusColor = (status) => ({
         <Listing
             v-else
             :url="listingUrl"
+            :action-url="actionUrl"
+            :allow-bulk-actions="false"
             :filters="filters"
             :sort-column="sortColumn"
             :sort-direction="sortDirection"
@@ -82,7 +82,7 @@ const statusColor = (status) => ({
             </template>
 
             <template #cell-status="{ row }">
-                <Badge :color="statusColor(row.status)" :text="row.status_label" />
+                <Badge pill :color="statusColor(row.status)" :text="row.status_label" />
             </template>
 
             <template #cell-duration_minutes="{ row }">

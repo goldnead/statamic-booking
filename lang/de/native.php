@@ -3,6 +3,7 @@
 return [
     'status_held' => 'Zahlung wird bestätigt',
     'payment_pending' => 'Deine Zahlung wird gerade bestätigt. Diese Seite aktualisiert sich in ein paar Sekunden.',
+    'status_expired' => 'Verfallen',
     'payment_unsuccessful' => 'Die Zahlung ist nicht durchgegangen, der Termin ist nicht gebucht.',
     'checkout_failed' => 'Die Zahlung konnte gerade nicht gestartet werden. Bitte versuch es gleich nochmal.',
     'refund_guest' => 'Du bekommst dein Geld zurück.',
@@ -10,6 +11,10 @@ return [
     'duplicate_payment' => 'Diese Buchung wurde doppelt bezahlt. Bitte erstatte die zusätzliche Zahlung (:payment_id) in Payments.',
     'checkout_refused' => 'Die Zahlung konnte nicht gestartet werden.',
     'refund_due' => 'Bitte erstatte die Zahlung für diese Buchung in Payments.',
+    'reminder_subject' => 'Erinnerung an deinen Termin :title',
+    'reminder_location' => 'Ort: :location',
+    'reminder_join' => 'Am Termin teilnehmen',
+    'reminder_manage' => 'Absagen oder verschieben über den Link aus deiner Bestätigungsmail.',
     'requested' => ':title wurde angefragt',
     'confirmed' => ':title wurde bestätigt',
     'cancelled_mail' => ':title wurde abgesagt',
