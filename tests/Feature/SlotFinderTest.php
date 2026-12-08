@@ -77,6 +77,48 @@ class SlotFinderTest extends TestCase
     }
 
     #[Test]
+    public function an_existing_booking_blocks_with_the_buffers_of_its_own_type(): void
+    {
+        $other = EventType::query()->create([
+            'handle' => 'long', 'title' => 'Long', 'duration_minutes' => 30,
+            'buffer_before_minutes' => 15, 'buffer_after_minutes' => 30,
+        ]);
+        $this->booking(['event_type_id' => $other->id]);
+
+        // Own window is 09:30 to 10:00. The type adds 15 minutes before and 30 after.
+        $this->assertSame(['10:30'], $this->starts());
+
+        // Cal.com bookings without a type keep blocking only their own time.
+        Booking::query()->update(['event_type_id' => null]);
+        $this->assertSame(['09:00', '10:00', '10:30'], $this->starts());
+    }
+
+    #[Test]
+    public function the_after_buffer_of_an_older_booking_reaches_into_the_window(): void
+    {
+        $other = EventType::query()->create([
+            'handle' => 'retreat', 'title' => 'Retreat', 'duration_minutes' => 30, 'buffer_after_minutes' => 3000,
+        ]);
+        // Ends two days before the window opens, and the buffer still covers the day.
+        $this->booking(['event_type_id' => $other->id, 'scheduled_at' => $this->utc('2026-03-21 20:00')]);
+
+        $this->assertSame([], $this->starts());
+        $this->assertSame(['08:00', '08:30', '09:00', '09:30'], $this->starts('2026-03-30'));
+    }
+
+    #[Test]
+    public function the_before_buffer_of_a_later_booking_reaches_back_into_the_window(): void
+    {
+        $other = EventType::query()->create([
+            'handle' => 'prep', 'title' => 'Prep', 'duration_minutes' => 30, 'buffer_before_minutes' => 45,
+        ]);
+        $this->booking(['event_type_id' => $other->id, 'scheduled_at' => $this->utc('2026-03-23 11:00')]);
+
+        // The booking starts at 11:00, so its 45 minute lead time begins at 10:15.
+        $this->assertSame(['09:00', '09:30'], $this->starts());
+    }
+
+    #[Test]
     public function only_holds_with_a_future_expiry_block_and_holds_are_never_upcoming(): void
     {
         $now = $this->utc('2026-03-23 08:00');

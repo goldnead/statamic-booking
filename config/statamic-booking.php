@@ -53,6 +53,14 @@ return [
         'hold_minutes' => 15,
         'feeds' => [
             'allow_private_hosts' => false,
+
+            // An active calendar that never loaded, or whose last successful fetch is older
+            // than this many minutes, can no longer prove that the owner is free.
+            'max_age_minutes' => (int) env('BOOKING_FEEDS_MAX_AGE', 360),
+
+            // What an unhealthy calendar does to the slots: `block` offers no slots (and refuses
+            // bookings) until it is healthy again, `ignore` keeps using its last cached data.
+            'when_unhealthy' => 'block',
         ],
     ],
 

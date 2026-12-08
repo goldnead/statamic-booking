@@ -103,8 +103,14 @@ function formatPrice(row) {
                 <span v-else>—</span>
             </template>
 
-            <template #cell-error="{ value }">
-                <Badge v-if="value" pill color="red" :text="__('statamic-booking::cp.refresh_failed')" />
+            <template #cell-error="{ value, row }">
+                <div v-if="value || row.unhealthy_since" class="flex flex-col items-start gap-1">
+                    <Badge v-if="value" pill color="red" :text="__('statamic-booking::cp.refresh_failed')" />
+                    <div v-if="row.unhealthy_since" class="flex flex-wrap items-center gap-2">
+                        <Badge pill color="red" :text="__('statamic-booking::cp.feed_unhealthy')" />
+                        <date-time :of="row.unhealthy_since" :options="{ relative: true }" />
+                    </div>
+                </div>
                 <span v-else>—</span>
             </template>
 

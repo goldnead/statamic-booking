@@ -96,4 +96,6 @@ return [
     'reject_booking_confirm' => 'Decline this request and email the guest?',
     'cancel_booking' => 'Cancel appointment',
     'cancel_booking_confirm' => 'Cancel this appointment and email the guest?',
+    'feeds_summary' => ':total feeds, :ok ok, :failed failed',
+    'feed_unhealthy' => 'Unhealthy since',
 ];

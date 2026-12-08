@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Schema;
+use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
 use Statamic\CP\PublishForm;
 use Statamic\Fields\Blueprint;
@@ -69,6 +70,16 @@ class EventTypesController extends SetupListingController
 
         $blueprint = $this->blueprint($record);
         $values = PublishForm::make($blueprint)->submit($request->only($blueprint->fields()->all()->keys()->all()));
+        // Blueprint rules are plain strings and cannot depend on a sibling field, so the link check lives here.
+        if (($values['location_type'] ?? null) === 'link' && filled($values['location_value'] ?? null)) {
+            Validator::make(
+                ['location_value' => $values['location_value']],
+                ['location_value' => ['url:http,https']],
+                [],
+                ['location_value' => __('statamic-booking::cp.location_value')],
+            )->validate();
+        }
+
         $price = Arr::pull($values, 'price');
         $values['price_cents'] = $price === null || $price === '' ? null : (int) round((float) $price * 100);
         if (isset($values['questions'])) {
@@ -128,7 +139,8 @@ class EventTypesController extends SetupListingController
 
         $timing = [];
         foreach ([
-            'duration_minutes' => [true, 1, 65535],
+            // SlotFinder looks for existing bookings at most 1440 minutes back (MAX_DURATION_MINUTES).
+            'duration_minutes' => [true, 1, 1440],
             'buffer_before_minutes' => [true, 0, 65535],
             'buffer_after_minutes' => [true, 0, 65535],
             'min_notice_minutes' => [true, 0, 4294967295],
