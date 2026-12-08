@@ -5,6 +5,7 @@ namespace Goldnead\StatamicBooking;
 use Goldnead\BrandContext\Settings\SettingsRegistry;
 use Goldnead\StatamicBooking\Availability\SlotFinder;
 use Goldnead\StatamicBooking\Commands\RefreshFeedsCommand;
+use Goldnead\StatamicBooking\Commands\SendRemindersCommand;
 use Goldnead\StatamicBooking\Http\Controllers\Cp\BookingsController;
 use Goldnead\StatamicBooking\Integrations\Insights\CancellationRate;
 use Goldnead\StatamicBooking\Integrations\Insights\Cancelled;
@@ -27,7 +28,7 @@ use Throwable;
 
 class ServiceProvider extends AddonServiceProvider
 {
-    protected $commands = [RefreshFeedsCommand::class];
+    protected $commands = [RefreshFeedsCommand::class, SendRemindersCommand::class];
 
     protected $viewNamespace = 'statamic-booking';
 
@@ -87,7 +88,8 @@ class ServiceProvider extends AddonServiceProvider
 
     protected function schedule(Schedule $schedule): void
     {
-        $schedule->command(RefreshFeedsCommand::class)->everyTenMinutes()->withoutOverlapping();
+        $schedule->command(RefreshFeedsCommand::class)->everyTenMinutes()->withoutOverlapping(15);
+        $schedule->command(SendRemindersCommand::class)->everyFiveMinutes()->withoutOverlapping(10);
     }
 
     public function bootAddon()

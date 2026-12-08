@@ -21,6 +21,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property string $location_type
  * @property string|null $location_value
  * @property int|null $price_cents
+ * @property int|null $reminder_minutes_before
  * @property int $cancel_cutoff_hours
  * @property bool $requires_confirmation
  * @property list<array{handle: string, label: string, type: string, required?: bool, options?: list<string>}>|null $questions
@@ -50,6 +51,7 @@ class EventType extends Model
     {
         return [
             'questions' => 'array',
+            'reminder_minutes_before' => 'integer',
             'active' => 'boolean',
             'requires_confirmation' => 'boolean',
         ];

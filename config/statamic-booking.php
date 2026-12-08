@@ -49,6 +49,9 @@ return [
 
     'native' => [
         'host_email' => env('BOOKING_HOST_EMAIL'),
+        'feeds' => [
+            'allow_private_hosts' => false,
+        ],
     ],
 
     /*

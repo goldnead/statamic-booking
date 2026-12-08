@@ -10,7 +10,9 @@ use Goldnead\StatamicBooking\Events\BookingRequested;
 use Goldnead\StatamicBooking\Events\BookingRescheduled;
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\EventType;
+use Goldnead\StatamicBooking\Models\Feed;
 use Goldnead\StatamicBooking\Models\Schedule;
+use Goldnead\StatamicBooking\Native\Feeds\FeedFetcher;
 use Goldnead\StatamicBooking\Native\Mail\BookingCancelledMail;
 use Goldnead\StatamicBooking\Native\Mail\BookingConfirmationMail;
 use Goldnead\StatamicBooking\Native\Mail\HostNotificationMail;
@@ -22,7 +24,10 @@ use LogicException;
 
 class BookingService
 {
-    public function __construct(private readonly SlotFinder $slots) {}
+    public function __construct(
+        private readonly SlotFinder $slots,
+        private readonly FeedFetcher $feeds,
+    ) {}
 
     /**
      * @param  array<string, mixed>  $guest
@@ -33,6 +38,9 @@ class BookingService
         $this->ensureFreeEvent($type);
         $guest = GuestValidation::validate($type, $guest);
         Schedule::current();
+        if (Feed::query()->where('active', true)->exists()) {
+            $this->feeds->refreshStale(60);
+        }
 
         return DB::transaction(function () use ($type, $startUtc, $guest, $now): array {
             $schedule = $this->lockSchedule();
@@ -76,6 +84,9 @@ class BookingService
     public function reschedule(Booking $b, CarbonImmutable $newStartUtc, ?CarbonImmutable $now = null): array
     {
         Schedule::current();
+        if (Feed::query()->where('active', true)->exists()) {
+            $this->feeds->refreshStale(60);
+        }
 
         return DB::transaction(function () use ($b, $newStartUtc, $now): array {
             $this->lockSchedule();

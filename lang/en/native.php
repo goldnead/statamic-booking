@@ -1,6 +1,10 @@
 <?php
 
 return [
+    'reminder_subject' => 'Reminder for your appointment :title',
+    'reminder_location' => 'Location: :location',
+    'reminder_join' => 'Join the appointment',
+    'reminder_manage' => 'To cancel or reschedule, use the link in your confirmation email.',
     'requested' => ':title was requested',
     'confirmed' => ':title was confirmed',
     'cancelled_mail' => ':title was cancelled',

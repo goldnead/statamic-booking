@@ -1,6 +1,10 @@
 <?php
 
 return [
+    'reminder_subject' => 'Erinnerung an deinen Termin :title',
+    'reminder_location' => 'Ort: :location',
+    'reminder_join' => 'Am Termin teilnehmen',
+    'reminder_manage' => 'Absagen oder verschieben über den Link aus deiner Bestätigungsmail.',
     'requested' => ':title wurde angefragt',
     'confirmed' => ':title wurde bestätigt',
     'cancelled_mail' => ':title wurde abgesagt',
