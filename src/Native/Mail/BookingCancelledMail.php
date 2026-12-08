@@ -4,13 +4,20 @@ namespace Goldnead\StatamicBooking\Native\Mail;
 
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\EventType;
-use Illuminate\Mail\Mailables\Content;
 
 class BookingCancelledMail extends BookingMail
 {
-    public function __construct(Booking $booking, EventType $type, ?string $host)
-    {
+    public bool $guestRefundDue = false;
+
+    public function __construct(
+        Booking $booking,
+        EventType $type,
+        ?string $host,
+        public readonly bool $refundDue = false,
+        bool $guestRefundDue = false,
+    ) {
         parent::__construct($booking, $type);
+        $this->guestRefundDue = $guestRefundDue;
         $this->calendar($booking, $type, $host, true);
     }
 
@@ -18,11 +25,17 @@ class BookingCancelledMail extends BookingMail
     {
         $this->calendarMime('CANCEL');
 
-        return $this->subject(__('statamic-booking::native.'.$this->bookingStatus.'_mail', ['title' => $this->title]));
-    }
+        $notice = match (true) {
+            $this->refundDue => __('statamic-booking::native.refund_due'),
+            $this->guestRefundDue => __('statamic-booking::native.refund_guest'),
+            default => null,
+        };
 
-    public function content(): Content
-    {
-        return new Content(markdown: 'statamic-booking::mail.cancelled');
+        return $this->template(
+            'cancelled',
+            __('statamic-booking::native.'.$this->bookingStatus.'_mail', ['title' => $this->title]),
+            'statamic-booking::mail.cancelled',
+            notice: $notice,
+        );
     }
 }

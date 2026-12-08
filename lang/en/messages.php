@@ -22,6 +22,7 @@ return [
     'status_rescheduled' => 'Rescheduled',
     'status_requested' => 'Requested',
     'status_held' => 'Held',
+    'status_expired' => 'Expired',
     'status_cancelled' => 'Cancelled',
     'status_rejected' => 'Rejected',
     'column_email' => 'Address',

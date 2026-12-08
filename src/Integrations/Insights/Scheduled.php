@@ -16,7 +16,7 @@ use Goldnead\StatamicInsights\Support\Unit;
  * for September belongs to September here and to June there. A metric that
  * never had to choose would pick one of them silently, so this one says which.
  *
- * Every status counts, cancelled ones included: they were appointments in that
+ * Appointments other than payment holds count, cancelled ones included: they were appointments in that
  * week, and the `status` split below is what tells a reader how many of them
  * survived. Filtering them out here would make this figure disagree with its
  * own split and with the cancellation rate that divides by it.

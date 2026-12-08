@@ -4,11 +4,14 @@ namespace Goldnead\StatamicBooking\Http\Controllers\Native;
 
 use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Availability\SlotFinder;
+use Goldnead\StatamicBooking\Integrations\Payments\PaymentsBridge;
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Models\Schedule;
 use Goldnead\StatamicBooking\Native\BookingService;
 use Goldnead\StatamicBooking\Native\CancelNotAllowedException;
+use Goldnead\StatamicBooking\Native\CheckoutFailedException;
+use Goldnead\StatamicBooking\Native\CheckoutRefusedException;
 use Goldnead\StatamicBooking\Native\SlotTakenException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -56,7 +59,7 @@ class BookingController
                 : back();
         }
 
-        if ($event->price_cents !== null) {
+        if ($event->price_cents !== null && ! PaymentsBridge::available()) {
             throw ValidationException::withMessages(['start' => __('statamic-booking::native.paid')]);
         }
 
@@ -68,6 +71,21 @@ class BookingController
             );
         } catch (SlotTakenException) {
             return $this->conflict($request, 'slot_taken');
+        } catch (CheckoutRefusedException $e) {
+            throw ValidationException::withMessages(['start' => $e->getMessage()]);
+        } catch (CheckoutFailedException $e) {
+            report($e);
+            $message = __('statamic-booking::native.checkout_failed');
+
+            return $request->expectsJson()
+                ? response()->json(['message' => $message], 502)
+                : back()->withInput()->withErrors(['start' => $message]);
+        }
+
+        if ($result['checkout_url'] !== null) {
+            return $request->expectsJson()
+                ? response()->json(['status' => Booking::STATUS_HELD, 'checkout_url' => $result['checkout_url']])
+                : redirect()->away($result['checkout_url']);
         }
 
         return $this->bookingResponse($request, $result['booking'], $result['token']);
@@ -79,7 +97,7 @@ class BookingController
         $type = $booking->eventType;
         $timezone = $booking->timezone ?? Schedule::current()->timezone;
         $canManage = $type !== null && $this->bookings->canManage($booking);
-        $showSlots = $canManage && $type->active && $type->price_cents === null && $request->boolean('reschedule');
+        $showSlots = $canManage && $type->active && $type->price_cents === null && ! isset($booking->meta['payment_id']) && $request->boolean('reschedule');
         $slots = [];
 
         if ($showSlots) {

@@ -2,17 +2,37 @@
 
 namespace Goldnead\StatamicBooking\Native\Mail;
 
-use Illuminate\Mail\Mailables\Content;
+use Goldnead\StatamicBooking\Models\Booking;
+use Goldnead\StatamicBooking\Models\EventType;
 
 class HostNotificationMail extends BookingMail
 {
-    public function build(): self
+    private bool $pastPayment = false;
+
+    private int|string|null $duplicatePaymentId = null;
+
+    public ?string $notice = null;
+
+    public function __construct(Booking $booking, EventType $type, int|string|null $duplicatePaymentId = null)
     {
-        return $this->subject(__('statamic-booking::native.host_subject', ['title' => $this->title]));
+        parent::__construct($booking, $type);
+        $this->duplicatePaymentId = $duplicatePaymentId;
+        $this->pastPayment = ($booking->meta['conflict'] ?? null) === 'past';
     }
 
-    public function content(): Content
+    public function build(): self
     {
-        return new Content(markdown: 'statamic-booking::mail.host');
+        $this->notice = match (true) {
+            $this->duplicatePaymentId !== null => __('statamic-booking::native.duplicate_payment', ['payment_id' => $this->duplicatePaymentId]),
+            $this->pastPayment => __('statamic-booking::native.payment_past'),
+            default => null,
+        };
+
+        return $this->template(
+            'host',
+            __('statamic-booking::native.host_subject', ['title' => $this->title]),
+            'statamic-booking::mail.host',
+            notice: $this->notice,
+        );
     }
 }

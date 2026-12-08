@@ -7,6 +7,7 @@ use Goldnead\StatamicBooking\Integrations\Insights\Cancelled;
 use Goldnead\StatamicBooking\Integrations\Insights\HoursBooked;
 use Goldnead\StatamicBooking\Integrations\Insights\Scheduled;
 use Goldnead\StatamicBooking\Models\Booking;
+use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Tests\TestCase;
 use Goldnead\StatamicInsights\Contracts\Metric;
 use Goldnead\StatamicInsights\Facades\Insights as InsightsStandIn;
@@ -67,6 +68,51 @@ class InsightsMetricsTest extends TestCase
         $metric = new Scheduled;
         $this->assertSame(1, $metric->value($query));
         $this->assertSame(['2026-09-09' => 1], $metric->series($query));
+    }
+
+    #[Test]
+    public function payment_holds_do_not_count_as_scheduled_appointments_or_booked_time(): void
+    {
+        $query = new MetricQuery(Period::between(Carbon::parse('2026-09-10'), Carbon::parse('2026-09-11')));
+        $this->booking(['external_id' => 'held', 'status' => Booking::STATUS_HELD, 'scheduled_at' => '2026-09-10 10:00:00', 'duration_minutes' => 90]);
+        $this->booking(['external_id' => 'booked', 'scheduled_at' => '2026-09-10 11:00:00', 'duration_minutes' => 30]);
+
+        $this->booking(['external_id' => 'expired', 'status' => Booking::STATUS_EXPIRED, 'scheduled_at' => '2026-09-10 12:00:00', 'duration_minutes' => 90]);
+        $this->assertSame(0, (new Cancelled)->value($query));
+        $this->assertSame(0.0, (new CancellationRate)->value($query));
+
+        $scheduled = new Scheduled;
+        $hours = new HoursBooked;
+        $this->assertSame(1, $scheduled->value($query));
+        $this->assertSame(['2026-09-10' => 1], $scheduled->series($query));
+        $this->assertSame(['booked'], array_column($scheduled->breakdown($query, 'status'), 'key'));
+        $this->assertSame(1800, $hours->value($query));
+        $this->assertSame(['2026-09-10' => 1800], $hours->series($query));
+    }
+
+    #[Test]
+    public function released_holds_from_older_versions_are_migrated_out_of_insights(): void
+    {
+        $booking = $this->booking([
+            'external_id' => 'legacy-hold',
+            'endpoint' => 'native:consultation',
+            'event_type_id' => EventType::create([
+                'handle' => 'consultation', 'title' => 'Consultation', 'duration_minutes' => 30,
+            ])->id,
+            'status' => Booking::STATUS_CANCELLED,
+            'scheduled_at' => '2026-09-10 13:00:00',
+            'cancelled_at' => '2026-09-10 08:00:00',
+            'meta' => ['reason' => 'hold_expired', 'checkout_manage_token' => 'encrypted'],
+        ]);
+
+        (require __DIR__.'/../../database/migrations/2026_12_09_000200_expire_released_booking_holds.php')->up();
+
+        $this->assertSame(Booking::STATUS_EXPIRED, $booking->refresh()->status);
+        $this->assertNull($booking->cancelled_at);
+        $this->assertSame(['reason' => 'hold_expired'], $booking->meta);
+        $query = new MetricQuery(Period::between(Carbon::parse('2026-09-10'), Carbon::parse('2026-09-11')));
+        $this->assertSame(0, (new Scheduled)->value($query));
+        $this->assertSame(0, (new Cancelled)->value($query));
     }
 
     protected function setUp(): void

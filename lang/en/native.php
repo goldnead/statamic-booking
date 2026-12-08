@@ -1,6 +1,16 @@
 <?php
 
 return [
+    'status_held' => 'Confirming payment',
+    'payment_pending' => 'Your payment is being confirmed. This page will refresh in a few seconds.',
+    'status_expired' => 'Expired',
+    'payment_unsuccessful' => 'The payment did not go through. The appointment is unbooked.',
+    'checkout_failed' => 'We could not start the payment. Please try again in a moment.',
+    'refund_guest' => 'You will get your money back.',
+    'payment_past' => 'Payment arrived after the appointment was already in the past. The appointment was recorded as booked.',
+    'duplicate_payment' => 'This booking was paid twice. Please refund the extra payment (:payment_id) in Payments.',
+    'checkout_refused' => 'Checkout could not be started.',
+    'refund_due' => 'Please refund the payment for this booking in Payments.',
     'reminder_subject' => 'Reminder for your appointment :title',
     'reminder_location' => 'Location: :location',
     'reminder_join' => 'Join the appointment',

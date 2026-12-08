@@ -111,6 +111,19 @@ class SlotFinder
         return false;
     }
 
+    public function overlapsBooking(Booking $booking, EventType $type, CarbonImmutable $now): bool
+    {
+        if ($booking->scheduled_at === null) {
+            return false;
+        }
+
+        $from = $booking->scheduled_at->subMinutes($type->buffer_before_minutes);
+        $to = $booking->scheduled_at->addMinutes(($booking->duration_minutes ?? $type->duration_minutes) + $type->buffer_after_minutes);
+        [$busy] = $this->bookingAvailability($type, $from, $to, $now, $booking);
+
+        return $this->overlaps($from, $to, array_merge($busy, $this->otherBusyTimes($from, $to)));
+    }
+
     /**
      * @return array{list<array{CarbonImmutable, CarbonImmutable}>, array<string, int>}
      */

@@ -25,11 +25,13 @@ class NativeSchemaAndStatusTest extends TestCase
         }
     }
 
-    public function test_held_is_a_translated_filter_option(): void
+    public function test_payment_hold_statuses_are_translated_filter_options(): void
     {
-        foreach (['en' => 'Held', 'de' => 'Reserviert'] as $locale => $label) {
+        foreach (['en' => ['Held', 'Expired'], 'de' => ['Reserviert', 'Verfallen']] as $locale => [$held, $expired]) {
             app()->setLocale($locale);
-            $this->assertSame($label, (new BookingStatus)->fieldItems()['status']['options']['held'] ?? null);
+            $options = (new BookingStatus)->fieldItems()['status']['options'];
+            $this->assertSame($held, $options['held'] ?? null);
+            $this->assertSame($expired, $options['expired'] ?? null);
         }
     }
 

@@ -5,12 +5,17 @@ namespace Goldnead\StatamicBooking;
 use Goldnead\BrandContext\Settings\SettingsRegistry;
 use Goldnead\StatamicBooking\Availability\SlotFinder;
 use Goldnead\StatamicBooking\Commands\RefreshFeedsCommand;
+use Goldnead\StatamicBooking\Commands\ReleaseHoldsCommand;
 use Goldnead\StatamicBooking\Commands\SendRemindersCommand;
 use Goldnead\StatamicBooking\Http\Controllers\Cp\BookingsController;
+use Goldnead\StatamicBooking\Integrations\EmailTemplates\BookingTemplates;
 use Goldnead\StatamicBooking\Integrations\Insights\CancellationRate;
 use Goldnead\StatamicBooking\Integrations\Insights\Cancelled;
 use Goldnead\StatamicBooking\Integrations\Insights\HoursBooked;
 use Goldnead\StatamicBooking\Integrations\Insights\Scheduled;
+use Goldnead\StatamicBooking\Integrations\Leadhub\LeadhubBridge;
+use Goldnead\StatamicBooking\Integrations\Payments\PaymentsBridge;
+use Goldnead\StatamicBooking\Integrations\WebhookManager\WebhookManagerBridge;
 use Goldnead\StatamicBooking\Native\Feeds\FeedBusySource;
 use Goldnead\StatamicBooking\Support\BookingRecorder;
 use Goldnead\StatamicBooking\Support\Settings;
@@ -29,7 +34,7 @@ use Throwable;
 
 class ServiceProvider extends AddonServiceProvider
 {
-    protected $commands = [RefreshFeedsCommand::class, SendRemindersCommand::class];
+    protected $commands = [RefreshFeedsCommand::class, ReleaseHoldsCommand::class, SendRemindersCommand::class];
 
     protected $actions = [
         Actions\DeleteEventType::class,
@@ -98,6 +103,7 @@ class ServiceProvider extends AddonServiceProvider
 
     protected function schedule(Schedule $schedule): void
     {
+        $schedule->command(ReleaseHoldsCommand::class)->everyMinute()->withoutOverlapping(5);
         $schedule->command(RefreshFeedsCommand::class)->everyTenMinutes()->withoutOverlapping(15);
         $schedule->command(SendRemindersCommand::class)->everyFiveMinutes()->withoutOverlapping(10);
     }
@@ -109,6 +115,12 @@ class ServiceProvider extends AddonServiceProvider
         $this->bootUtility();
         $this->bootPermissions();
         $this->registerInsightsMetrics();
+        PaymentsBridge::register();
+        LeadhubBridge::register();
+        $this->app->booted(function (): void {
+            WebhookManagerBridge::register();
+            BookingTemplates::register();
+        });
 
         // Resolved per request rather than baked into a cached route file.
         RateLimiter::for('statamic-booking', fn ($request) => Limit::perMinute(

@@ -3,6 +3,9 @@
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
+    @if ($booking->status === \Goldnead\StatamicBooking\Models\Booking::STATUS_HELD)
+        <meta http-equiv="refresh" content="5">
+    @endif
     <title>{{ __('statamic-booking::native.manage') }}</title>
     <style>
         body { font: 1rem/1.5 system-ui, sans-serif; max-width: 40rem; margin: 3rem auto; padding: 0 1rem; }
@@ -14,18 +17,24 @@
 <main>
     <h1>{{ $type?->title ?? __('statamic-booking::native.manage') }}</h1>
     <p>{{ $booking->scheduled_at?->copy()->setTimezone($timezone)->format('Y-m-d H:i T') }}</p>
-    <p>{{ __('statamic-booking::native.status_'.$booking->status) }}</p>
+    @unless ($booking->isExpiredHold())
+        <p>{{ __('statamic-booking::native.status_'.$booking->status) }}</p>
+    @endunless
 
     @foreach ($errors->all() as $error)
         <p role="alert">{{ $error }}</p>
     @endforeach
 
-    @if ($canManage)
+    @if ($booking->status === \Goldnead\StatamicBooking\Models\Booking::STATUS_HELD)
+        <p>{{ __('statamic-booking::native.payment_pending') }}</p>
+    @elseif ($booking->isExpiredHold())
+        <p>{{ __('statamic-booking::native.payment_unsuccessful') }}</p>
+    @elseif ($canManage)
         <form method="post" action="{{ route('statamic-booking.native.cancel', ['token' => $token]) }}">
             @csrf
             <button type="submit">{{ __('statamic-booking::native.cancel') }}</button>
         </form>
-        @if ($type->active && $type->price_cents === null)
+        @if ($type->active && $type->price_cents === null && ! isset($booking->meta['payment_id']))
             <p><a href="{{ route('statamic-booking.native.manage', ['token' => $token, 'reschedule' => 1]) }}">{{ __('statamic-booking::native.reschedule') }}</a></p>
         @endif
         @if ($showSlots)

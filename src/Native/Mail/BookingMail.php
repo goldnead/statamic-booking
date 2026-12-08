@@ -2,6 +2,7 @@
 
 namespace Goldnead\StatamicBooking\Native\Mail;
 
+use Goldnead\StatamicBooking\Integrations\EmailTemplates\BookingTemplates;
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Native\Ics;
@@ -22,6 +23,10 @@ abstract class BookingMail extends Mailable
 
     public readonly ?string $guestEmail;
 
+    protected readonly ?string $timezone;
+
+    protected readonly ?string $location;
+
     public function __construct(Booking $booking, EventType $type)
     {
         $this->title = $type->title;
@@ -29,6 +34,35 @@ abstract class BookingMail extends Mailable
         $this->bookingStatus = $booking->status;
         $this->guestName = $booking->name;
         $this->guestEmail = $booking->email;
+        $this->timezone = $booking->timezone ?? 'UTC';
+        $this->location = $booking->meeting_url ?? $type->location_value;
+    }
+
+    protected function template(string $kind, string $subject, string $fallbackView, ?string $manageUrl = null, ?string $notice = null): static
+    {
+        $template = BookingTemplates::render($kind, $subject, [
+            'name' => $this->guestName,
+            'event_type' => $this->title,
+            'start_local' => $this->appointment,
+            'timezone' => $this->timezone,
+            'location' => $this->location,
+            'manage_url' => $manageUrl,
+        ]);
+
+        if ($template !== null) {
+            $body = $template['body'];
+            if ($notice !== null) {
+                $paragraph = '<p>'.e($notice).'</p>';
+                $closingTag = strripos($body, '</body>');
+                $body = $closingTag === false ? $body.$paragraph : substr_replace($body, $paragraph, $closingTag, 0);
+            }
+
+            $this->html($body);
+        } else {
+            $this->markdown($fallbackView);
+        }
+
+        return $this->subject($template['subject'] ?? $subject);
     }
 
     protected ?string $calendarData = null;

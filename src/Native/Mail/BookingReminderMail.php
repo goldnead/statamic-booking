@@ -10,14 +10,14 @@ class BookingReminderMail extends BookingMail
 {
     public readonly ?string $meetingUrl;
 
-    public readonly ?string $location;
+    public readonly ?string $locationLabel;
 
     public function __construct(Booking $booking, EventType $type)
     {
         parent::__construct($booking, $type);
 
         $this->meetingUrl = $booking->meeting_url ?? ($type->location_type === 'link' ? $type->location_value : null);
-        $this->location = $type->location_type === 'link' ? null : $type->location_value;
+        $this->locationLabel = $type->location_type === 'link' ? null : $type->location_value;
     }
 
     public function build(): self

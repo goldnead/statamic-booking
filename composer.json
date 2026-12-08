@@ -58,7 +58,11 @@
     "phpunit/phpunit": "^11.0|^12.0"
   },
   "suggest": {
-    "goldnead/statamic-insights": "Show appointments, cancellations, the cancellation rate and the hours booked on the Insights dashboard, split by status and endpoint"
+    "goldnead/statamic-email-templates": "Customize the native booking emails",
+    "goldnead/statamic-insights": "Show appointments, cancellations, the cancellation rate and the hours booked on the Insights dashboard, split by status and endpoint",
+    "goldnead/statamic-leadhub": "Record native booking guests and appointments in LeadHub",
+    "goldnead/statamic-payments": "Accept payments for priced appointment types",
+    "goldnead/statamic-webhook-manager": "Use booking lifecycle events as webhook triggers"
   },
   "config": {
     "optimize-autoloader": true,

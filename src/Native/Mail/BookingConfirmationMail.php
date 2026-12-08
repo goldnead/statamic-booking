@@ -4,7 +4,6 @@ namespace Goldnead\StatamicBooking\Native\Mail;
 
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\EventType;
-use Illuminate\Mail\Mailables\Content;
 
 class BookingConfirmationMail extends BookingMail
 {
@@ -24,11 +23,6 @@ class BookingConfirmationMail extends BookingMail
             $this->calendarMime('REQUEST');
         }
 
-        return $this->subject(__('statamic-booking::native.'.$key, ['title' => $this->title]));
-    }
-
-    public function content(): Content
-    {
-        return new Content(markdown: 'statamic-booking::mail.confirmation');
+        return $this->template($key, __('statamic-booking::native.'.$key, ['title' => $this->title]), 'statamic-booking::mail.confirmation', $this->manageUrl);
     }
 }

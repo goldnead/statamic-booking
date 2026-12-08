@@ -21,6 +21,7 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property string $location_type
  * @property string|null $location_value
  * @property int|null $price_cents
+ * @property string $currency
  * @property int|null $reminder_minutes_before
  * @property int $cancel_cutoff_hours
  * @property bool $requires_confirmation
