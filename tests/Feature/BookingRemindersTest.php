@@ -36,6 +36,9 @@ class BookingRemindersTest extends TestCase
             $this->booking($type, $now->addMinute(), ['event_type_id' => null, 'endpoint' => 'cal']),
             $this->booking($type, $now),
             $this->booking($type, $now->addMinute(), ['status' => Booking::STATUS_REQUESTED]),
+            $this->booking($type, $now->addMinute(), ['status' => Booking::STATUS_HELD]),
+            $this->booking($type, $now->addMinute(), ['status' => Booking::STATUS_EXPIRED]),
+            $this->booking($type, $now->addMinute(), ['endpoint' => 'cal']),
         ];
 
         $this->artisan('statamic:booking:reminders')->assertSuccessful();

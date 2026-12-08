@@ -193,6 +193,8 @@ class NativeCpTest extends TestCase
         $type = EventType::create(['handle' => 'test', 'title' => 'Test', 'duration_minutes' => 30, 'cancel_cutoff_hours' => 24]);
         $confirm = $this->booking($type, Booking::STATUS_REQUESTED);
         $reject = $this->booking($type, Booking::STATUS_REQUESTED);
+        $confirm->update(['meta' => ['payment_id' => 17]]);
+        $reject->update(['meta' => ['payment_id' => 18]]);
         $path = '/cp/booking/bookings/actions';
         $request = ['action' => ConfirmBooking::handle(), 'selections' => [$confirm->id]];
         foreach (['access bookings utility', 'manage bookings'] as $permission) {
@@ -206,11 +208,14 @@ class NativeCpTest extends TestCase
         $this->assertSame(Booking::STATUS_BOOKED, $confirm->refresh()->status);
         $this->postJson($path, ['action' => RejectBooking::handle(), 'selections' => [$reject->id]])->assertOk()->assertJsonPath('success', true);
         $this->assertSame(Booking::STATUS_REJECTED, $reject->refresh()->status);
+        $this->assertTrue($reject->meta['refund_due']);
         $this->postJson($path, ['action' => CancelBooking::handle(), 'selections' => [$confirm->id]])->assertOk()->assertJsonPath('success', true);
         $this->assertSame(Booking::STATUS_CANCELLED, $confirm->refresh()->status);
+        $this->assertTrue($confirm->meta['refund_due']);
         Event::assertDispatchedTimes(BookingMade::class, 1);
         Event::assertDispatchedTimes(BookingCancelled::class, 2);
         Mail::assertQueued(BookingCancelledMail::class, 2);
+        Mail::assertQueued(BookingCancelledMail::class, fn ($mail) => $mail->bookingStatus === Booking::STATUS_CANCELLED && $mail->guestRefundDue);
 
         $external = $this->booking($type, Booking::STATUS_BOOKED);
         $external->update(['endpoint' => 'cal']);

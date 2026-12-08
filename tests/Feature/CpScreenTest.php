@@ -155,6 +155,16 @@ class CpScreenTest extends TestCase
         // different and worrying statement.
         $erfunden = $this->filter(['booking_status' => ['status' => 'erfunden']]);
         $this->assertSame(2, $this->actingAs($user)->getJson('/cp/utilities/bookings?filters='.$erfunden)->json('meta.total'));
+
+        foreach ([Booking::STATUS_HELD, Booking::STATUS_EXPIRED] as $status) {
+            $this->booking(['status' => $status]);
+            $filter = $this->filter(['booking_status' => ['status' => $status]]);
+            $this->actingAs($user)->getJson('/cp/utilities/bookings?filters='.$filter)
+                ->assertOk()
+                ->assertJsonPath('meta.total', 1)
+                ->assertJsonPath('data.0.status', $status)
+                ->assertJsonPath('data.0.status_label', __('statamic-booking::messages.status_'.$status));
+        }
     }
 
     #[Test]
