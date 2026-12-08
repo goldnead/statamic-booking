@@ -1,12 +1,13 @@
 .booking-picker {
+    box-sizing: border-box;
+    max-width: var(--booking-max-width, 36rem);
     display: grid;
     gap: var(--booking-gap, 1rem);
     font: inherit;
     color: inherit;
 }
 
-.booking-picker [hidden],
-.booking-picker__trap {
+.booking-picker [hidden] {
     display: none;
 }
 
@@ -74,4 +75,76 @@
 .booking-picker__times label:has(:focus-visible) {
     outline: 2px solid var(--booking-accent, currentColor);
     outline-offset: 3px;
+}
+
+.booking-picker .booking-picker__trap {
+    position: absolute;
+    inline-size: 1px;
+    block-size: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+.booking-picker :is(input[type="text"], input[type="email"], textarea, select) {
+    width: 100%;
+    box-sizing: border-box;
+    padding: .5em .75em;
+}
+
+.booking-picker__days:not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    gap: calc(var(--booking-gap, 1rem) / 2);
+}
+
+.booking-picker__days button[aria-pressed="true"] {
+    box-shadow: inset 0 0 0 1px var(--booking-accent, currentColor);
+    font-weight: bold;
+}
+
+.booking-manage {
+    font: 1rem/1.5 system-ui, sans-serif;
+    margin: 0;
+    padding: clamp(1rem, 5vw, 3rem) 1rem;
+    color: #17212b;
+    background: #f5f7fa;
+}
+
+.booking-manage main {
+    box-sizing: border-box;
+    max-width: var(--booking-max-width, 36rem);
+    margin-inline: auto;
+    padding: clamp(1rem, 5vw, 2rem);
+    border: 1px solid #d5dce5;
+    border-radius: .75rem;
+    background: white;
+}
+
+.booking-manage h1 {
+    margin: 0;
+    line-height: 1.2;
+}
+
+.booking-manage a {
+    color: #234f87;
+}
+
+.booking-manage button {
+    background: #234f87;
+    color: white;
+    border: 0;
+    padding: .5em .75em;
+    border-radius: .25rem;
+    font: inherit;
+    cursor: pointer;
+}
+
+.booking-manage :focus-visible {
+    outline: 2px solid #234f87;
+    outline-offset: 3px;
+}
+
+.booking-manage li + li {
+    margin-block-start: .5rem;
 }

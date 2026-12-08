@@ -339,14 +339,20 @@ class BookingService
 
     public function canManage(Booking $booking, ?CarbonImmutable $now = null, bool $forCancellation = false): bool
     {
-        $type = $booking->eventType;
+        $hours = $this->managementCutoffHours($booking, $forCancellation);
 
-        return $type !== null && $booking->cancelled_at === null
-            && in_array($booking->status, [Booking::STATUS_BOOKED, Booking::STATUS_REQUESTED, Booking::STATUS_RESCHEDULED], true)
-            && $booking->scheduled_at !== null
-            && $booking->scheduled_at->subHours(
-                $forCancellation && CoachingBridge::enabled($type) ? 0 : $type->cancel_cutoff_hours,
-            ) > ($now ?? CarbonImmutable::now());
+        return $hours !== null && $booking->scheduled_at?->subHours($hours) > ($now ?? CarbonImmutable::now());
+    }
+
+    public function managementCutoffHours(Booking $booking, bool $forCancellation = false): ?int
+    {
+        $type = $booking->eventType;
+        if ($type === null || $booking->cancelled_at !== null || $booking->scheduled_at === null
+            || ! in_array($booking->status, [Booking::STATUS_BOOKED, Booking::STATUS_REQUESTED, Booking::STATUS_RESCHEDULED], true)) {
+            return null;
+        }
+
+        return $forCancellation && CoachingBridge::enabled($type) ? 0 : $type->cancel_cutoff_hours;
     }
 
     private function decide(Booking $b, bool $confirm): void

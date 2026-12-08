@@ -30,10 +30,11 @@
 
     <p>{{ $t('timezone') }} <span data-zone>{{ $timezone }}</span></p>
     <div class="booking-picker__navigation" data-navigation hidden>
-        <button type="button" data-previous disabled>{{ $t('previous') }}</button>
+        <button type="button" data-previous disabled aria-label="{{ $t('previous') }}">←</button>
         <span data-range aria-live="polite"></span>
-        <button type="button" data-next>{{ $t('next') }}</button>
+        <button type="button" data-next aria-label="{{ $t('next') }}">→</button>
     </div>
+    <div class="booking-picker__days" data-day-list role="group" aria-label="{{ $t('days') }}" hidden></div>
     <div data-slot-list>
         @forelse ($slots as $group)
             <fieldset>

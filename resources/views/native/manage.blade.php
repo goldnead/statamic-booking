@@ -6,20 +6,19 @@
     @if ($booking->status === \Goldnead\StatamicBooking\Models\Booking::STATUS_HELD)
         <meta http-equiv="refresh" content="5">
     @endif
-    <title>{{ __('statamic-booking::native.manage') }}</title>
-    <style>
-        body { font: 1rem/1.5 system-ui, sans-serif; max-width: 40rem; margin: 3rem auto; padding: 0 1rem; }
-        button { font: inherit; padding: .35rem .7rem; }
-        li { margin-bottom: .4rem; }
-    </style>
+    <title>{{ $type?->title ?? __('statamic-booking::native.manage') }}</title>
+    <link rel="stylesheet" href="{{ $css }}">
 </head>
-<body>
+<body class="booking-manage">
 <main>
+    @php
+        $formatDate = fn ($date) => $date->copy()->setTimezone($timezone)->locale(app()->getLocale())->isoFormat(__('statamic-booking::native.manage_date')).' ('.$timezone.')';
+    @endphp
     <h1>{{ $type?->title ?? __('statamic-booking::native.manage') }}</h1>
-    <p>{{ $booking->scheduled_at?->copy()->setTimezone($timezone)->format('Y-m-d H:i T') }}</p>
-    @unless ($booking->isExpiredHold())
-        <p>{{ __('statamic-booking::native.status_'.$booking->status) }}</p>
-    @endunless
+    @if ($booking->scheduled_at)
+        <p><time datetime="{{ $booking->scheduled_at->toIso8601String() }}">{{ $formatDate($booking->scheduled_at) }}</time></p>
+    @endif
+    <p><strong>{{ __('statamic-booking::native.status_label') }}</strong> {{ __('statamic-booking::native.status_'.($booking->isExpiredHold() ? 'expired' : $booking->status)) }}</p>
 
     @foreach ($errors->all() as $error)
         <p role="alert">{{ $error }}</p>
@@ -29,15 +28,22 @@
         <p>{{ __('statamic-booking::native.payment_pending') }}</p>
     @elseif ($booking->isExpiredHold())
         <p>{{ __('statamic-booking::native.payment_unsuccessful') }}</p>
+    @elseif ($confirmingCancellation)
+        <h2>{{ __('statamic-booking::native.cancel_question') }}</h2>
+        @if ($coachingNoticeHours !== null)
+            <p>{{ __('statamic-booking::native.coaching_cancellation', ['hours' => $coachingNoticeHours]) }}</p>
+        @endif
+        <form method="post" action="{{ route('statamic-booking.native.cancel', ['token' => $token]) }}">
+            @csrf
+            <button type="submit">{{ __('statamic-booking::native.cancel_confirm') }}</button>
+        </form>
+        <p><a href="{{ route('statamic-booking.native.manage', ['token' => $token]) }}">{{ __('statamic-booking::native.back_to_manage') }}</a></p>
     @elseif ($canCancel || $canManage)
         @if ($canCancel)
             @if ($coachingNoticeHours !== null)
                 <p>{{ __('statamic-booking::native.coaching_cancellation', ['hours' => $coachingNoticeHours]) }}</p>
             @endif
-            <form method="post" action="{{ route('statamic-booking.native.cancel', ['token' => $token]) }}">
-                @csrf
-                <button type="submit">{{ __('statamic-booking::native.cancel') }}</button>
-            </form>
+            <p><a href="{{ route('statamic-booking.native.confirm-cancellation', ['token' => $token]) }}">{{ __('statamic-booking::native.cancel') }}</a></p>
         @endif
         @if ($canManage && $type->active && $type->price_cents === null && ! isset($booking->meta['payment_id']))
             <p><a href="{{ route('statamic-booking.native.manage', ['token' => $token, 'reschedule' => 1]) }}">{{ __('statamic-booking::native.reschedule') }}</a></p>
@@ -52,14 +58,19 @@
                             <form method="post" action="{{ route('statamic-booking.native.reschedule', ['token' => $token]) }}">
                                 @csrf
                                 <input type="hidden" name="start" value="{{ $slot['start']->toIso8601ZuluString() }}">
-                                <button type="submit">{{ $slot['start']->setTimezone($timezone)->format('Y-m-d H:i T') }}</button>
+                                <button type="submit">{{ $formatDate($slot['start']) }}</button>
                             </form>
                         </li>
                     @endforeach
                 </ul>
             @endif
         @endif
-    @else
+    @elseif ($cancellationHours !== null)
+        <p>{{ trans_choice('statamic-booking::native.cancel_deadline', $cancellationHours, ['hours' => $cancellationHours]) }}</p>
+        @if ($contactEmail !== '')
+            <p>{{ __('statamic-booking::native.contact') }} <a href="mailto:{{ $contactEmail }}">{{ $contactEmail }}</a></p>
+        @endif
+    @elseif ($booking->status !== \Goldnead\StatamicBooking\Models\Booking::STATUS_CANCELLED)
         <p>{{ __('statamic-booking::native.closed') }}</p>
     @endif
 </main>

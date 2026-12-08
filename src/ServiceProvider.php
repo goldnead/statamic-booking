@@ -129,6 +129,10 @@ class ServiceProvider extends AddonServiceProvider
         ], 'statamic-booking-config');
 
         $this->publishes([
+            __DIR__.'/../resources/views' => resource_path('views/vendor/statamic-booking'),
+        ], 'statamic-booking-views');
+
+        $this->publishes([
             __DIR__.'/../database/migrations' => database_path('migrations'),
         ], 'statamic-booking-migrations');
     }

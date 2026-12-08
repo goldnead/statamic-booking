@@ -141,17 +141,22 @@ tag simply has nothing to publish. Whoever needs the rest has the model.
 The required `type` is the event type handle. Set `days` to change the number of calendar days
 per page (default 14, range 1–42), `locale` to override the site's locale, or `class` to add a
 CSS class to the form. The picker inherits the page's fonts and colors. Set `--booking-accent`
-(default `currentColor`), `--booking-gap` (default `1rem`) and `--booking-radius` (default `0`)
+(default `currentColor`), `--booking-gap` (default `1rem`), `--booking-radius` (default `0`) and `--booking-max-width` (default `36rem`)
 on the form or an ancestor to customize it.
 
 The addon serves the picker assets directly. The first page of slots and the booking form
-work without JavaScript. JavaScript adds date navigation and displays times in the guest's
+work without JavaScript. JavaScript shows the slots for one available day at a time and displays times in the guest's
 time zone. Exclude picker pages from full-page caching so the first slots and the session's
 CSRF token are rendered for each visitor.
 
 Configure Laravel's mail transport and run a queue worker if you use an asynchronous queue.
 Guests receive booking or request emails and confirmation or cancellation updates. Configure
 the booking host email for host notifications and enable reminders per event type as needed.
+Set `statamic-booking.native.contact_email` (or `BOOKING_CONTACT_EMAIL`) to show a contact address
+after the cancellation deadline. It defaults to the booking host email.
+
+Run `php artisan vendor:publish --tag=statamic-booking-views` to override the addon views, including
+the manage page at `resources/views/vendor/statamic-booking/native/manage.blade.php`.
 
 Run `php artisan schedule:run` every minute. Reminders, calendar feed refreshes and, when the
 payment integration is installed, expired payment hold cleanup depend on the scheduler.

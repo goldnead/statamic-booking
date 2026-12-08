@@ -50,8 +50,8 @@ class PickerTest extends TestCase
             '<form method="post"', self::PREFIX.'intro/book', 'name="_token" value="test-picker-token"',
             'name="start" value="2026-12-07T09:00:00Z"', '<fieldset>', '<legend>', 'name="name"', 'name="email"',
             'name="answers[topic]"', 'name="answers[source]"', 'name="answers[terms]"', 'name="answers[contact]"',
-            'name="website" tabindex="-1" autocomplete="off"', 'name="timezone" value="Europe/Berlin"',
-            'data-last="2026-12-13"', 'booking-picker custom', 'aria-live="polite"', '>Buchen</button>',
+            'class="booking-picker__trap" aria-hidden="true"', 'name="website" tabindex="-1" autocomplete="off"', 'name="timezone" value="Europe/Berlin"',
+            'data-last="2026-12-13"', 'data-navigation hidden', 'data-day-list role="group"', 'data-slot-list', 'booking-picker custom', 'aria-live="polite"', '>Buchen</button>',
             'picker.js?v=', 'picker.css?v=',
         ] as $fragment) {
             $this->assertStringContainsString($fragment, $html);

@@ -1,27 +1,25 @@
-const accept = { Accept: 'application/json' };
+const headers = { Accept: 'application/json' };
 
 for (const form of document.querySelectorAll('[data-booking-picker]')) {
-  const { dataset } = form;
+  const data = form.dataset;
   const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || form.elements.timezone.value;
-  const format = (options) => new Intl.DateTimeFormat(form.lang, options);
-  const day = format({ dateStyle: 'long', timeZone: zone });
+  const format = options => new Intl.DateTimeFormat(form.lang, options).format;
+  const day = format({ weekday: 'short', day: 'numeric', month: 'short', timeZone: zone });
   const time = format({ hour: 'numeric', minute: '2-digit', timeZoneName: 'short', timeZone: zone });
   const calendar = format({ dateStyle: 'medium', timeZone: 'UTC' });
   const list = form.querySelector('[data-slot-list]');
+  const dates = form.querySelector('[data-day-list]');
   const status = form.querySelector('[data-status]');
-  const previous = form.querySelector('[data-previous]');
-  const next = form.querySelector('[data-next]');
-  const range = form.querySelector('[data-range]');
+  const navigation = form.querySelector('[data-navigation]');
+  const [previous, range, next] = navigation.children;
   const submit = form.querySelector('[type=submit]');
   const errors = [...form.querySelectorAll('[data-field-error]')];
-  const days = Number(dataset.days);
-  let from = dataset.first;
-  let to = dataset.last;
+  const days = +data.days;
+  let from = data.first;
+  let to = data.last;
 
   function move(date, offset) {
-    const utc = new Date(date + 'T00:00:00Z');
-    utc.setUTCDate(utc.getUTCDate() + offset);
-    return utc.toISOString().slice(0, 10);
+    return new Date(Date.parse(date) + offset * 86400000).toISOString().slice(0, 10);
   }
 
   function element(tag, text) {
@@ -33,8 +31,8 @@ for (const form of document.querySelectorAll('[data-booking-picker]')) {
   function render(starts, selected) {
     const groups = new Map();
     for (const start of starts) {
-      const date = new Date(start);
-      const label = day.format(date);
+      const date = Date.parse(start);
+      const label = day(date);
       if (!groups.has(label)) {
         const group = document.createElement('fieldset');
         const grid = document.createElement('div');
@@ -50,30 +48,42 @@ for (const form of document.querySelectorAll('[data-booking-picker]')) {
       input.required = true;
       input.checked = start === selected;
       input.setAttribute('aria-describedby', errors[0].id);
-      option.append(input, element('span', time.format(date)));
+      option.append(input, element('span', time(date)));
       groups.get(label).grid.append(option);
     }
-    list.replaceChildren(...(groups.size
-      ? [...groups.values()].map(({ group }) => group)
-      : [element('p', from === dataset.first ? dataset.empty : dataset.emptyPage)]));
+    const buttons = [];
+    function show(button, group) {
+      buttons.forEach(day => day.setAttribute('aria-pressed', String(day === button)));
+      list.replaceChildren(group);
+    }
+
+    for (const [label, { group }] of groups) {
+      const button = element('button', label);
+      button.setAttribute('aria-pressed', 'false');
+      button.type = 'button';
+      button.onclick = () => show(button, group);
+      buttons.push(button);
+      if (group.querySelector(':checked') || buttons.length === 1) show(button, group);
+    }
+    dates.replaceChildren(...buttons);
+    dates.hidden = !buttons.length;
+    if (!buttons.length) list.replaceChildren(element('p', from === data.first ? data.empty : data.emptyPage));
   }
 
   function controls(busy) {
-    previous.disabled = busy || from <= dataset.first;
-    next.disabled = busy || to >= dataset.limit;
+    previous.disabled = busy || from <= data.first;
+    next.disabled = busy || to >= data.limit;
     submit.disabled = busy || !list.querySelector('input');
-    range.textContent = calendar.format(new Date(from)) + ' – ' + calendar.format(new Date(to));
+    range.textContent = `${calendar(Date.parse(from))} – ${calendar(Date.parse(to))}`;
   }
 
   async function load(first, message = '') {
     const last = move(first, days - 1);
-    const url = new URL(dataset.slots);
-    url.searchParams.set('from', first);
-    url.searchParams.set('to', last);
+    const url = data.slots + '?from=' + first + '&to=' + last;
     controls(true);
-    status.textContent = message || dataset.loading;
+    status.textContent = message || data.loading;
     try {
-      const response = await fetch(url, { headers: accept, cache: 'no-store' });
+      const response = await fetch(url, { headers, cache: 'no-store' });
       if (!response.ok) throw new Error();
       const { slots } = await response.json();
       from = first;
@@ -81,17 +91,17 @@ for (const form of document.querySelectorAll('[data-booking-picker]')) {
       render(slots.map(({ start }) => start));
       status.textContent = message;
     } catch {
-      status.textContent = [message, dataset.error].filter(Boolean).join(' ');
+      status.textContent = (message + ' ' + data.error).trim();
     } finally {
       controls(false);
     }
   }
 
-  const initial = [...list.querySelectorAll('input[name=start]')];
-  render(initial.map(({ value }) => value), initial.find(({ checked }) => checked)?.value);
+  const initial = [...list.querySelectorAll('[name=start]')];
+  render(initial.map(input => input.value), list.querySelector(':checked')?.value);
   form.elements.timezone.value = zone;
   form.querySelector('[data-zone]').textContent = zone;
-  form.querySelector('[data-navigation]').hidden = false;
+  navigation.hidden = false;
   controls(false);
 
   for (const [button, step] of [[previous, -days], [next, days]]) {
@@ -106,18 +116,14 @@ for (const form of document.querySelectorAll('[data-booking-picker]')) {
     if (submit.disabled) return;
     const body = new FormData(form);
     controls(true);
-    for (const error of errors) {
-      error.hidden = true;
-    }
-    for (const field of form.querySelectorAll('[aria-invalid]')) {
-      field.removeAttribute('aria-invalid');
-    }
-    status.textContent = dataset.loading;
+    for (const error of errors) error.hidden = true;
+    form.querySelectorAll('[aria-invalid]').forEach(field => field.removeAttribute('aria-invalid'));
+    status.textContent = data.loading;
 
     try {
-      const response = await fetch(form.action, { method: 'POST', headers: accept, body });
+      const response = await fetch(form.action, { method: 'POST', headers, body });
       if (response.status === 409) {
-        await load(from, dataset.conflict);
+        await load(from, data.conflict);
         (list.querySelector('input') || (!next.disabled ? next : previous)).focus();
         return;
       }
@@ -135,15 +141,16 @@ for (const form of document.querySelectorAll('[data-booking-picker]')) {
             firstInvalid ??= field;
           }
         }
-        status.textContent = firstInvalid ? dataset.validation : result.message || dataset.error;
+        status.textContent = firstInvalid ? data.validation : result.message || data.error;
         firstInvalid?.focus();
         return;
       }
 
-      if (!response.ok || !(result.checkout_url || result.manage_url)) throw new Error();
-      window.location.assign(result.checkout_url || result.manage_url);
+      const url = result.checkout_url || result.manage_url;
+      if (!response.ok || !url) throw new Error();
+      location.assign(url);
     } catch {
-      status.textContent = dataset.error;
+      status.textContent = data.error;
     } finally {
       controls(false);
     }

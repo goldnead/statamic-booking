@@ -108,7 +108,7 @@ class NativeBookingTest extends TestCase
             $response = $this->postJson(self::PREFIX.'beratung/book', self::GUEST + [
                 'start' => '2026-12-08T10:00:00Z',
             ])->assertOk();
-            $this->get($response->json('manage_url'))->assertOk()->assertSee('2026-12-08 05:00 EST');
+            $this->get($response->json('manage_url'))->assertOk()->assertSee('Tuesday, December 8, 2026, 5:00 AM (America/New_York)');
             $this->postJson(self::PREFIX.'beratung/book', self::GUEST + [
                 'start' => '2026-12-08T10:00:00Z',
             ])->assertConflict();
@@ -182,6 +182,60 @@ class NativeBookingTest extends TestCase
             $this->assertStringContainsString("METHOD:$method\r\n", $attachment->getBody());
             $this->assertStringContainsString('UID:'.$booking->external_id."@localhost\r\n", $attachment->getBody());
         }
+    }
+
+    public function test_manage_localizes_the_date_and_requires_a_confirmation_step_before_cancelling(): void
+    {
+        Mail::fake();
+        ['booking' => $booking, 'token' => $token] = $this->service->book(
+            $this->type, $this->start('2026-12-14T08:00:00Z'), ['timezone' => 'Europe/Berlin'] + self::GUEST
+        );
+        $url = self::PREFIX.'manage/'.$token;
+
+        app()->setLocale('en');
+        $this->get($url)->assertOk()->assertSee('Monday, December 14, 2026, 9:00 AM (Europe/Berlin)');
+        app()->setLocale('de');
+        $this->get($url)->assertOk()
+            ->assertSee('Montag, 14. Dezember 2026, 09:00 (Europe/Berlin)')
+            ->assertSee('Status:')->assertSee('Bestätigt')
+            ->assertSee('picker.css?v=')
+            ->assertSee('href="http://localhost'.$url.'/cancel"', false)
+            ->assertDontSee('<form method="post"', false);
+
+        $this->get($url.'/cancel')->assertOk()
+            ->assertSee('Möchtest du diesen Termin absagen?')
+            ->assertSee('name="_token"', false)
+            ->assertSee('method="post" action="http://localhost'.$url.'/cancel"', false);
+        $this->assertSame('booked', $booking->refresh()->status);
+
+        $this->post($url.'/cancel')->assertRedirect($url);
+        $this->get($url)->assertOk()->assertSee('Abgesagt')->assertDontSee('Termin absagen');
+        $this->assertSame('cancelled', $booking->refresh()->status);
+    }
+
+    public function test_manage_shows_the_deadline_and_uses_the_configured_contact_with_host_fallback(): void
+    {
+        Mail::fake();
+        app()->setLocale('de');
+        $start = $this->start();
+        $result = $this->service->book($this->type, $start, self::GUEST);
+        $url = self::PREFIX.'manage/'.$result['token'];
+        $this->travelTo($start->subDay());
+
+        config(['statamic-booking.native.contact_email' => 'contact@example.com']);
+        $this->get($url)->assertOk()
+            ->assertSee('Absagen ist bis 24 Stunden vor dem Termin möglich.')
+            ->assertSee('mailto:contact@example.com')
+            ->assertDontSee('mailto:host@example.com');
+        $this->get($url.'/cancel')->assertRedirect($url);
+        $this->postJson($url.'/cancel')->assertConflict();
+
+        config(['statamic-booking.native.contact_email' => null]);
+        $this->get($url)->assertOk()->assertSee('mailto:host@example.com');
+
+        config(['statamic-booking.native.host_email' => null]);
+        $this->get($url)->assertOk()->assertSee('Absagen ist bis 24 Stunden vor dem Termin möglich.')
+            ->assertDontSee('mailto:');
     }
 
     public function test_exact_cutoff_blocks_cancellation(): void
@@ -259,7 +313,7 @@ class NativeBookingTest extends TestCase
         Mail::fake();
         $result = $this->service->book($this->type, $this->start(), self::GUEST);
         $url = self::PREFIX.'manage/'.$result['token'];
-        $this->get($url)->assertOk()->assertSee('Erstgespräch')->assertSee('2026-12-08 05:00 EST');
+        $this->get($url)->assertOk()->assertSee('Erstgespräch')->assertSee('Tuesday, December 8, 2026, 5:00 AM (America/New_York)');
         $this->get($url.'?reschedule=1')->assertOk()->assertSee('2026-12-08T10:15:00Z');
         $this->get(self::PREFIX.'manage/'.str_repeat('x', 40))->assertNotFound();
         $this->travelTo($this->start()->subDay());
@@ -281,7 +335,7 @@ class NativeBookingTest extends TestCase
         $moved = $this->post($url.'/reschedule', ['start' => '2026-12-08T10:15:00Z'])->assertRedirect();
         $newUrl = $moved->headers->get('Location');
         $this->assertNotSame($url, $newUrl);
-        $this->get($newUrl)->assertOk()->assertSee('2026-12-08 11:15 CET');
+        $this->get($newUrl)->assertOk()->assertSee('Tuesday, December 8, 2026, 11:15 AM (Europe/Berlin)');
         $this->get($url)->assertOk()->assertSee('Cancelled');
     }
 

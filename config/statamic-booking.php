@@ -48,6 +48,7 @@ return [
     'table' => 'bookings',
 
     'native' => [
+        'contact_email' => env('BOOKING_CONTACT_EMAIL'),
         'host_email' => env('BOOKING_HOST_EMAIL'),
         'hold_minutes' => 15,
         'feeds' => [

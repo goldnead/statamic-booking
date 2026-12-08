@@ -95,15 +95,34 @@ class BookingController
         return $this->bookingResponse($request, $result['booking'], $result['token']);
     }
 
-    public function manage(Request $request, string $token): Response
+    public function manage(Request $request, string $token): Response|RedirectResponse
+    {
+        return $this->managePage($request, $token, confirmingCancellation: false);
+    }
+
+    public function confirmCancellation(Request $request, string $token): Response|RedirectResponse
+    {
+        return $this->managePage($request, $token, confirmingCancellation: true);
+    }
+
+    private function managePage(Request $request, string $token, bool $confirmingCancellation): Response|RedirectResponse
     {
         $booking = $this->byToken($token);
         $type = $booking->eventType;
         $timezone = $booking->timezone ?? Schedule::current()->timezone;
         $canManage = $type !== null && $this->bookings->canManage($booking);
         $canCancel = $this->bookings->canCancel($booking);
+        if ($confirmingCancellation && ! $canCancel) {
+            return redirect()->route('statamic-booking.native.manage', ['token' => $token])
+                ->header('Cache-Control', 'no-store')->header('Referrer-Policy', 'no-referrer');
+        }
+
+        $cancellationHours = $canCancel ? null : $this->bookings->managementCutoffHours($booking, forCancellation: true);
+        $contactEmail = trim((string) config('statamic-booking.native.contact_email'))
+            ?: trim((string) config('statamic-booking.native.host_email'));
+        $css = PickerAssetController::url('picker.css');
         $coachingNoticeHours = $type === null ? null : CoachingBridge::noticeHours($type);
-        $showSlots = $canManage && $type->active && $type->price_cents === null && ! isset($booking->meta['payment_id']) && $request->boolean('reschedule');
+        $showSlots = ! $confirmingCancellation && $canManage && $type->active && $type->price_cents === null && ! isset($booking->meta['payment_id']) && $request->boolean('reschedule');
         $slots = [];
 
         if ($showSlots) {
@@ -115,7 +134,8 @@ class BookingController
         }
 
         return response()->view('statamic-booking::native.manage', compact(
-            'booking', 'type', 'timezone', 'token', 'canManage', 'canCancel', 'coachingNoticeHours', 'showSlots', 'slots'
+            'booking', 'type', 'timezone', 'token', 'canManage', 'canCancel', 'coachingNoticeHours', 'showSlots', 'slots',
+            'confirmingCancellation', 'cancellationHours', 'contactEmail', 'css',
         ))->header('Cache-Control', 'no-store')->header('Referrer-Policy', 'no-referrer');
     }
 
