@@ -16,7 +16,7 @@ class Schedule extends Model
 
     public static function current(): self
     {
-        return static::query()->firstOrCreate(['id' => 1], ['weekly' => []]);
+        return static::query()->createOrFirst(['id' => 1], ['weekly' => []]);
     }
 
     public function getTable(): string

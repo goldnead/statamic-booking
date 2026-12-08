@@ -126,7 +126,7 @@ class BookingService
         return $type !== null && $booking->cancelled_at === null
             && in_array($booking->status, [Booking::STATUS_BOOKED, Booking::STATUS_REQUESTED, Booking::STATUS_RESCHEDULED], true)
             && $booking->scheduled_at !== null
-            && $booking->scheduled_at->toImmutable()->utc()->subHours($type->cancel_cutoff_hours) > ($now ?? CarbonImmutable::now());
+            && $booking->scheduled_at->subHours($type->cancel_cutoff_hours) > ($now ?? CarbonImmutable::now());
     }
 
     private function decide(Booking $b, bool $confirm): void
@@ -197,7 +197,7 @@ class BookingService
             'endpoint' => Str::substr('native:'.$type->handle, 0, 64),
             'external_id' => (string) Str::uuid(),
             'event_type_id' => $type->id,
-            'scheduled_at' => $start->setTimezone(date_default_timezone_get()),
+            'scheduled_at' => $start->utc(),
             'duration_minutes' => $type->duration_minutes,
             'meeting_url' => $type->location_type === 'link' ? $type->location_value : null,
             'status' => $type->requires_confirmation ? Booking::STATUS_REQUESTED : Booking::STATUS_BOOKED,
@@ -211,7 +211,7 @@ class BookingService
     {
         $booking->update([
             'status' => $status,
-            'cancelled_at' => $now->setTimezone(date_default_timezone_get()),
+            'cancelled_at' => $now->utc(),
         ]);
     }
 

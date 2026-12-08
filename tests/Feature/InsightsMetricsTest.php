@@ -51,6 +51,24 @@ class InsightsMetricsTest extends TestCase
     /** Collects what the service provider registers. */
     protected object $insights;
 
+    #[Test]
+    public function scheduled_metrics_use_utc_bounds_for_a_local_period(): void
+    {
+        $period = Period::between(
+            Carbon::parse('2026-09-10 00:00:00', 'Europe/Berlin'),
+            Carbon::parse('2026-09-10 23:59:59', 'Europe/Berlin'),
+        );
+        DB::table(Booking::tableName())->insert([
+            ['endpoint' => 'cal', 'external_id' => 'inside', 'scheduled_at' => '2026-09-09 22:00:00'],
+            ['endpoint' => 'cal', 'external_id' => 'at-end', 'scheduled_at' => '2026-09-10 22:00:00'],
+        ]);
+
+        $query = new MetricQuery($period);
+        $metric = new Scheduled;
+        $this->assertSame(1, $metric->value($query));
+        $this->assertSame(['2026-09-09' => 1], $metric->series($query));
+    }
+
     protected function setUp(): void
     {
         // Before the application exists, all three. The contracts have to be

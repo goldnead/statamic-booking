@@ -52,8 +52,8 @@ return new class extends Migration
 
         Schema::create($prefix.'_blocks', function (Blueprint $table) {
             $table->id();
-            $table->timestamp('starts_at')->index();
-            $table->timestamp('ends_at');
+            $table->dateTime('starts_at')->index();
+            $table->dateTime('ends_at');
             $table->string('note')->nullable();
             $table->timestamps();
         });
@@ -61,8 +61,8 @@ return new class extends Migration
         Schema::table($prefix, function (Blueprint $table) {
             $table->unsignedBigInteger('event_type_id')->nullable()->index();
             $table->string('token_hash', 64)->nullable()->unique();
-            $table->timestamp('hold_expires_at')->nullable();
-            $table->timestamp('reminder_sent_at')->nullable();
+            $table->dateTime('hold_expires_at')->nullable();
+            $table->dateTime('reminder_sent_at')->nullable();
         });
     }
 

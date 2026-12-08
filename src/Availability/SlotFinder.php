@@ -3,6 +3,7 @@
 namespace Goldnead\StatamicBooking\Availability;
 
 use Carbon\CarbonImmutable;
+use Goldnead\StatamicBooking\Casts\UtcDateTime;
 use Goldnead\StatamicBooking\Contracts\BusySource;
 use Goldnead\StatamicBooking\Models\Block;
 use Goldnead\StatamicBooking\Models\Booking;
@@ -16,8 +17,19 @@ class SlotFinder
     /** @param iterable<BusySource> $busySources */
     public function __construct(private readonly iterable $busySources = []) {}
 
-    /** @return list<array{start: CarbonImmutable, end: CarbonImmutable}> */
+    /**
+     * Both bounds are inclusive calendar days in the schedule timezone.
+     * Each input supplies its date via toDateString().
+     *
+     * @return list<array{start: CarbonImmutable, end: CarbonImmutable}>
+     */
     public function slots(EventType $type, CarbonImmutable $fromDate, CarbonImmutable $toDate, ?CarbonImmutable $now = null, ?Booking $ignore = null): array
+    {
+        return $this->slotsForSchedule(Schedule::current(), $type, $fromDate, $toDate, $now, $ignore);
+    }
+
+    /** @return list<array{start: CarbonImmutable, end: CarbonImmutable}> */
+    private function slotsForSchedule(Schedule $schedule, EventType $type, CarbonImmutable $fromDate, CarbonImmutable $toDate, ?CarbonImmutable $now, ?Booking $ignore): array
     {
         $duration = $type->duration_minutes;
         $interval = $type->slot_interval_minutes ?? $duration;
@@ -26,10 +38,9 @@ class SlotFinder
             return [];
         }
 
-        $schedule = Schedule::current();
         $zone = $schedule->timezone;
-        $firstDay = $fromDate->setTimezone($zone)->startOfDay();
-        $lastDay = $toDate->setTimezone($zone)->startOfDay();
+        $firstDay = CarbonImmutable::parse($fromDate->toDateString(), $zone);
+        $lastDay = CarbonImmutable::parse($toDate->toDateString(), $zone);
         $now = ($now ?? CarbonImmutable::now())->setTimezone($zone);
         $earliest = $now->utc()->addMinutes($type->min_notice_minutes);
         $latest = $now->addDays($type->max_days_ahead)->utc();
@@ -88,7 +99,10 @@ class SlotFinder
 
     public function isFree(EventType $type, CarbonImmutable $start, ?CarbonImmutable $now = null): bool
     {
-        foreach ($this->slots($type, $start, $start, $now) as $slot) {
+        $schedule = Schedule::current();
+        $day = $start->setTimezone($schedule->timezone);
+
+        foreach ($this->slotsForSchedule($schedule, $type, $day, $day, $now, null) as $slot) {
             if ($slot['start']->equalTo($start)) {
                 return true;
             }
@@ -103,12 +117,14 @@ class SlotFinder
     private function bookingAvailability(EventType $type, CarbonImmutable $from, CarbonImmutable $to, CarbonImmutable $now, ?Booking $ignore): array
     {
         $bookings = Booking::query()
-            ->where('scheduled_at', '<', $this->databaseTime($to))
+            // Look back one day, assuming appointments last at most 24 hours.
+            ->where('scheduled_at', '>=', UtcDateTime::format($from->subDay()))
+            ->where('scheduled_at', '<', UtcDateTime::format($to))
             ->where(function (Builder $query) use ($now): void {
                 $query->whereIn('status', [Booking::STATUS_BOOKED, Booking::STATUS_RESCHEDULED, Booking::STATUS_REQUESTED])
                     ->orWhere(function (Builder $query) use ($now): void {
                         $query->where('status', Booking::STATUS_HELD)
-                            ->where('hold_expires_at', '>', $this->databaseTime($now));
+                            ->where('hold_expires_at', '>', UtcDateTime::format($now));
                     });
             });
 
@@ -120,7 +136,7 @@ class SlotFinder
         $dailyCounts = [];
 
         foreach ($bookings->cursor() as $booking) {
-            $start = $booking->scheduled_at?->toImmutable()->utc();
+            $start = $booking->scheduled_at;
             if ($start === null) {
                 continue;
             }
@@ -130,8 +146,9 @@ class SlotFinder
                 $dailyCounts[$date] = ($dailyCounts[$date] ?? 0) + 1;
             }
 
-            if ($booking->duration_minutes > 0) {
-                $end = $start->addMinutes($booking->duration_minutes);
+            $duration = $booking->duration_minutes ?? $type->duration_minutes;
+            if ($duration > 0) {
+                $end = $start->addMinutes($duration);
                 if ($end > $from) {
                     $busy[] = [$start, $end];
                 }
@@ -146,9 +163,9 @@ class SlotFinder
     {
         $busy = [];
 
-        foreach (Block::query()->where('starts_at', '<', $this->databaseTime($to))
-            ->where('ends_at', '>', $this->databaseTime($from))->cursor() as $block) {
-            $busy[] = [$block->starts_at->utc(), $block->ends_at->utc()];
+        foreach (Block::query()->where('starts_at', '<', UtcDateTime::format($to))
+            ->where('ends_at', '>', UtcDateTime::format($from))->cursor() as $block) {
+            $busy[] = [$block->starts_at, $block->ends_at];
         }
 
         foreach ($this->busySources as $source) {
@@ -170,10 +187,5 @@ class SlotFinder
         }
 
         return false;
-    }
-
-    private function databaseTime(CarbonImmutable $time): CarbonImmutable
-    {
-        return $time->setTimezone(date_default_timezone_get());
     }
 }

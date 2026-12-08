@@ -2,6 +2,8 @@
 
 namespace Goldnead\StatamicBooking\Models;
 
+use Carbon\CarbonImmutable;
+use Goldnead\StatamicBooking\Casts\UtcDateTime;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -13,8 +15,10 @@ use Illuminate\Support\Carbon;
  * @property string $endpoint
  * @property string $external_id
  * @property string $status
- * @property Carbon|null $scheduled_at
- * @property Carbon|null $cancelled_at
+ * @property CarbonImmutable|null $scheduled_at
+ * @property CarbonImmutable|null $cancelled_at
+ * @property CarbonImmutable|null $hold_expires_at
+ * @property CarbonImmutable|null $reminder_sent_at
  * @property Carbon|null $created_at
  * @property int|null $id
  * @property string|null $token_hash
@@ -87,10 +91,10 @@ class Booking extends Model
     protected function casts(): array
     {
         return [
-            'scheduled_at' => 'datetime',
-            'cancelled_at' => 'datetime',
-            'hold_expires_at' => 'datetime',
-            'reminder_sent_at' => 'datetime',
+            'scheduled_at' => UtcDateTime::class,
+            'cancelled_at' => UtcDateTime::class,
+            'hold_expires_at' => UtcDateTime::class,
+            'reminder_sent_at' => UtcDateTime::class,
             'event_type_id' => 'integer',
             'meta' => 'array',
             'duration_minutes' => 'integer',
@@ -106,7 +110,7 @@ class Booking extends Model
         // Requests and holds have yet to become confirmed appointments.
         return $query->whereNull('cancelled_at')
             ->whereNotIn('status', [self::STATUS_REQUESTED, self::STATUS_HELD])
-            ->where('scheduled_at', '>=', now())
+            ->where('scheduled_at', '>=', UtcDateTime::format(now()))
             ->orderBy('scheduled_at');
     }
 

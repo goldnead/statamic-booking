@@ -11,6 +11,7 @@ use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Models\Override;
 use Goldnead\StatamicBooking\Models\Schedule;
 use Goldnead\StatamicBooking\Tests\TestCase;
+use Illuminate\Support\Facades\DB;
 use PHPUnit\Framework\Attributes\Test;
 
 class SlotFinderTest extends TestCase
@@ -153,6 +154,68 @@ class SlotFinderTest extends TestCase
         $this->type->active = false;
         $this->assertFalse($finder->isFree($this->type, $this->utc('2026-03-23 09:00'), $now));
         $this->assertSame([], $this->starts());
+    }
+
+    #[Test]
+    public function cal_webhook_blocks_the_utc_slot_with_a_berlin_app_timezone(): void
+    {
+        $previousTimezone = date_default_timezone_get();
+        config([
+            'app.timezone' => 'Europe/Berlin',
+            'statamic-booking.endpoints' => ['beratung' => ['secret' => 'geheim']],
+        ]);
+        date_default_timezone_set('Europe/Berlin');
+
+        try {
+            Schedule::current()->update(['weekly' => ['mon' => [['08:00', '11:00']]]]);
+            $this->deliver($this->created(['payload' => [
+                'startTime' => '2026-03-23T09:00:00Z',
+                'endTime' => '2026-03-23T09:30:00Z',
+            ]]))->assertOk();
+
+            $slots = $this->starts();
+            $this->assertNotContains('09:00', $slots);
+            $this->assertContains('07:00', $slots);
+        } finally {
+            date_default_timezone_set($previousTimezone);
+        }
+    }
+
+    #[Test]
+    public function a_booking_without_duration_blocks_for_the_requested_type_duration(): void
+    {
+        $this->booking(['duration_minutes' => null]);
+
+        $this->assertSame(['09:00', '10:00', '10:30'], $this->starts());
+    }
+
+    #[Test]
+    public function utc_end_of_day_does_not_add_a_schedule_day(): void
+    {
+        $window = [['10:00', '11:00']];
+        Schedule::current()->update(['weekly' => ['mon' => $window, 'tue' => $window]]);
+        $day = $this->utc('2026-03-23');
+        $slots = (new SlotFinder)->slots($this->type, $day, $day->endOfDay(), $this->utc('2026-03-01'));
+
+        $this->assertSame(['2026-03-23 09:00', '2026-03-23 09:30'], array_map(
+            fn (array $slot) => $slot['start']->format('Y-m-d H:i'),
+            $slots,
+        ));
+    }
+
+    #[Test]
+    public function bookings_are_queried_from_one_day_before_the_window(): void
+    {
+        DB::enableQueryLog();
+        try {
+            $this->starts();
+            $query = collect(DB::getQueryLog())->first(fn (array $query) => str_contains($query['query'], '"scheduled_at" <'));
+            $this->assertStringContainsString('"scheduled_at" >=', $query['query']);
+            $this->assertContains('2026-03-21 23:00:00', $query['bindings']);
+        } finally {
+            DB::disableQueryLog();
+            DB::flushQueryLog();
+        }
     }
 
     private function starts(string $date = '2026-03-23', ?CarbonImmutable $now = null, ?SlotFinder $finder = null): array

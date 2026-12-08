@@ -3,6 +3,7 @@
 namespace Goldnead\StatamicBooking\Models;
 
 use Carbon\CarbonImmutable;
+use Goldnead\StatamicBooking\Casts\UtcDateTime;
 use Illuminate\Database\Eloquent\Model;
 
 /**
@@ -20,6 +21,6 @@ class Block extends Model
 
     protected function casts(): array
     {
-        return ['starts_at' => 'immutable_datetime', 'ends_at' => 'immutable_datetime'];
+        return ['starts_at' => UtcDateTime::class, 'ends_at' => UtcDateTime::class];
     }
 }

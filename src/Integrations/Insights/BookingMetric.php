@@ -2,10 +2,12 @@
 
 namespace Goldnead\StatamicBooking\Integrations\Insights;
 
+use Goldnead\StatamicBooking\Casts\UtcDateTime;
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicInsights\Support\MetricQuery;
 use Goldnead\StatamicInsights\Support\TableMetric;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Facades\DB;
 
 /**
  * What every booking figure has in common.
@@ -52,32 +54,23 @@ abstract class BookingMetric extends TableMetric
         return __('statamic-booking::messages.metric_group');
     }
 
-    /**
-     * The rows inside the window — and only those that have the date at all.
-     *
-     * The `whereNotNull` is the whole of this override and it is not
-     * decoration. Upstream, windowing is two `when()` clauses on the period's
-     * bounds, so a row whose timestamp is null is excluded by the comparisons
-     * — a null is never `>=` anything. **On an open-ended period there are no
-     * comparisons.** `Period::fromPreset('all')` carries no bounds, both
-     * clauses fall away, and every row in the table comes back regardless of
-     * whether the thing being counted ever happened.
-     *
-     * Every column here is nullable, so that is not a hypothetical: over "all
-     * time" `booking.cancelled` would have counted every booking ever made as a
-     * cancellation, and `booking.scheduled` would have counted the `requested`
-     * rows that have no date yet — silently, and only on the one preset nobody
-     * tests by hand. It would also have put a `null` bucket into the series,
-     * because truncating a null timestamp produces a null key.
-     *
-     * So the condition is stated rather than inherited from the shape of the
-     * window: counting something *on* a date means the date exists.
-     */
+    /** Count dated rows inside the half-open period using UTC bounds. */
     protected function inPeriod(MetricQuery $query, ?string $column = null): Builder
     {
         $column ??= $this->timestamp();
+        $from = $query->period->from;
+        $to = $query->period->toExclusive();
+        $rows = DB::table($this->table())->whereNotNull($column);
 
-        return parent::inPeriod($query, $column)->whereNotNull($column);
+        if ($from !== null) {
+            $rows->where($column, '>=', UtcDateTime::format($from));
+        }
+
+        if ($to !== null) {
+            $rows->where($column, '<', UtcDateTime::format($to));
+        }
+
+        return $this->brandScoped($rows);
     }
 
     /**

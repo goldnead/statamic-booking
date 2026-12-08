@@ -21,6 +21,7 @@ return [
     'status_booked' => 'Gebucht',
     'status_rescheduled' => 'Verschoben',
     'status_requested' => 'Angefragt',
+    'status_held' => 'Reserviert',
     'status_cancelled' => 'Abgesagt',
     'status_rejected' => 'Abgelehnt',
     'column_email' => 'Adresse',

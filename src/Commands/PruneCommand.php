@@ -2,6 +2,7 @@
 
 namespace Goldnead\StatamicBooking\Commands;
 
+use Goldnead\StatamicBooking\Casts\UtcDateTime;
 use Goldnead\StatamicBooking\Models\Booking;
 use Illuminate\Console\Command;
 use Statamic\Console\RunsInPlease;
@@ -33,7 +34,7 @@ class PruneCommand extends Command
         // promise this command exists to keep.
         $deleted = Booking::query()
             ->where(function ($query) use ($cutoff): void {
-                $query->where('scheduled_at', '<', $cutoff)
+                $query->where('scheduled_at', '<', UtcDateTime::format($cutoff))
                     ->orWhere(function ($query) use ($cutoff): void {
                         $query->whereNull('scheduled_at')->where('created_at', '<', $cutoff);
                     });

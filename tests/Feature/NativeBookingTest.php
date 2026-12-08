@@ -98,6 +98,31 @@ class NativeBookingTest extends TestCase
         Mail::assertQueued(HostNotificationMail::class, fn ($mail) => $mail->hasTo('host@example.com'));
     }
 
+    public function test_native_booking_stores_utc_and_displays_guest_time_with_a_berlin_app_timezone(): void
+    {
+        config(['app.timezone' => 'Europe/Berlin', 'mail.default' => 'array', 'queue.default' => 'sync']);
+        $previousTimezone = date_default_timezone_get();
+        date_default_timezone_set('Europe/Berlin');
+
+        try {
+            $response = $this->postJson(self::PREFIX.'beratung/book', self::GUEST + [
+                'start' => '2026-12-08T10:00:00Z',
+            ])->assertOk();
+            $this->get($response->json('manage_url'))->assertOk()->assertSee('2026-12-08 05:00 EST');
+            $this->postJson(self::PREFIX.'beratung/book', self::GUEST + [
+                'start' => '2026-12-08T10:00:00Z',
+            ])->assertConflict();
+
+            $message = Mail::mailer()->getSymfonyTransport()->messages()[0]->getOriginalMessage();
+            $calendar = $message->getAttachments()[0]->getBody();
+            $this->assertStringContainsString("DTSTART:20261208T100000Z\r\n", $calendar);
+            $this->assertStringContainsString("DTEND:20261208T103000Z\r\n", $calendar);
+            $this->assertSame('2026-12-08 10:00:00', Booking::firstOrFail()->getRawOriginal('scheduled_at'));
+        } finally {
+            date_default_timezone_set($previousTimezone);
+        }
+    }
+
     public function test_request_can_be_confirmed_or_rejected_only_once(): void
     {
         Mail::fake();
