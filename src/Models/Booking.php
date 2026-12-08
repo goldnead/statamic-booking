@@ -15,6 +15,7 @@ use Illuminate\Support\Carbon;
  * @property Carbon|null $scheduled_at
  * @property Carbon|null $cancelled_at
  * @property Carbon|null $created_at
+ * @property int|null $event_type_id
  * @property string|null $timezone
  * @property int|null $duration_minutes
  * @property string|null $name
@@ -35,6 +36,8 @@ class Booking extends Model
 
     /** Asked for, not yet agreed. Deliberately not "upcoming". */
     public const STATUS_REQUESTED = 'requested';
+
+    public const STATUS_HELD = 'held';
 
     protected $guarded = [];
 
@@ -71,6 +74,7 @@ class Booking extends Model
             self::STATUS_BOOKED,
             self::STATUS_RESCHEDULED,
             self::STATUS_REQUESTED,
+            self::STATUS_HELD,
             self::STATUS_CANCELLED,
             self::STATUS_REJECTED,
         ];
@@ -81,6 +85,9 @@ class Booking extends Model
         return [
             'scheduled_at' => 'datetime',
             'cancelled_at' => 'datetime',
+            'hold_expires_at' => 'datetime',
+            'reminder_sent_at' => 'datetime',
+            'event_type_id' => 'integer',
             'meta' => 'array',
             'duration_minutes' => 'integer',
         ];
@@ -92,10 +99,9 @@ class Booking extends Model
      */
     public function scopeUpcoming(Builder $query): Builder
     {
-        // `requested` is excluded on purpose: it has been asked for, not agreed.
-        // Showing it as upcoming is how a calendar tells its owner a lie.
+        // Requests and holds have yet to become confirmed appointments.
         return $query->whereNull('cancelled_at')
-            ->where('status', '!=', self::STATUS_REQUESTED)
+            ->whereNotIn('status', [self::STATUS_REQUESTED, self::STATUS_HELD])
             ->where('scheduled_at', '>=', now())
             ->orderBy('scheduled_at');
     }

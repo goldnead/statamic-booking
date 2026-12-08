@@ -1,0 +1,54 @@
+<?php
+
+namespace Goldnead\StatamicBooking\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
+
+/**
+ * @property int $id
+ * @property int $duration_minutes
+ * @property int $buffer_before_minutes
+ * @property int $buffer_after_minutes
+ * @property int $min_notice_minutes
+ * @property int $max_days_ahead
+ * @property int|null $slot_interval_minutes
+ * @property int|null $daily_limit
+ * @property bool $active
+ */
+class EventType extends Model
+{
+    protected $guarded = [];
+
+    protected $attributes = [
+        'buffer_before_minutes' => 0,
+        'buffer_after_minutes' => 0,
+        'min_notice_minutes' => 0,
+        'max_days_ahead' => 60,
+        'requires_confirmation' => false,
+        'location_type' => 'link',
+        'currency' => 'EUR',
+        'cancel_cutoff_hours' => 24,
+        'active' => true,
+    ];
+
+    public function getTable(): string
+    {
+        return Booking::tableName().'_event_types';
+    }
+
+    protected function casts(): array
+    {
+        return [
+            'questions' => 'array',
+            'active' => 'boolean',
+            'requires_confirmation' => 'boolean',
+        ];
+    }
+
+    /** @return HasMany<Booking, $this> */
+    public function bookings(): HasMany
+    {
+        return $this->hasMany(Booking::class, 'event_type_id');
+    }
+}

@@ -3,6 +3,7 @@
 namespace Goldnead\StatamicBooking;
 
 use Goldnead\BrandContext\Settings\SettingsRegistry;
+use Goldnead\StatamicBooking\Availability\SlotFinder;
 use Goldnead\StatamicBooking\Http\Controllers\Cp\BookingsController;
 use Goldnead\StatamicBooking\Integrations\Insights\CancellationRate;
 use Goldnead\StatamicBooking\Integrations\Insights\Cancelled;
@@ -57,6 +58,9 @@ class ServiceProvider extends AddonServiceProvider
 
         $this->app->scoped(SignatureVerifier::class);
         $this->app->scoped(BookingRecorder::class);
+        $this->app->when(SlotFinder::class)
+            ->needs('$busySources')
+            ->giveTagged('statamic-booking.busy-sources');
     }
 
     /**
