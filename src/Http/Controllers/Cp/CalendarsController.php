@@ -3,6 +3,7 @@
 namespace Goldnead\StatamicBooking\Http\Controllers\Cp;
 
 use Goldnead\StatamicBooking\Models\Feed;
+use Goldnead\StatamicBooking\Native\Feeds\FeedFetcher;
 use Goldnead\StatamicBooking\Native\Feeds\FeedHealth;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
@@ -73,6 +74,11 @@ class CalendarsController extends SetupListingController
         }
 
         $record->fill($values)->save();
+
+        // A new, re-addressed or re-enabled feed would block every slot until the next scheduled run.
+        if ($record->active && FeedHealth::reason($record) !== null) {
+            app(FeedFetcher::class)->refresh($record);
+        }
 
         return $this->saved();
     }

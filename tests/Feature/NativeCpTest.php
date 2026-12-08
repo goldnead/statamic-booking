@@ -188,6 +188,25 @@ class NativeCpTest extends TestCase
             ->assertOk()->assertJsonPath('success', true)->assertDontSee('private-url-with-token');
     }
 
+    public function test_saving_an_active_calendar_that_would_block_fetches_it_right_away(): void
+    {
+        $this->signIn('manage booking setup');
+        $this->mock(FeedFetcher::class)->shouldReceive('refresh')->once()->andReturnUsing(function (Feed $feed) {
+            $feed->update(['fetched_at' => now()]);
+
+            return true;
+        });
+
+        $this->postJson('/cp/booking/calendars', ['label' => 'A', 'url' => 'https://calendar.example.test/a.ics', 'active' => true])->assertOk();
+        $feed = Feed::query()->sole();
+        $this->assertNotNull($feed->fetched_at);
+
+        // Healthy now: renaming does not fetch again (once() above).
+        $this->patchJson("/cp/booking/calendars/{$feed->id}", ['label' => 'B', 'url' => '', 'active' => true])->assertOk();
+        // Inactive feeds never block, so saving one does not fetch either.
+        $this->postJson('/cp/booking/calendars', ['label' => 'C', 'url' => 'https://calendar.example.test/c.ics', 'active' => false])->assertOk();
+    }
+
     public function test_calendar_deletion_requires_setup_permission(): void
     {
         $feed = Feed::create(['label' => 'Calendar', 'url' => 'https://calendar.example.test/private.ics']);
