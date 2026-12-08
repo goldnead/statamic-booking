@@ -1,15 +1,17 @@
 <!-- statamic:hide -->
 # Statamic Booking
-> Records Cal.com bookings in Statamic — signed, idempotent, and out of your way.
+> Takes appointments on your own site, and records Cal.com bookings in Statamic — signed, idempotent, and out of your way.
 <!-- /statamic:hide -->
 
-This addon does **not** build a calendar. Availability, time zones, reschedules and reminders are a
-solved problem, and solving them again badly is the usual way a booking feature goes wrong. Cal.com
-does that part; this records what it decided, and gives your site a place to react.
+This addon does **not** replace your calendar. For Cal.com bookings, Cal.com does availability, time
+zones and reschedules; this records what it decided and gives your site a place to react. Native
+appointments (below) come with their own slot finder: weekly hours, date overrides, blocks, and iCal
+feeds read as busy time.
 
 ## Requirements
 
-Statamic 6 · PHP 8.2+ · a database · a Cal.com account (the free plan is enough).
+Statamic 6 · PHP 8.2+ · a database · a Cal.com account (the free plan is enough) for Cal.com
+bookings. Native appointments need no Cal.com account.
 
 ## Installation
 
@@ -158,8 +160,19 @@ after the cancellation deadline. It defaults to the booking host email.
 Run `php artisan vendor:publish --tag=statamic-booking-views` to override the addon views, including
 the manage page at `resources/views/vendor/statamic-booking/native/manage.blade.php`.
 
-Run `php artisan schedule:run` every minute. Reminders, calendar feed refreshes and, when the
-payment integration is installed, expired payment hold cleanup depend on the scheduler.
+Run `php artisan schedule:run` every minute. Reminders (`statamic:booking:reminders`), calendar feed
+refreshes (`statamic:booking:feeds`) and expired hold cleanup (`statamic:booking:release-holds`)
+depend on the scheduler.
+
+### Optional integrations
+
+Each one switches on only when the named addon is installed:
+
+- **statamic-payments:** priced event types become payable. Expired holds without a paid payment are released.
+- **statamic-coaching:** an event type can track or credit coaching sessions. The coaching cancellation notice applies (`coaching.min_cancellation_notice_hours`, default 24).
+- **statamic-leadhub:** guests of made and requested bookings are recorded as contacts.
+- **statamic-webhook-manager:** `booking.made`, `booking.requested`, `booking.rescheduled` and `booking.cancelled` become webhook triggers.
+- **statamic-email-templates:** the confirmation, request, host and cancellation mails can be customized.
 
 ## In the Control Panel
 
@@ -169,11 +182,13 @@ core's `Listing` rather than a table of its own. Two filters: status, and upcomi
 
 The buyer's address is its own column and is **hidden until asked for**.
 
-Read-only, deliberately. Cal.com owns these appointments; a cancel button here would put the site and
-the calendar out of step, with the site being the one that is wrong.
+Cal.com bookings stay read-only, deliberately. Cal.com owns those appointments; a cancel button here
+would put the site and the calendar out of step, with the site being the one that is wrong. Your own
+(native) bookings can be confirmed, rejected and cancelled here.
 
-Access is the `access bookings utility` permission, which appears in Statamic's own permission list
-once the addon is installed. **This is the only place names and addresses are shown** — the Antlers
+Viewing needs the `access bookings utility` permission; acting on native bookings needs
+`manage bookings`, and event types, availability and calendars need `manage booking setup`. All three
+appear in Statamic's own permission list once the addon is installed. **This is the only place names and addresses are shown** — the Antlers
 tags, which anyone can drop into a public template, carry none of it.
 
 ## Configuration
@@ -189,6 +204,10 @@ Every key lives in `config/statamic-booking.php`.
 | `signature.tolerance_seconds` | `300` | Too tight and clock drift refuses real deliveries; too loose and a replay window opens. |
 | `rate_limit` | `60` | Per minute, per IP. |
 | `keep_days` | `730` | Null keeps every name and address forever, which is the opposite of data minimisation. |
+
+Native appointments use the `native` block of the same file: `contact_email` and `host_email` (set by
+`BOOKING_CONTACT_EMAIL` and `BOOKING_HOST_EMAIL`), `hold_minutes`, the booking throttle, `max_open_per_email`,
+and `feeds`, where `max_age_minutes` reads `BOOKING_FEEDS_MAX_AGE`.
 
 ## What it stores
 

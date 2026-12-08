@@ -1,5 +1,38 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- **Native appointments without Cal.com.** Event types (Control Panel: Bookings → Event types), a weekly schedule with date overrides and blocks (Availability), and iCal feeds as busy times (Calendars). Slots are computed by `SlotFinder`. Guests get confirmation, request, cancellation and reminder mails with an `.ics` attachment, the host gets a notification, and the manage page lets them cancel or reschedule. Run `php artisan migrate` first.
+- **Picker tag** `{{ booking:picker }}` renders the slot picker and booking form. Parameters: `type` (required, the handle of an active event type), `days` (default 14, range 1–42), `locale` (default: the site's locale) and `class`. The first page of slots and the form work without JavaScript.
+- **Routes** in `routes/web.php`: `/!/statamic-booking/native/{type}/slots`, `{type}/book`, `booked`, `manage/{token}` with its cancel and reschedule routes, and the picker assets. `routes/cp.php` adds the setup, availability and action routes under `booking.*`.
+- **Commands** (scheduled in `src/ServiceProvider.php`; `php artisan schedule:run` every minute):
+  - `statamic:booking:release-holds`, every minute: releases holds that expired without payment.
+  - `statamic:booking:feeds`, every ten minutes: refreshes active iCal feeds.
+  - `statamic:booking:reminders`, every five minutes: queues due reminders for native bookings.
+- **Migrations:** `create_native_booking_tables` (event types, schedule, overrides, blocks), `create_booking_feeds_table`, `add_attempted_at_to_booking_feeds`, `expire_released_booking_holds`, `add_coaching_to_event_types`.
+- **Config** `statamic-booking.native`: `contact_email` (`BOOKING_CONTACT_EMAIL`), `host_email` (`BOOKING_HOST_EMAIL`), `hold_minutes` (15), `throttle.book_per_minute` (10), `max_open_per_email` (3), `feeds.allow_private_hosts` (false), `feeds.max_age_minutes` (`BOOKING_FEEDS_MAX_AGE`, 360) and `feeds.when_unhealthy` (`block`).
+- **Permissions** in the `statamic-booking` group: `manage booking setup` and `manage bookings`.
+- **Optional integrations**, active only when the other addon is installed:
+  - statamic-payments: priced event types are catalogue items `booking.<handle>`, and a `PaymentPaid` event is passed to `BookingService::paymentPaid`.
+  - statamic-coaching: per event type, track or credit coaching, with the coaching cancellation notice (`coaching.min_cancellation_notice_hours`, default 24).
+  - statamic-leadhub: guest contact on made and requested bookings.
+  - statamic-webhook-manager: triggers `booking.made`, `booking.requested`, `booking.rescheduled` and `booking.cancelled`.
+  - statamic-email-templates: the confirmation, request, host and cancellation mails.
+- **Dependency:** `sabre/vobject` ^4.5, for reading iCal feeds.
+
+### Changed
+
+- Times in the database are stored in UTC. The booking models, the slot finder and the services read and write them through `UtcDateTime` (`src/Casts/UtcDateTime.php`).
+- Booking statuses `held` and `expired` were added for paid holds. `scopeUpcoming` leaves out `requested`, `held` and `expired` bookings.
+
+### Security
+
+- iCal feeds: the fetcher refuses private and internal hosts unless `native.feeds.allow_private_hosts` is set (`src/Native/Feeds/FeedFetcher.php`, `HostResolver.php`). An unhealthy feed blocks slots by default (`when_unhealthy: block`).
+- Manage links use a 40-character token, and the routes accept nothing else. A coaching booking hands out its manage link only by mail, also after payment.
+- Booking requests are throttled per IP (`statamic-booking-book` limiter, `throttle.book_per_minute`), and `max_open_per_email` caps the open bookings one address can hold.
+
 ## 1.8.0 (2026-11-18)
 
 ### Changed
