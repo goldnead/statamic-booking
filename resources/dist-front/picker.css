@@ -1,0 +1,77 @@
+.booking-picker {
+    display: grid;
+    gap: var(--booking-gap, 1rem);
+    font: inherit;
+    color: inherit;
+}
+
+.booking-picker [hidden],
+.booking-picker__trap {
+    display: none;
+}
+
+.booking-picker p {
+    margin: 0;
+}
+
+.booking-picker label,
+.booking-picker fieldset {
+    display: block;
+}
+
+.booking-picker fieldset {
+    min-inline-size: 0;
+    margin: 0 0 calc(var(--booking-gap, 1rem) / 2);
+    border: 0;
+    padding: 0;
+}
+
+.booking-picker legend {
+    margin-block-end: calc(var(--booking-gap, 1rem) / 2);
+}
+
+.booking-picker__navigation,
+.booking-picker__times {
+    gap: calc(var(--booking-gap, 1rem) / 2);
+}
+
+.booking-picker__navigation:not([hidden]) {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+}
+
+.booking-picker__times {
+    display: grid;
+    grid-template-columns: repeat(auto-fit, minmax(min(9rem, 100%), 1fr));
+}
+
+.booking-picker :is(input, select, textarea, button) {
+    font: inherit;
+    color: inherit;
+    accent-color: var(--booking-accent, currentColor);
+    border-radius: var(--booking-radius, 0);
+}
+
+.booking-picker button,
+.booking-picker__times label {
+    padding: .5em .75em;
+    border: 1px solid var(--booking-accent, currentColor);
+}
+
+.booking-picker__times label {
+    display: flex;
+    gap: .5em;
+    align-items: center;
+    cursor: pointer;
+}
+
+.booking-picker button {
+    background: transparent;
+}
+
+.booking-picker :focus-visible,
+.booking-picker__times label:has(:focus-visible) {
+    outline: 2px solid var(--booking-accent, currentColor);
+    outline-offset: 3px;
+}

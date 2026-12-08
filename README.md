@@ -125,6 +125,37 @@ original too.
 carries the booker. One careless template is all it takes to publish the people who booked, so the
 tag simply has nothing to publish. Whoever needs the rest has the model.
 
+## Native appointments without Cal.com
+
+1. Run `php artisan migrate` to create the booking and availability tables.
+2. In the Control Panel, open **Bookings → Event types** and create an active event type. Set its
+   duration, booking rules and any questions guests should answer. Copy its handle.
+3. Under **Availability**, set your schedule time zone and weekly hours. Add date overrides or
+   blocks for exceptions. Under **Calendars**, optionally connect an iCal feed to block busy times.
+4. Add the picker to an Antlers template:
+
+   ```antlers
+   {{ booking:picker type="intro-call" }}
+   ```
+
+The required `type` is the event type handle. Set `days` to change the number of calendar days
+per page (default 14, range 1–42), `locale` to override the site's locale, or `class` to add a
+CSS class to the form. The picker inherits the page's fonts and colors. Set `--booking-accent`
+(default `currentColor`), `--booking-gap` (default `1rem`) and `--booking-radius` (default `0`)
+on the form or an ancestor to customize it.
+
+The addon serves the picker assets directly. The first page of slots and the booking form
+work without JavaScript. JavaScript adds date navigation and displays times in the guest's
+time zone. Exclude picker pages from full-page caching so the first slots and the session's
+CSRF token are rendered for each visitor.
+
+Configure Laravel's mail transport and run a queue worker if you use an asynchronous queue.
+Guests receive booking or request emails and confirmation or cancellation updates. Configure
+the booking host email for host notifications and enable reminders per event type as needed.
+
+Run `php artisan schedule:run` every minute. Reminders, calendar feed refreshes and, when the
+payment integration is installed, expired payment hold cleanup depend on the scheduler.
+
 ## In the Control Panel
 
 Utilities → **Bookings**. A listing of what came in: when, who, status, how long, which endpoint.
