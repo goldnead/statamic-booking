@@ -48,6 +48,7 @@
   "require": {
     "php": "^8.2",
     "goldnead/statamic-brand-context": "^1.13",
+    "sabre/vobject": "^4.5",
     "statamic/cms": "^6.0"
   },
   "require-dev": {
