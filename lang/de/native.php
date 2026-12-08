@@ -57,4 +57,5 @@ return [
     'picker_validation' => 'Bitte prüfe die markierten Felder.',
     'picker_timezone' => 'Zeitzone',
     'picker_choose' => 'Bitte auswählen',
+    'picker_check_email' => 'Gebucht. Den Link zum Verwalten schicken wir dir per E-Mail.',
 ];

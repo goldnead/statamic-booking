@@ -75,7 +75,7 @@ class BookingService
         $result['checkout_url'] = null;
         if ($result['booking']->status === Booking::STATUS_HELD) {
             try {
-                $result['checkout_url'] = PaymentsBridge::start($type, $result['booking'], $this->manageUrl($result['token']));
+                $result['checkout_url'] = PaymentsBridge::start($type, $result['booking'], $this->checkoutReturnUrl($type, $result['token']));
             } catch (CheckoutRefusedException $e) {
                 $this->releaseHold($result['booking']->external_id, 'checkout_refused');
 
@@ -495,6 +495,14 @@ class BookingService
 
             $callback();
         });
+    }
+
+    /** The payer's browser returns here. For coaching the manage link would open the booked student's credit to whoever typed the email, so it goes by mail only. */
+    private function checkoutReturnUrl(EventType $type, string $token): string
+    {
+        return CoachingBridge::enabled($type)
+            ? route('statamic-booking.native.booked')
+            : $this->manageUrl($token);
     }
 
     private function manageUrl(string $token): string

@@ -22,7 +22,9 @@ use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Models\Schedule;
 use Goldnead\StatamicBooking\Native\BookingService;
 use Goldnead\StatamicBooking\Native\Mail\BookingCancelledMail;
+use Goldnead\StatamicBooking\Native\Mail\BookingConfirmationMail;
 use Goldnead\StatamicBooking\Native\Mail\HostNotificationMail;
+use Goldnead\StatamicBooking\Tests\Fakes\BookingCheckout;
 use Goldnead\StatamicBooking\Tests\TestCase;
 use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Support\Facades\DB;
@@ -297,6 +299,115 @@ class CoachingBookingTest extends TestCase
         ]);
     }
 
+    /** The guest only gets the manage link by mail, so tests read it from the confirmation. */
+    private function bookedUrl(): string
+    {
+        $this->book()->assertOk();
+
+        return $this->confirmedUrl();
+    }
+
+    private function fakeCheckout(): BookingCheckout
+    {
+        $checkout = new BookingCheckout;
+        $this->app->instance('Goldnead\StatamicPayments\Support\Checkout', $checkout);
+
+        return $checkout;
+    }
+
+    private function confirmedUrl(): string
+    {
+        $mail = Mail::queued(BookingConfirmationMail::class)->sole();
+        $this->assertTrue($mail->hasTo('student@example.com'));
+        $this->assertNotNull($mail->manageUrl);
+
+        return $mail->manageUrl;
+    }
+
+    #[RunInSeparateProcess]
+    public function test_coaching_booking_response_does_not_hand_out_the_manage_link(): void
+    {
+        $this->purchase($this->student());
+        $response = $this->book()->assertOk();
+
+        $response->assertExactJson(['status' => 'booked', 'manage_url' => null, 'check_email' => true]);
+        $token = substr($this->confirmedUrl(), -40);
+        $this->assertDoesNotMatchRegularExpression('/'.$token.'|\/manage\//', $response->getContent());
+        $this->assertStringNotContainsString($token, json_encode($response->headers->all()));
+        $this->assertStringContainsString('/manage/', $this->confirmedUrl());
+        $this->get($this->confirmedUrl())->assertOk();
+    }
+
+    #[RunInSeparateProcess]
+    public function test_coaching_booking_without_javascript_stays_on_the_page_with_a_notice(): void
+    {
+        $this->purchase($this->student());
+        $response = $this->from('/book')->post('/!/statamic-booking/native/coaching/book', [
+            'start' => self::START,
+            'email' => 'student@example.com',
+            'name' => 'Student',
+        ]);
+
+        $response->assertRedirect('/book')->assertSessionHas('statamic-booking.check_email', 'coaching');
+        $this->assertStringNotContainsString('/manage/', (string) $response->headers->get('Location'));
+        $this->assertSame(1, Booking::count());
+    }
+
+    #[RunInSeparateProcess]
+    public function test_requested_coaching_booking_does_not_hand_out_the_manage_link_either(): void
+    {
+        $this->purchase($this->student());
+        $this->type->update(['requires_confirmation' => true]);
+
+        $this->book()->assertOk()->assertExactJson(['status' => 'requested', 'manage_url' => null, 'check_email' => true]);
+    }
+
+    #[RunInSeparateProcess]
+    public function test_non_coaching_booking_still_returns_the_manage_link(): void
+    {
+        $this->type->update(['coaching_mode' => null]);
+        $response = $this->book()->assertOk()->assertJsonPath('status', 'booked')->assertJsonMissing(['check_email' => true]);
+
+        $this->assertSame($this->confirmedUrl(), $response->json('manage_url'));
+        $this->post('/!/statamic-booking/native/coaching/book', [
+            'start' => '2026-12-09T10:00:00Z',
+            'email' => 'other@example.com',
+            'name' => 'Other',
+        ])->assertRedirect()->assertSessionMissing('statamic-booking.check_email');
+    }
+
+    #[RunInSeparateProcess]
+    public function test_paid_coaching_checkout_returns_to_a_page_without_the_token(): void
+    {
+        require_once __DIR__.'/../Fakes/payments.php';
+
+        $checkout = $this->fakeCheckout();
+        $this->purchase($this->student());
+        $this->type->update(['price_cents' => 2500]);
+        $this->book()->assertOk()->assertJsonPath('status', 'held');
+        $booking = Booking::firstOrFail();
+
+        $returnUrl = $checkout->arguments[2];
+        $this->assertSame(route('statamic-booking.native.booked'), $returnUrl);
+        $this->assertStringNotContainsString('/manage/', $returnUrl);
+        $this->get($returnUrl)->assertOk()->assertSee('emailed you the link')->assertDontSee('/manage/');
+
+        $this->bookings->paymentPaid($booking->external_id, 123);
+        $this->assertStringContainsString('/manage/', $this->confirmedUrl());
+    }
+
+    #[RunInSeparateProcess]
+    public function test_paid_non_coaching_checkout_still_returns_to_the_manage_link(): void
+    {
+        require_once __DIR__.'/../Fakes/payments.php';
+
+        $checkout = $this->fakeCheckout();
+        $this->type->update(['coaching_mode' => null, 'price_cents' => 2500]);
+        $this->book()->assertOk()->assertJsonPath('status', 'held');
+
+        $this->assertStringContainsString('/manage/', $checkout->arguments[2]);
+    }
+
     private function book(): TestResponse
     {
         return $this->postJson('/!/statamic-booking/native/coaching/book', [
@@ -441,7 +552,7 @@ class CoachingBookingTest extends TestCase
     public function test_guest_cancellation_passes_the_actual_time_to_coaching(string $cancelAt, int $used): void
     {
         $purchase = $this->purchase($this->student());
-        $url = $this->book()->assertOk()->json('manage_url');
+        $url = $this->bookedUrl();
         $this->travelTo(CarbonImmutable::parse($cancelAt));
 
         $this->get($url)->assertOk()->assertSee($used ? 'will be used if you cancel' : 'less than 24 hours');
@@ -457,7 +568,7 @@ class CoachingBookingTest extends TestCase
     public function test_rescheduling_and_replay_keep_one_reservation_and_the_new_identity(): void
     {
         $purchase = $this->purchase($this->student());
-        $url = $this->book()->assertOk()->json('manage_url');
+        $url = $this->bookedUrl();
         $old = Booking::firstOrFail();
 
         $newUrl = $this->postJson($url.'/reschedule', ['start' => '2026-12-09T10:00:00Z'])->assertOk()->json('manage_url');
@@ -527,7 +638,7 @@ class CoachingBookingTest extends TestCase
     public function test_disabling_coaching_does_not_discard_the_session_on_move_or_cancel(): void
     {
         $purchase = $this->purchase($this->student());
-        $url = $this->book()->assertOk()->json('manage_url');
+        $url = $this->bookedUrl();
         $this->type->update(['coaching_mode' => null]);
 
         $newUrl = $this->postJson($url.'/reschedule', ['start' => '2026-12-09T10:00:00Z'])->assertOk()->json('manage_url');
@@ -571,7 +682,7 @@ class CoachingBookingTest extends TestCase
     {
         $this->purchase($this->student());
         $this->type->update(['cancel_cutoff_hours' => 1]);
-        $url = $this->book()->assertOk()->json('manage_url');
+        $url = $this->bookedUrl();
         $this->travelTo(CarbonImmutable::parse('2026-12-07T10:01:00Z'));
 
         $this->get($url.'?reschedule=1')->assertOk()->assertDontSee('Reschedule</a>', false)
@@ -586,7 +697,7 @@ class CoachingBookingTest extends TestCase
     {
         $purchase = $this->purchase($this->student());
         $this->type->update(['cancel_cutoff_hours' => 25]);
-        $url = $this->book()->assertOk()->json('manage_url');
+        $url = $this->bookedUrl();
         $this->travelTo(CarbonImmutable::parse('2026-12-07T09:30:00Z'));
 
         $this->postJson($url.'/reschedule', ['start' => '2026-12-09T10:00:00Z'])->assertConflict()
@@ -599,7 +710,7 @@ class CoachingBookingTest extends TestCase
     public function test_booking_made_and_cancelled_replays_do_not_change_credit_twice(): void
     {
         $purchase = $this->purchase($this->student());
-        $url = $this->book()->assertOk()->json('manage_url');
+        $url = $this->bookedUrl();
         $booking = Booking::firstOrFail();
 
         BookingMade::dispatch($booking, []);
@@ -653,7 +764,7 @@ class CoachingBookingTest extends TestCase
     public function test_reschedule_retries_with_the_new_identity_if_the_old_session_is_missing(): void
     {
         $purchase = $this->purchase($this->student());
-        $url = $this->book()->assertOk()->json('manage_url');
+        $url = $this->bookedUrl();
         $old = Booking::firstOrFail();
         $this->postJson($url.'/reschedule', ['start' => '2026-12-09T10:00:00Z'])->assertOk();
         $new = Booking::where('external_id', '!=', $old->external_id)->firstOrFail();

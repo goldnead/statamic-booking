@@ -57,4 +57,5 @@ return [
     'picker_validation' => 'Check the highlighted fields.',
     'picker_timezone' => 'Time zone',
     'picker_choose' => 'Choose an option',
+    'picker_check_email' => 'Booked. We\'ve emailed you the link to manage your appointment.',
 ];

@@ -17,6 +17,7 @@ for (const form of document.querySelectorAll('[data-booking-picker]')) {
   const days = Number(dataset.days);
   let from = dataset.first;
   let to = dataset.last;
+  let booked = false;
 
   function move(date, offset) {
     const utc = new Date(date + 'T00:00:00Z');
@@ -59,9 +60,9 @@ for (const form of document.querySelectorAll('[data-booking-picker]')) {
   }
 
   function controls(busy) {
-    previous.disabled = busy || from <= dataset.first;
-    next.disabled = busy || to >= dataset.limit;
-    submit.disabled = busy || !list.querySelector('input');
+    previous.disabled = busy || booked || from <= dataset.first;
+    next.disabled = busy || booked || to >= dataset.limit;
+    submit.disabled = busy || booked || !list.querySelector('input');
     range.textContent = calendar.format(new Date(from)) + ' – ' + calendar.format(new Date(to));
   }
 
@@ -140,7 +141,14 @@ for (const form of document.querySelectorAll('[data-booking-picker]')) {
         return;
       }
 
-      if (!response.ok || !(result.checkout_url || result.manage_url)) throw new Error();
+      if (!response.ok) throw new Error();
+      if (!(result.checkout_url || result.manage_url)) {
+        // Coaching: the manage link goes by mail only. Keep the form closed.
+        status.textContent = dataset.checkEmail;
+        booked = true;
+        for (const field of form.elements) field.disabled = true;
+        return;
+      }
       window.location.assign(result.checkout_url || result.manage_url);
     } catch {
       status.textContent = dataset.error;

@@ -82,6 +82,18 @@ class PickerTest extends TestCase
         $this->assertStringNotContainsString('type="radio"', $html);
     }
 
+    public function test_picker_shows_the_check_email_notice_only_after_a_coaching_booking(): void
+    {
+        $this->assertStringContainsString('data-check-email="Gebucht. Den Link zum Verwalten schicken wir dir per E-Mail."', $this->render());
+        $this->assertStringNotContainsString('role="status"', $this->render());
+
+        $this->withSession(['statamic-booking' => ['check_email' => 'intro']]);
+        $this->assertStringContainsString('<p role="status">Gebucht.', $this->render());
+
+        $this->withSession(['statamic-booking' => ['check_email' => 'other']]);
+        $this->assertStringNotContainsString('role="status"', $this->render());
+    }
+
     public function test_frontend_assets_are_cacheable_and_the_script_is_small(): void
     {
         foreach (['picker.js' => 'text/javascript', 'picker.css' => 'text/css'] as $file => $type) {
