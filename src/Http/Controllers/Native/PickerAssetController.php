@@ -5,7 +5,6 @@ namespace Goldnead\StatamicBooking\Http\Controllers\Native;
 use Goldnead\StatamicBooking\Support\Language;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
-use Illuminate\Support\Js;
 use RuntimeException;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
@@ -50,7 +49,7 @@ class PickerAssetController
                 abort(500);
             }
 
-            return self::conditional($request, str_replace($placeholder, Js::encode($labels), $source), $headers);
+            return self::conditional($request, str_replace($placeholder, json_encode($labels, JSON_HEX_TAG | JSON_HEX_APOS | JSON_HEX_AMP | JSON_HEX_QUOT | JSON_UNESCAPED_UNICODE | JSON_THROW_ON_ERROR), $source), $headers);
         }
 
         if ($external) {

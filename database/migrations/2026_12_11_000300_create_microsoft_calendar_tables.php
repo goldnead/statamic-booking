@@ -57,7 +57,9 @@ return new class extends Migration
             $table->dateTime('attempted_at')->nullable();
             $table->string('last_error', 500)->nullable();
             $table->timestamps();
-            $table->unique(['microsoft_id', 'calendar_id']);
+            // Expliziter, kurzer Name: der generierte (Tabellenpraefix + Spalten) sprengt mit einem langen
+            // Praefix die 64 Zeichen von MySQL; der Hash haelt ihn je Tabelle eindeutig (SQLite: global).
+            $table->unique(['microsoft_id', 'calendar_id'], 'booking_ms_cal_'.substr(sha1((new MicrosoftCalendarEntry)->getTable()), 0, 12).'_unique');
         });
 
         // Welches Ereignis in Microsoft zu welcher Buchung gehoert. Eigene Tabelle

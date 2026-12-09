@@ -22,6 +22,7 @@ class SingleLinksController extends CpController
 
     public function index(Request $request): InertiaResponse|Response
     {
+        $this->authorize('manage booking setup');
         $title = __('statamic-booking::cp.single_links.title');
         if ($setup = Setup::guard($title, (new SingleLink)->getTable(), (new EventType)->getTable())) {
             return $setup;
@@ -61,6 +62,7 @@ class SingleLinksController extends CpController
 
     public function store(Request $request): RedirectResponse
     {
+        $this->authorize('manage booking setup');
         $now = CarbonImmutable::now('UTC');
         $data = $request->validate([
             'event_type_id' => ['bail', 'required', 'integer', Rule::exists((new EventType)->getTable(), 'id')->where('active', true)],
@@ -78,6 +80,7 @@ class SingleLinksController extends CpController
 
     public function destroy(int $link): RedirectResponse
     {
+        $this->authorize('manage booking setup');
         $deleted = SingleLink::query()->findOrFail($link)->delete();
 
         return redirect(cp_route('booking.single-links.index'))->with(
