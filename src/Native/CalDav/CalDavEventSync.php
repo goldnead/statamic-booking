@@ -198,7 +198,18 @@ class CalDavEventSync
         $response = $this->client->put($account, $mapping->href, $ics, $etag);
         if ($response->status() === 412) {
             // Changed on the server since: the wanted state wins, on top of what is there now.
-            $response = $this->client->put($account, $mapping->href, $ics, $this->existing($account, $mapping->href));
+            try {
+                $response = $this->client->put($account, $mapping->href, $ics, $this->existing($account, $mapping->href));
+            } catch (CalDavException $e) {
+                if ($e->status !== 404) {
+                    throw $e;
+                }
+
+                // Gone between the two requests: the host removed it, do not put it back.
+                $mapping->update(['state_hash' => $hash, 'synced_at' => CarbonImmutable::now()]);
+
+                return;
+            }
         }
 
         if ($response->status() === 404) {

@@ -109,8 +109,8 @@ return [
         ],
         // CalDAV (iCloud, Fastmail, Nextcloud, any server) uses the same feed health policy and the same
         // address checks as a calendar subscription: https only, no private addresses unless
-        // `feeds.allow_private_hosts` is on. The login goes to the server the host entered and to hosts of
-        // the same site (iCloud answers with pNN-caldav.icloud.com); `allowed_hosts` names further ones.
+        // `feeds.allow_private_hosts` is on. The login goes to the server the host entered (host and port),
+        // to pNN-caldav.icloud.com when the entered server is caldav.icloud.com, and to `allowed_hosts`.
         'caldav' => [
             'horizon_days' => 90,
             'mark_busy' => false,
@@ -118,6 +118,8 @@ return [
             'include_guest_email' => false,
             'timeout_seconds' => 10,
             'allowed_hosts' => [],
+            // Ports the server address may use (and a redirect may point to). 443 only by default.
+            'allowed_ports' => [443],
         ],
     ],
 

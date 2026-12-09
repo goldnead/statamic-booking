@@ -26,9 +26,10 @@ use Throwable;
 class IcsBusy
 {
     /**
+     * @param  array<string, true>  $skipUids  UIDs, die nicht mitzaehlen (die eigenen Ereignisse des Addons).
      * @return array{list<array{string, string}>, int, int} Zusammengefasste Spannen (UTC, ISO 8601), gelesene und verworfene VEVENTs.
      */
-    public function parse(string $body, CarbonImmutable $from, CarbonImmutable $to): array
+    public function parse(string $body, CarbonImmutable $from, CarbonImmutable $to, array $skipUids = []): array
     {
         $parser = new CalendarParser;
         $calendar = $parser->parse($body);
@@ -52,6 +53,11 @@ class IcsBusy
                     $uid = (string) $event->__get('UID');
                     if ($uid === '') {
                         throw new RuntimeException;
+                    }
+
+                    // Events the addon wrote itself (CalDAV) never close their own slot.
+                    if (isset($skipUids[trim($uid)])) {
+                        continue;
                     }
 
                     $groups[$uid][] = $event;

@@ -494,8 +494,8 @@ address by default; `native.google.include_guest_email` and `native.microsoft.in
 **Security.** The password is stored encrypted and is never shown, logged or returned. The server address is checked
 like a calendar subscription URL: https only, no address in a private range unless `native.feeds.allow_private_hosts`
 is on (a Nextcloud in your own network), at most three redirects, every step checked again. The login is only sent to
-the server you entered, to hosts of the same site (iCloud answers with `pNN-caldav.icloud.com`) and to hosts listed in
-`native.caldav.allowed_hosts`. Disconnecting removes the saved login, the list and the event links, but leaves the
+the server you entered (host and port), to `pNN-caldav.icloud.com` when you entered `caldav.icloud.com`, and to hosts
+listed in `native.caldav.allowed_hosts`. Only the ports in `native.caldav.allowed_ports` (default `443`) are used. Disconnecting removes the saved login, the list and the event links, but leaves the
 events in the calendar; revoke the app-specific password with the provider as well.
 
 ## Configuration

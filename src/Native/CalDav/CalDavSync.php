@@ -8,10 +8,14 @@ use Goldnead\StatamicBooking\Models\CalDavCalendarEntry;
 use Goldnead\StatamicBooking\Models\CalDavConnection;
 use Goldnead\StatamicBooking\Models\CalDavEvent;
 use Goldnead\StatamicBooking\Models\EventType;
+use Illuminate\Support\Facades\Log;
 use Throwable;
 
 class CalDavSync
 {
+    /** Length of the `url` column of the calendar table. */
+    private const URL_LIMIT = 500;
+
     public function __construct(private readonly CalDavClient $client) {}
 
     /**
@@ -54,13 +58,31 @@ class CalDavSync
     {
         $keep = [];
         foreach ($listed as $item) {
-            $details = ['summary' => $item['summary'], 'writable' => $item['writable']];
+            // The column holds 500 characters; a longer server value would break the save on a strict database.
+            if (mb_strlen($item['url']) > self::URL_LIMIT) {
+                Log::warning('CalDAV calendar address too long, skipped.', ['account' => $account->id, 'length' => mb_strlen($item['url'])]);
+
+                continue;
+            }
+
+            $details = ['summary' => $item['summary'] === null ? null : mb_substr($item['summary'], 0, 255), 'writable' => $item['writable']];
             $entry = CalDavCalendarEntry::query()->firstOrCreate(['caldav_id' => $account->id, 'url' => $item['url']], $details);
             $entry->update($details);
             $keep[] = $entry->id;
         }
 
-        CalDavCalendarEntry::query()->forAccount($account)->whereNotIn('id', $keep)->delete();
+        $gone = CalDavCalendarEntry::query()->forAccount($account)->whereNotIn('id', $keep);
+        // The write target never vanishes silently: it stays and says so (list and write error in the CP).
+        $target = (clone $gone)->where('is_target', true)->first();
+        (clone $gone)->where('is_target', false)->delete();
+
+        if ($target !== null) {
+            $target->update(['last_error' => __('statamic-booking::cp.caldav_target_gone')]);
+            $account->update(['last_error' => null, 'write_error' => __('statamic-booking::cp.caldav_target_gone'), 'write_failed_at' => CarbonImmutable::now()]);
+
+            return;
+        }
+
         $account->update(['last_error' => null]);
     }
 

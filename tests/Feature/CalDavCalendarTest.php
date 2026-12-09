@@ -16,10 +16,12 @@ use Goldnead\StatamicBooking\Models\MicrosoftConnection;
 use Goldnead\StatamicBooking\Models\Schedule;
 use Goldnead\StatamicBooking\Native\BookingService;
 use Goldnead\StatamicBooking\Native\CalDav\CalDavAlert;
+use Goldnead\StatamicBooking\Native\CalDav\CalDavClient;
 use Goldnead\StatamicBooking\Native\CalDav\CalDavEventSync;
 use Goldnead\StatamicBooking\Native\CalDav\CalDavException;
 use Goldnead\StatamicBooking\Native\CalDav\CalDavHealth;
 use Goldnead\StatamicBooking\Native\CalDav\CalDavSync;
+use Goldnead\StatamicBooking\Native\CalDav\CalDavXml;
 use Goldnead\StatamicBooking\Native\CalDav\SyncCalDavEvent;
 use Goldnead\StatamicBooking\Native\Calendars\BookingEventDetails;
 use Goldnead\StatamicBooking\Native\Calendars\TargetCalendar;
@@ -30,6 +32,7 @@ use Goldnead\StatamicBooking\Native\Mail\FeedBlockedMail;
 use Goldnead\StatamicBooking\Native\Microsoft\MicrosoftClient;
 use Goldnead\StatamicBooking\Native\SlotTakenException;
 use Goldnead\StatamicBooking\Tests\TestCase;
+use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Log\Events\MessageLogged;
 use Illuminate\Support\Facades\Artisan;
@@ -462,6 +465,102 @@ class CalDavCalendarTest extends TestCase
         $this->assertSame('https://p12-caldav.icloud.com/', $second->url());
         $this->assertSame($first->body(), $second->body());
         $this->assertSame($this->basic(), $second->header('Authorization')[0]);
+    }
+
+    public function test_the_login_goes_only_to_the_entered_host_and_never_to_other_tenants_of_a_shared_suffix(): void
+    {
+        $this->signIn('manage booking setup');
+        Http::fake(fn (Request $request) => str_starts_with($request->url(), 'https://mine.duckdns.org/')
+            ? Http::response('', 302, ['Location' => 'https://other.duckdns.org/dav/'])
+            : Http::response('', 500));
+
+        $this->post('/cp/booking/caldav', ['server_url' => 'https://mine.duckdns.org/dav/', 'username' => 'a', 'password' => self::PASSWORD])
+            ->assertSessionHas('error');
+        $this->assertSame([], array_filter(array_map(fn (Request $request) => $request->url(), $this->requests('PROPFIND')), fn (string $url) => str_contains($url, 'other.')));
+
+        $location = 'https://evil.github.io/dav/';
+        Http::fake(fn (Request $request) => str_starts_with($request->url(), 'https://mine.github.io/')
+            ? Http::response('', 302, ['Location' => $location]) : Http::response('', 500));
+        $this->post('/cp/booking/caldav', ['server_url' => 'https://mine.github.io/dav/', 'username' => 'a', 'password' => self::PASSWORD])
+            ->assertSessionHas('error');
+        $this->assertSame([], array_filter(array_map(fn (Request $request) => $request->url(), $this->requests('PROPFIND')), fn (string $url) => str_contains($url, 'evil.')));
+    }
+
+    public function test_hosts_named_in_the_config_receive_the_login_and_a_look_alike_of_icloud_does_not(): void
+    {
+        $this->signIn('manage booking setup');
+        config(['statamic-booking.native.caldav.allowed_hosts' => ['dav.partner.example']]);
+        $this->server();
+        $this->before = fn (Request $request, string $method, string $path) => $path === '/' && $request->url() === 'https://caldav.icloud.com/'
+            ? Http::response('', 301, ['Location' => 'https://evil-caldav.icloud.com.example.org/'])
+            : null;
+        $this->post('/cp/booking/caldav', ['server_url' => self::SERVER, 'username' => self::USER, 'password' => self::PASSWORD])
+            ->assertSessionHas('error');
+        $this->assertSame([], array_filter(array_map(fn (Request $request) => $request->url(), $this->requests('PROPFIND')), fn (string $url) => str_contains($url, 'evil')));
+
+        // A host from the list is allowed, an iCloud look-alike (pNN-caldav.icloud.com.example.org, p1x-...) is not.
+        $this->before = fn (Request $request, string $method, string $path) => $path === '/' && $request->url() === 'https://caldav.icloud.com/'
+            ? Http::response('', 301, ['Location' => 'https://dav.partner.example/'])
+            : null;
+        $this->post('/cp/booking/caldav', ['server_url' => self::SERVER, 'username' => self::USER, 'password' => self::PASSWORD]);
+        $this->assertContains('https://dav.partner.example/', array_map(fn (Request $request) => $request->url(), $this->requests('PROPFIND')));
+    }
+
+    public function test_the_login_never_goes_to_another_port_of_the_same_host(): void
+    {
+        $this->signIn('manage booking setup');
+        Http::fake(fn (Request $request) => str_starts_with($request->url(), 'https://cal.example.com/')
+            ? Http::response('', 302, ['Location' => 'https://cal.example.com:8443/dav/'])
+            : Http::response('', 500));
+
+        $this->post('/cp/booking/caldav', ['server_url' => 'https://cal.example.com/dav/', 'username' => 'a', 'password' => self::PASSWORD])
+            ->assertSessionHas('error');
+        $this->assertSame([], array_filter(array_map(fn (Request $request) => $request->url(), $this->requests('PROPFIND')), fn (string $url) => str_contains($url, '8443')));
+    }
+
+    public function test_only_the_listed_ports_may_be_entered_and_the_refusal_does_not_tell_open_from_closed(): void
+    {
+        $this->signIn('manage booking setup');
+        Http::fake(fn () => Http::response('', 500));
+
+        $this->post('/cp/booking/caldav', ['server_url' => 'https://cal.example.com:22/dav/', 'username' => 'a', 'password' => 'b'])
+            ->assertSessionHas('error');
+        $this->assertSame([], $this->requests('PROPFIND'));
+
+        config(['statamic-booking.native.caldav.allowed_ports' => [443, 8443]]);
+        $this->post('/cp/booking/caldav', ['server_url' => 'https://cal.example.com:8443/dav/', 'username' => 'a', 'password' => 'b']);
+        $this->assertNotEmpty($this->requests('PROPFIND'));
+    }
+
+    public function test_a_server_that_answers_without_calendar_data_looks_the_same_as_one_that_is_not_there(): void
+    {
+        $this->signIn('manage booking setup');
+        $account = new CalDavConnection(['server_url' => 'https://cal.example.com/', 'username' => 'a', 'password' => 'b']);
+
+        Http::fake(fn () => Http::response('<html>nginx</html>', 200));
+        try {
+            app(CalDavClient::class)->discover($account);
+            $this->fail('expected an exception');
+        } catch (CalDavException $answered) {
+        }
+
+        Http::fake(fn () => throw new ConnectionException('cURL error 7: Failed to connect'));
+        try {
+            app(CalDavClient::class)->discover($account);
+            $this->fail('expected an exception');
+        } catch (CalDavException $refused) {
+        }
+
+        $this->assertSame($refused->getMessage(), $answered->getMessage());
+    }
+
+    public function test_a_document_type_declaration_is_refused_in_any_encoding(): void
+    {
+        $xml = '<?xml version="1.0" encoding="UTF-16"?><!DOCTYPE foo [<!ENTITY x "y">]><D:multistatus xmlns:D="DAV:"/>';
+        $utf16 = "\xFF\xFE".mb_convert_encoding($xml, 'UTF-16LE', 'UTF-8');
+
+        $this->expectException(\RuntimeException::class);
+        CalDavXml::multistatus($utf16);
     }
 
     // ---------------------------------------------------------------- Reading busy times
@@ -912,6 +1011,74 @@ class CalDavCalendarTest extends TestCase
         $this->assertTrue($entry->fresh()->is_target);
         $this->assertTrue($entry->fresh()->read_busy);
         $this->assertNotNull($entry->account->fresh()->last_error);
+    }
+
+    public function test_a_target_the_server_no_longer_lists_is_kept_and_reported(): void
+    {
+        $target = $this->caldav();
+        $other = CalDavCalendarEntry::create([
+            'caldav_id' => $target->caldav_id, 'url' => self::HOME.'gone/', 'summary' => 'Alt', 'writable' => true,
+        ]);
+
+        app(CalDavSync::class)->storeCalendars($target->account, [['url' => self::HOME.'work/', 'summary' => 'Arbeit', 'writable' => false]]);
+
+        $this->assertNotNull($target->fresh());
+        $this->assertTrue($target->fresh()->is_target);
+        $this->assertNotNull($target->fresh()->last_error);
+        $this->assertNotNull($target->account->fresh()->write_error);
+        $this->assertNull($other->fresh());
+    }
+
+    public function test_a_calendar_address_that_does_not_fit_the_column_is_skipped_with_a_warning(): void
+    {
+        $entry = $this->caldav();
+        $long = self::HOME.str_repeat('a', 600).'/';
+
+        app(CalDavSync::class)->storeCalendars($entry->account, [
+            ['url' => self::CAL, 'summary' => 'Privat', 'writable' => true],
+            ['url' => $long, 'summary' => str_repeat('s', 400), 'writable' => true],
+        ]);
+
+        $this->assertSame(1, CalDavCalendarEntry::query()->count());
+        $this->assertTrue($entry->fresh()->is_target);
+        $this->assertNotEmpty(array_filter($this->logged, fn (string $line) => str_contains($line, 'CalDAV calendar address too long')));
+        $this->assertSame([], array_filter($this->logged, fn (string $line) => str_contains($line, self::PASSWORD)));
+    }
+
+    public function test_the_own_event_is_recognised_by_its_parsed_uid_even_when_the_line_is_folded(): void
+    {
+        $entry = $this->caldav(['fetched_at' => null, 'busy' => null]);
+        $folded = "BEGIN:VEVENT\r\nUID:booking-own-booking@\r\n localhost\r\nDTSTAMP:20261201T000000Z\r\nDTSTART:20261208T100000Z\r\nDTEND:20261208T103000Z\r\nEND:VEVENT\r\n";
+        $this->report = [$this->ics($folded.$this->vevent('foreign', "DTSTART:20261208T110000Z\r\nDTEND:20261208T113000Z"))];
+        $this->server();
+
+        $busy = app(CalDavClient::class)->busy(
+            $entry->account, self::CAL, CarbonImmutable::parse('2026-12-07T00:00:00Z'), CarbonImmutable::parse('2026-12-10T00:00:00Z'),
+            ['booking-own-booking@localhost' => true],
+        );
+
+        $this->assertSame([['2026-12-08T11:00:00+00:00', '2026-12-08T11:30:00+00:00']], $busy);
+    }
+
+    public function test_an_event_deleted_on_the_server_while_a_changed_state_is_written_is_not_put_back(): void
+    {
+        $this->caldav(['read_busy' => false]);
+        $this->type->update(['requires_confirmation' => true]);
+        $this->server();
+        $booking = $this->book();
+        $account = CalDavConnection::query()->firstOrFail();
+
+        $this->before = function (Request $request, string $method, string $path) {
+            if ($method === 'PUT' && $request->hasHeader('If-Match')) {
+                return Http::response('', 412);
+            }
+
+            return $method === 'PROPFIND' && str_contains($path, '/home/booking-') ? Http::response('', 404) : null;
+        };
+        app(BookingService::class)->confirm($booking);
+
+        $this->assertNull($account->fresh()->write_error);
+        $this->assertCount(1, CalDavEvent::query()->get());
     }
 
     public function test_marking_an_account_for_a_new_password_moves_its_updated_at_for_the_alert_time(): void

@@ -13,6 +13,7 @@ use GuzzleHttp\Psr7\UriResolver;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use LengthException;
 use RuntimeException;
 use Throwable;
@@ -38,8 +39,8 @@ use Throwable;
  *   asked for as the second choice).
  * - iCloud app-specific passwords: https://support.apple.com/en-us/102654
  *
- * The credentials are only ever sent to the server the host entered, to hosts of the same site and to hosts
- * named in `native.caldav.allowed_hosts`, and only after {@see HostGuard} accepted the address (SSRF).
+ * The credentials are only ever sent to the server the host entered (host and port), to iCloud's
+ * `pNN-caldav.icloud.com` and to hosts named in `native.caldav.allowed_hosts`, and only after {@see HostGuard} accepted the address (SSRF).
  * Error messages are fixed text plus the HTTP status: never the server's answer, never the password.
  */
 class CalDavClient
@@ -63,7 +64,8 @@ class CalDavClient
         $this->pin($account->server_url);
 
         $last = null;
-        $origin = (string) parse_url($account->server_url, PHP_URL_SCHEME).'://'.$this->authority($account->server_url);
+        $port = parse_url($account->server_url, PHP_URL_PORT);
+        $origin = (string) parse_url($account->server_url, PHP_URL_SCHEME).'://'.(string) parse_url($account->server_url, PHP_URL_HOST).($port === null ? '' : ':'.$port);
 
         foreach ([$account->server_url, $origin.'/.well-known/caldav'] as $start) {
             try {
@@ -170,12 +172,13 @@ class CalDavClient
         $dropped = 0;
         foreach ($entries as $entry) {
             $data = CalDavXml::text($entry['props']['{'.CalDavXml::CALDAV.'}calendar-data'] ?? null);
-            if ($data === null || $this->isOwn($data, $ownUids)) {
+            if ($data === null) {
                 continue;
             }
 
             try {
-                [$resource, $resourceRead, $resourceDropped] = $this->ics->parse($data, $from, $to);
+                // The UIDs come from the parsed VEVENTs (folded lines, parameters), not from the raw text.
+                [$resource, $resourceRead, $resourceDropped] = $this->ics->parse($data, $from, $to, $ownUids);
             } catch (Throwable) {
                 $read++;
                 $dropped++;
@@ -194,22 +197,6 @@ class CalDavClient
         }
 
         return IcsBusy::merge($spans);
-    }
-
-    /** @param  array<string, true>  $ownUids */
-    private function isOwn(string $data, array $ownUids): bool
-    {
-        if ($ownUids === [] || preg_match_all('/^UID[^:\r\n]*:(.+?)\r?$/mi', $data, $matches) < 1) {
-            return false;
-        }
-
-        foreach ($matches[1] as $uid) {
-            if (isset($ownUids[trim($uid)])) {
-                return true;
-            }
-        }
-
-        return false;
     }
 
     /** The ETag of a calendar object resource (RFC 4918 getetag), or a 404 {@see CalDavException} when it is gone. */
@@ -322,14 +309,20 @@ class CalDavClient
     /** @return list<array{href: string, props: array<string, DOMElement>}> */
     private function multistatus(Response $response): array
     {
+        // One message for "nothing there" and "something else answers": the difference would let the form
+        // probe which service listens at an address. The detail is only in the log (no address, no login).
         if ($response->status() !== 207) {
-            throw new CalDavException(__('statamic-booking::cp.caldav_invalid_response'), status: $response->status());
+            Log::info('CalDAV answer is not a multistatus.', ['status' => $response->status()]);
+
+            throw new CalDavException(__('statamic-booking::cp.caldav_unreachable'), status: $response->status());
         }
 
         try {
             return CalDavXml::multistatus($response->body());
-        } catch (RuntimeException) {
-            throw new CalDavException(__('statamic-booking::cp.caldav_invalid_response'), status: $response->status());
+        } catch (RuntimeException $e) {
+            Log::info('CalDAV multistatus could not be read.', ['status' => $response->status(), 'reason' => $e->getMessage()]);
+
+            throw new CalDavException(__('statamic-booking::cp.caldav_unreachable'), status: $response->status());
         }
     }
 
@@ -423,6 +416,7 @@ class CalDavClient
     /** @return list<string> */
     private function pin(string $url): array
     {
+        $this->assertPortAllowed($url);
         $error = '';
         try {
             return $this->guard->pin($url, $error);
@@ -435,10 +429,10 @@ class CalDavClient
     }
 
     /**
-     * The login goes to the host the user entered, to hosts of the same site (iCloud answers with `pNN-caldav.icloud.com`
-     * for `caldav.icloud.com`) and to the hosts listed in `native.caldav.allowed_hosts`, nowhere else.
-     * "Same site" is the last two labels (three under a two-letter country code with a generic second level),
-     * not the Public Suffix List: ungeprueft for exotic suffixes, the list in the config is the way out.
+     * The login goes to the host and port the user entered and to the hosts listed in
+     * `native.caldav.allowed_hosts`, nowhere else. No "same site" guess: shared suffixes (duckdns.org,
+     * github.io, herokuapp.com) would make strangers' hosts count as the same. One fixed exception:
+     * iCloud answers with `pNN-caldav.icloud.com` (one host per account) for `caldav.icloud.com`.
      */
     private function assertCredentialsMayGo(CalDavConnection $account, string $url): void
     {
@@ -446,33 +440,36 @@ class CalDavClient
         $base = strtolower((string) parse_url($account->server_url, PHP_URL_HOST));
         $listed = array_map('strtolower', (array) config('statamic-booking.native.caldav.allowed_hosts', []));
 
-        if ($host !== '' && ($host === $base || in_array($host, $listed, true) || $this->site($host) === $this->site($base))) {
+        $sameAuthority = $host !== '' && $this->authority($url) === $this->authority($account->server_url);
+        $listedHost = $host !== '' && in_array($host, $listed, true);
+        // The pattern is anchored and has no dot-wildcards: `p12-caldav.icloud.com.example.org` does not match.
+        $icloud = $base === 'caldav.icloud.com' && preg_match('/^p\d+-caldav\.icloud\.com$/', $host) === 1;
+
+        if ($sameAuthority || $listedHost || $icloud) {
             return;
         }
 
         throw new CalDavException(__('statamic-booking::cp.caldav_host_foreign'));
     }
 
-    private function site(string $host): string
-    {
-        if (filter_var(trim($host, '[]'), FILTER_VALIDATE_IP) !== false) {
-            return $host;
-        }
-
-        $labels = explode('.', $host);
-        $count = count($labels);
-        $keep = $count >= 3 && strlen($labels[$count - 1]) === 2
-            && in_array($labels[$count - 2], ['co', 'com', 'org', 'net', 'gov', 'ac', 'edu'], true) ? 3 : 2;
-
-        return implode('.', array_slice($labels, -$keep));
-    }
-
+    /** Host and port, the port always spelled out (https: 443), so `host` and `host:443` are the same place. */
     private function authority(string $url): string
     {
-        $host = (string) parse_url($url, PHP_URL_HOST);
+        $host = strtolower((string) parse_url($url, PHP_URL_HOST));
         $port = parse_url($url, PHP_URL_PORT);
 
-        return $host.($port === null ? '' : ':'.$port);
+        return $host.':'.($port ?? 443);
+    }
+
+    /** Only the ports of `native.caldav.allowed_ports` (default 443): no port scanner, no login to a side service. */
+    private function assertPortAllowed(string $url): void
+    {
+        $port = (int) (parse_url($url, PHP_URL_PORT) ?? 443);
+        $allowed = array_map('intval', (array) config('statamic-booking.native.caldav.allowed_ports', [443]));
+
+        if (! in_array($port, $allowed, true)) {
+            throw new CalDavException(__('statamic-booking::cp.caldav_host_refused'));
+        }
     }
 
     private function resolve(string $base, string $href): string

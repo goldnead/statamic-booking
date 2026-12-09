@@ -44,6 +44,11 @@ class CalDavXml
             libxml_use_internal_errors($previous);
         }
 
+        // The regex above only sees the raw bytes (UTF-16 slips through); the parsed document does not lie.
+        if ($loaded && $document->doctype !== null) {
+            throw new RuntimeException('Unexpected document type declaration.');
+        }
+
         $root = $document->documentElement;
         if (! $loaded || $root === null || $root->namespaceURI !== self::DAV || $root->localName !== 'multistatus') {
             throw new RuntimeException('Not a multistatus document.');
