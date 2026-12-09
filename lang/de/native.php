@@ -1,6 +1,19 @@
 <?php
 
 return [
+    'embed_title' => 'Termin buchen',
+    'embed_close' => 'Buchung schließen',
+    'embed_booked' => 'Dein Termin ist gebucht.',
+    'embed_requested' => 'Dein Termin wurde angefragt.',
+    'embed_held' => 'Dein Termin ist reserviert. Schließe die Buchung mit der Zahlung ab.',
+    'embed_checkout' => 'Weiter zur Zahlung',
+    'embed_form_expired' => 'Dieses Formular ist abgelaufen. Lade die Buchungsseite neu und versuche es erneut.',
+    'picker_previous_month' => 'Vorheriger Monat',
+    'picker_next_month' => 'Nächster Monat',
+    'once_title' => 'Einmal-Link zur Buchung',
+    'once_used' => 'Dieser Link wurde bereits benutzt.',
+    'once_expired' => 'Dieser Link ist abgelaufen.',
+    'once_unavailable' => 'Dieser Buchungslink ist nicht mehr verfügbar.',
     'subscription_name' => 'Buchungen',
     'subscription_appointment' => 'Termin',
     'subscription_summary' => ':title mit :guest',

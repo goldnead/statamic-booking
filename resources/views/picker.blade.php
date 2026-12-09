@@ -1,12 +1,15 @@
 @php
     $t = fn (string $key, array $replace = []) => __('statamic-booking::native.picker_'.$key, $replace, $language);
     $id = 'booking-'.\Illuminate\Support\Str::uuid();
-    $previous = old('_booking_type') === $event->handle;
-    $formErrors = $previous ? ($errors ?? new \Illuminate\Support\ViewErrorBag()) : new \Illuminate\Support\ViewErrorBag();
+    $previous = !isset($embedProof) && old('_booking_type') === $event->handle && old('once') === ($once ?? null);
+    $valueFor = fn (string $field) => isset($pickerInput) ? data_get($pickerInput, $field) : ($previous ? old($field) : null);
+    $formErrors = isset($embedProof) ? $pickerErrors : ($previous ? ($errors ?? new \Illuminate\Support\ViewErrorBag()) : new \Illuminate\Support\ViewErrorBag());
 @endphp
-<link rel="stylesheet" href="{{ $css }}">
+@if (empty($standalone))
+    <link rel="stylesheet" href="{{ $css }}">
+@endif
 <script type="module" src="{{ $js }}"></script>
-<form method="post" action="{{ route('statamic-booking.native.book', $event->handle) }}"
+<form method="post" action="{{ $embedAction ?? route('statamic-booking.native.book', $event->handle) }}"
     class="booking-picker {{ $class }}" lang="{{ $locale }}" data-booking-picker
     data-slots="{{ route('statamic-booking.native.slots', $event->handle) }}"
     data-first="{{ $first->toDateString() }}" data-last="{{ $last->toDateString() }}"
@@ -15,9 +18,20 @@
     data-loading="{{ $t('loading') }}" data-error="{{ $t('error') }}"
     data-conflict="{{ $t('conflict') }}" data-validation="{{ $t('validation') }}"
     data-check-email="{{ $t('check_email') }}" data-unavailable="{{ $t('unavailable') }}">
-    @csrf
-    @if (session('statamic-booking.check_email') === $event->handle)
+    @if (isset($embedProof))
+        <input type="hidden" name="_embed_proof" value="{{ $embedProof }}">
+    @else
+        @csrf
+    @endif
+    @if (isset($once))
+        <input type="hidden" name="once" value="{{ $once }}">
+        <input type="hidden" name="_booking_month" value="{{ $first->format('Y-m') }}">
+    @endif
+    @if (!isset($embedProof) && session('statamic-booking.check_email') === $event->handle)
         <p role="status">{{ $t('check_email') }}</p>
+    @endif
+    @if (!empty($bookingError))
+        <p role="alert">{{ $bookingError }}</p>
     @endif
     <input type="hidden" name="_booking_type" value="{{ $event->handle }}">
     <input type="hidden" name="timezone" value="{{ $timezone }}">
@@ -47,7 +61,7 @@
                     @foreach ($group['times'] as $start => $time)
                         <label>
                             <input type="radio" name="start" value="{{ $start }}" required
-                                aria-describedby="{{ $id }}-start" @checked($previous && old('start') === $start)>
+                                aria-describedby="{{ $id }}-start" @checked($valueFor('start') === $start)>
                             <span>{{ $time }}</span>
                         </label>
                     @endforeach
@@ -65,7 +79,7 @@
             <input id="{{ $id }}-{{ $field }}" type="{{ $inputType }}" name="{{ $field }}"
                 autocomplete="{{ $field }}" maxlength="255" required
                 aria-describedby="{{ $id }}-{{ $field }}-error"
-                value="{{ $previous && is_string(old($field)) ? old($field) : '' }}">
+                value="{{ is_string($valueFor($field)) ? $valueFor($field) : '' }}">
             <p id="{{ $id }}-{{ $field }}-error" data-field-error="{{ $field }}"
                 @if (!$formErrors->has($field)) hidden @endif>{{ $formErrors->first($field) }}</p>
         </div>
@@ -76,7 +90,7 @@
             $field = 'answers.'.$question['handle'];
             $questionId = $id.'-answer-'.$loop->index;
             $name = 'answers['.$question['handle'].']';
-            $value = $previous ? old($field) : null;
+            $value = $valueFor($field);
             $value = is_scalar($value) ? (string) $value : '';
             $required = $question['required'] ?? false;
         @endphp
@@ -104,6 +118,6 @@
         </div>
     @endforeach
 
-    <p data-status aria-live="polite"></p>
+    <p data-status aria-live="polite" tabindex="-1"></p>
     <button type="submit" @disabled(!$slots)>{{ $t($event->price_cents !== null ? 'pay' : 'book') }}</button>
 </form>

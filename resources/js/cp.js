@@ -11,6 +11,7 @@ import CalendarSubscription from './CalendarSubscription.vue';
 import GoogleIndex from './pages/Google/Index.vue';
 import SetupIndex from './pages/Setup/Index.vue';
 import SetupRequired from './pages/SetupRequired.vue';
+import SingleLinksIndex from './pages/SingleLinks/Index.vue';
 
 Statamic.booting(() => {
     Statamic.$components.register('calendar_subscription-fieldtype', CalendarSubscription);
@@ -19,4 +20,5 @@ Statamic.booting(() => {
     Statamic.$inertia.register('statamic-booking::Google/Index', GoogleIndex);
     Statamic.$inertia.register('statamic-booking::Agenda/Index', AgendaIndex);
     Statamic.$inertia.register('statamic-booking::SetupRequired', SetupRequired);
+    Statamic.$inertia.register('statamic-booking::SingleLinks/Index', SingleLinksIndex);
 });

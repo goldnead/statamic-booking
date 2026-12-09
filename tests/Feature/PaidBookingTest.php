@@ -11,6 +11,7 @@ use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Models\Feed;
 use Goldnead\StatamicBooking\Models\Schedule;
+use Goldnead\StatamicBooking\Models\SingleLink;
 use Goldnead\StatamicBooking\Native\BookingService;
 use Goldnead\StatamicBooking\Native\CancelNotAllowedException;
 use Goldnead\StatamicBooking\Native\Mail\BookingCancelledMail;
@@ -174,6 +175,27 @@ class PaidBookingTest extends TestCase
 
         Mail::assertNothingQueued();
         Event::assertNotDispatched(BookingCancelled::class);
+    }
+
+    public function test_a_paid_single_use_link_reopens_when_its_unpaid_hold_is_released(): void
+    {
+        $link = SingleLink::issue($this->type->id);
+        $url = self::PREFIX.'once/'.$link->token;
+        $post = fn () => $this->postJson(self::PREFIX.'beratung/book', self::GUEST + ['start' => self::START, 'once' => $link->token]);
+        $post()->assertOk()->assertJsonPath('status', Booking::STATUS_HELD);
+        $this->get($url)->assertGone();
+        $first = Booking::query()->sole();
+
+        $this->assertTrue(app(BookingService::class)->releaseHold($first->external_id, 'checkout_abandoned'));
+        $this->assertNull($link->refresh()->used_at);
+        $this->assertNull($link->booking_external_id);
+        $this->get($url)->assertOk();
+
+        $post()->assertOk()->assertJsonPath('status', Booking::STATUS_HELD);
+        $second = Booking::query()->where('status', Booking::STATUS_HELD)->sole();
+        $this->assertSame($second->external_id, $link->refresh()->booking_external_id);
+        $this->assertFalse(app(BookingService::class)->releaseHold($first->external_id, 'checkout_abandoned'));
+        $this->get($url)->assertGone();
     }
 
     public function test_release_command_spares_paid_and_unexpired_holds_and_late_payment_can_conflict(): void

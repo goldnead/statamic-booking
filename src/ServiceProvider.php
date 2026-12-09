@@ -303,6 +303,7 @@ class ServiceProvider extends AddonServiceProvider
                     $nav->item(__('statamic-booking::messages.utility_title'))->route('utilities.bookings')->can('access bookings utility'),
                     $nav->item(__('statamic-booking::cp.agenda.title'))->route('booking.agenda')->icon('calendar')->can('access bookings utility'),
                     $nav->item(__('statamic-booking::cp.event-types'))->route('booking.event-types.index')->can('manage booking setup'),
+                    $nav->item(__('statamic-booking::cp.single_links.title'))->route('booking.single-links.index')->can('manage booking setup'),
                     $nav->item(__('statamic-booking::cp.availability'))->route('booking.availability')->can('manage booking setup'),
                     $nav->item(__('statamic-booking::cp.calendars'))->route('booking.calendars.index')->can('manage booking setup'),
                     $nav->item(__('statamic-booking::cp.google'))->route('booking.google.index')->can('manage booking setup'),

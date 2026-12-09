@@ -6,7 +6,9 @@ use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Models\Schedule;
+use Goldnead\StatamicBooking\Models\SingleLink;
 use Goldnead\StatamicBooking\Native\BookingService;
+use Goldnead\StatamicBooking\Native\SingleLinkUnavailableException;
 use Goldnead\StatamicBooking\Native\SlotTakenException;
 use Goldnead\StatamicBooking\Tests\TestCase;
 use Illuminate\Support\Facades\DB;
@@ -14,11 +16,13 @@ use Illuminate\Support\Facades\Mail;
 use Throwable;
 
 /**
- * Doppelbuchungsschutz unter echter Gleichzeitigkeit, nur gegen MySQL.
+ * Doppelbuchungsschutz unter echter Gleichzeitigkeit.
  *
  * `BookingService::book()` serialisiert ueber `Schedule::lockCurrent()`
  * (`SELECT ... FOR UPDATE` auf die Schedule-Zeile id=1). SQLite ignoriert
- * `FOR UPDATE` und kennt nur einen Schreiber, dort belegt ein Test nichts.
+ * `FOR UPDATE` und sperrt stattdessen Schreiber. Die drei Tests zur
+ * Schedule-Zeilensperre brauchen MySQL. Der Einmal-Link-Test läuft zusätzlich
+ * mit zwei SQLite-Verbindungen auf dieselbe In-Memory-Datenbank.
  *
  * Aufbau: Verbindung A ist die Standardverbindung des Tests und haelt die
  * Sperre in einer offenen Transaktion. Verbindung B (`booking_b`) ist eine
@@ -44,10 +48,16 @@ class ConcurrentBookingTest extends TestCase
 
     private BookingService $service;
 
+    private bool $sqlite = false;
+
     protected function setUp(): void
     {
         if (env('DB_DRIVER', 'sqlite') !== 'mysql') {
-            $this->markTestSkipped('Braucht echte Zeilensperren und zwei Verbindungen: laeuft nur gegen MySQL (DB_DRIVER=mysql, phpunit.mysql.xml). SQLite ignoriert FOR UPDATE.');
+            if ($this->name() !== 'test_two_connections_cannot_redeem_the_same_link_even_for_different_slots') {
+                $this->markTestSkipped('Braucht echte Zeilensperren und zwei Verbindungen: laeuft nur gegen MySQL (DB_DRIVER=mysql, phpunit.mysql.xml). SQLite ignoriert FOR UPDATE.');
+            }
+            $this->sqlite = true;
+            $this->schemaWasChanged();
         }
 
         parent::setUp();
@@ -77,7 +87,19 @@ class ConcurrentBookingTest extends TestCase
 
         // Kurzer Timeout nur fuer B: wer die Sperre nicht bekommt, soll nach einer
         // Sekunde scheitern und nicht die Standard-50 abwarten.
-        DB::connection(self::B)->statement('SET SESSION innodb_lock_wait_timeout = 1');
+        if (! $this->sqlite) {
+            DB::connection(self::B)->statement('SET SESSION innodb_lock_wait_timeout = 1');
+        }
+    }
+
+    protected function databaseConnectionConfig(): array
+    {
+        $config = parent::databaseConnectionConfig();
+        if ($this->sqlite) {
+            $config['database'] = 'file:booking_link_concurrency?mode=memory&cache=shared';
+        }
+
+        return $config;
     }
 
     /**
@@ -106,6 +128,10 @@ class ConcurrentBookingTest extends TestCase
         DB::table((new Schedule)->getTable())->delete();
 
         parent::tearDown();
+
+        if ($this->sqlite) {
+            $this->schemaWasChanged();
+        }
     }
 
     private function slot(): CarbonImmutable
@@ -221,5 +247,32 @@ class ConcurrentBookingTest extends TestCase
 
         $this->assertSame(Booking::STATUS_BOOKED, $second['booking']->status);
         $this->assertSame(2, $this->bookingsOnB());
+    }
+
+    public function test_two_connections_cannot_redeem_the_same_link_even_for_different_slots(): void
+    {
+        $link = SingleLink::issue($this->type->id);
+        $token = $link->token;
+        $this->holdScheduleLockOnA();
+        $first = $this->service->book($this->type, $this->slot(), self::GUEST, once: $token);
+
+        $second = fn (EventType $type) => $this->service->book($type, $this->slot()->addHour(), self::OTHER_GUEST, once: $token);
+        [$failure, $waited] = $this->failureOnB($second);
+        if ($this->sqlite) {
+            $this->assertStringContainsString('database table is locked', $failure->getMessage());
+        } else {
+            $this->assertStringContainsString('Lock wait timeout exceeded', $failure->getMessage());
+            $this->assertGreaterThanOrEqual(0.9, $waited);
+            $this->assertSame(0, $this->bookingsOnB());
+        }
+
+        DB::commit();
+        try {
+            $this->expectException(SingleLinkUnavailableException::class);
+            $this->asVisitorOnB($second);
+        } finally {
+            $this->assertSame(1, $this->bookingsOnB());
+            $this->assertSame($first['booking']->external_id, $link->refresh()->booking_external_id);
+        }
     }
 }

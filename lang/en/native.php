@@ -1,6 +1,19 @@
 <?php
 
 return [
+    'embed_title' => 'Book an appointment',
+    'embed_close' => 'Close booking',
+    'embed_booked' => 'Your appointment is booked.',
+    'embed_requested' => 'Your appointment was requested.',
+    'embed_held' => 'Your appointment is reserved. Continue to payment to complete the booking.',
+    'embed_checkout' => 'Continue to payment',
+    'embed_form_expired' => 'This form has expired. Reload the booking page and try again.',
+    'picker_previous_month' => 'Previous month',
+    'picker_next_month' => 'Next month',
+    'once_title' => 'Single-use booking link',
+    'once_used' => 'This link has already been used.',
+    'once_expired' => 'This link has expired.',
+    'once_unavailable' => 'This booking link is no longer available.',
     'subscription_name' => 'Bookings',
     'subscription_appointment' => 'Appointment',
     'subscription_summary' => ':title with :guest',
