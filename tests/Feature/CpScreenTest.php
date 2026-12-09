@@ -232,6 +232,21 @@ class CpScreenTest extends TestCase
     }
 
     #[Test]
+    public function the_escape_character_and_the_backslash_are_searched_literally(): void
+    {
+        // The search escapes with `!`; a term containing `!` or a backslash
+        // must still find its row, on SQLite and on MySQL alike.
+        $this->booking(['name' => 'Hallo! Welt']);
+        $this->booking(['name' => 'Pfad\\Name', 'external_id' => 'pfad']);
+        $this->booking(['name' => 'Maria Beispiel', 'external_id' => 'maria']);
+
+        $user = $this->user();
+
+        $this->assertSame(1, $this->actingAs($user)->getJson('/cp/utilities/bookings?search='.urlencode('Hallo!'))->json('meta.total'));
+        $this->assertSame(1, $this->actingAs($user)->getJson('/cp/utilities/bookings?search='.urlencode('Pfad\\'))->json('meta.total'));
+    }
+
+    #[Test]
     public function the_address_is_hidden_unless_it_is_asked_for(): void
     {
         $this->booking(['email' => 'maria@example.com']);

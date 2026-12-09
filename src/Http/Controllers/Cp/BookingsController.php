@@ -111,13 +111,19 @@ class BookingsController extends CpController
         // The `ESCAPE` clause has to be spelled out: MySQL and Postgres treat a
         // backslash as an escape by default, **SQLite does not**, so without it
         // the escaping silently stops working on exactly the database a small
-        // client site is most likely to run. Raw SQL only for the clause; the
-        // column names come from the list below and the value stays bound.
-        $escaped = addcslashes($term, '%_\\');
+        // client site is most likely to run.
+        //
+        // The escape character is `!`, not a backslash: `ESCAPE '\'` is a
+        // syntax error on MySQL (the backslash escapes the closing quote, the
+        // literal never ends), found by running the suite against MySQL.
+        // `!` means the same thing on every engine. Raw SQL only for the
+        // clause; the column names come from the list below and the value
+        // stays bound.
+        $escaped = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $term);
 
         $query->where(function (Builder $q) use ($escaped) {
             foreach (['name', 'email', 'endpoint', 'external_id'] as $column) {
-                $q->orWhereRaw($column." LIKE ? ESCAPE '\\'", ['%'.$escaped.'%']);
+                $q->orWhereRaw($column." LIKE ? ESCAPE '!'", ['%'.$escaped.'%']);
             }
         });
     }

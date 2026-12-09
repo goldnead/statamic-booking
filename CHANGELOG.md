@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Fixed
+
+- CP booking search failed with a SQL syntax error on MySQL (`ESCAPE '\'`).
+
 ## 1.8.0 (2026-11-18)
 
 ### Changed
