@@ -51,6 +51,12 @@ return [
         'contact_email' => env('BOOKING_CONTACT_EMAIL'),
         'host_email' => env('BOOKING_HOST_EMAIL'),
         'hold_minutes' => 15,
+        'embed' => [
+            'allowed_origins' => array_values(array_filter(
+                preg_split('/[ \t]*,[ \t]*/', (string) env('BOOKING_EMBED_ORIGINS', '')) ?: [],
+                static fn (string $origin): bool => $origin !== '',
+            )),
+        ],
         // Brakes on the public booking form. `throttle.book_per_minute` is per
         // IP and counts book and reschedule requests together, apart from the
         // general `rate_limit` bucket. `max_open_per_email` caps the future

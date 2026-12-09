@@ -8,6 +8,7 @@ use Goldnead\StatamicBooking\Http\Controllers\Cp\EventTypesController;
 use Goldnead\StatamicBooking\Http\Controllers\Cp\GoogleController;
 use Goldnead\StatamicBooking\Http\Controllers\Cp\MicrosoftController;
 use Goldnead\StatamicBooking\Http\Controllers\Cp\SetupActionController;
+use Goldnead\StatamicBooking\Http\Controllers\Cp\SingleLinksController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('booking')->name('booking.')->group(function () {
@@ -26,6 +27,12 @@ Route::prefix('booking')->name('booking.')->group(function () {
         Route::get('availability', [AvailabilityController::class, 'index'])->name('availability');
         Route::patch('availability', [AvailabilityController::class, 'update']);
         Route::post('feed/regenerate', [AvailabilityController::class, 'regenerateFeed'])->name('feed.regenerate');
+
+        Route::prefix('single-links')->name('single-links.')->controller(SingleLinksController::class)->group(function () {
+            Route::get('/', 'index')->name('index');
+            Route::post('/', 'store')->name('store');
+            Route::delete('{link}', 'destroy')->whereNumber('link')->name('destroy');
+        });
 
         foreach (['google' => GoogleController::class, 'microsoft' => MicrosoftController::class] as $path => $controller) {
             Route::prefix($path)->name($path.'.')->controller($controller)->group(function () {

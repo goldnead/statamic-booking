@@ -1,0 +1,189 @@
+<?php
+
+namespace Goldnead\StatamicBooking\Http\Controllers\Native;
+
+use Carbon\CarbonImmutable;
+use Goldnead\StatamicBooking\Models\EventType;
+use Goldnead\StatamicBooking\Models\SingleLink;
+use Goldnead\StatamicBooking\Native\Picker;
+use Illuminate\Contracts\Encryption\DecryptException;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Crypt;
+use Illuminate\Support\Facades\Log;
+use Illuminate\Support\MessageBag;
+use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
+use Symfony\Component\HttpFoundation\Response as HttpResponse;
+
+class BookingPageController
+{
+    private const PRIVATE_HEADERS = [
+        'Cache-Control' => 'no-store',
+        'Referrer-Policy' => 'no-referrer',
+        'X-Robots-Tag' => 'noindex',
+    ];
+
+    public function __construct(private readonly Picker $picker) {}
+
+    public function embed(Request $request, string $type): Response
+    {
+        return $this->page($request, $this->activeType($type), self::embedHeaders());
+    }
+
+    public function submitEmbed(Request $request, string $type, BookingController $bookings): HttpResponse
+    {
+        $event = $this->activeType($type);
+        $headers = self::embedHeaders();
+        $json = $request->expectsJson();
+        $request->headers->set('Accept', 'application/json');
+
+        if (! $this->validProof($request->input('_embed_proof'), $event)) {
+            $result = response()->json(['message' => __('statamic-booking::native.embed_form_expired')], 419);
+        } else {
+            try {
+                $result = $bookings->book($request, $type);
+            } catch (ValidationException $e) {
+                $result = response()->json(['message' => $e->getMessage(), 'errors' => $e->errors()], 422);
+            }
+        }
+
+        if ($json || ! $result instanceof JsonResponse) {
+            return $result->withHeaders($headers);
+        }
+
+        $data = $result->getData(true);
+
+        return $this->page($request, $event, $headers, status: $result->status(), result: $data);
+    }
+
+    public function once(Request $request, string $token): Response
+    {
+        $link = SingleLink::forToken($token)->with('eventType')->first();
+        if ($link === null) {
+            return response('', 404, self::PRIVATE_HEADERS);
+        }
+
+        $status = $link->status(CarbonImmutable::now());
+        if ($status !== 'open') {
+            return self::gone(__('statamic-booking::native.once_'.$status));
+        }
+        if ($link->eventType === null || ! $link->eventType->active) {
+            return response('', 404, self::PRIVATE_HEADERS);
+        }
+
+        return $this->page($request, $link->eventType, self::PRIVATE_HEADERS + [
+            'Content-Security-Policy' => "frame-ancestors 'self'",
+        ], $token);
+    }
+
+    public static function gone(string $message): Response
+    {
+        return response()->view('statamic-booking::native.embed', [
+            'title' => __('statamic-booking::native.once_title'),
+            'locale' => str_replace('_', '-', app()->getLocale()),
+            'css' => PickerAssetController::url('picker.css'),
+            'gone' => $message,
+        ], 410, self::PRIVATE_HEADERS);
+    }
+
+    private function activeType(string $handle): EventType
+    {
+        return EventType::query()->where('handle', $handle)->where('active', true)->firstOrFail();
+    }
+
+    /** @return array<string, string> */
+    private static function embedHeaders(): array
+    {
+        $origins = [];
+        foreach ((array) config('statamic-booking.native.embed.allowed_origins', []) as $origin) {
+            if ($origin === '*' || (is_string($origin) && self::validOrigin($origin))) {
+                $origins[] = $origin;
+            } else {
+                Log::warning('statamic-booking: invalid native embed origin ignored.');
+            }
+        }
+
+        // https://www.w3.org/TR/CSP3/#directive-frame-ancestors
+        return self::PRIVATE_HEADERS + [
+            'Content-Security-Policy' => implode(' ', array_unique(["frame-ancestors 'self'", ...$origins])),
+        ];
+    }
+
+    private static function validOrigin(string $origin): bool
+    {
+        if (! preg_match('~\Ahttps?://(?<host>[a-zA-Z0-9.-]+|\[[a-fA-F0-9:]+\])(?::(?<port>[0-9]{1,5}))?\z~i', $origin, $parts)) {
+            return false;
+        }
+
+        $port = (int) ($parts['port'] ?? 1);
+        $host = $parts['host'];
+
+        return $port >= 1 && $port <= 65535 && (Str::startsWith($host, '[')
+            ? filter_var(trim($host, '[]'), FILTER_VALIDATE_IP, FILTER_FLAG_IPV6) !== false
+            : filter_var($host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) !== false);
+    }
+
+    private function validProof(mixed $proof, EventType $event): bool
+    {
+        if (! is_string($proof) || strlen($proof) > 1024) {
+            return false;
+        }
+
+        try {
+            [$id, $expires] = explode(':', Crypt::decryptString($proof), 2) + ['', '0'];
+        } catch (DecryptException) {
+            return false;
+        }
+
+        return $id === (string) $event->id && (int) $expires >= now()->timestamp;
+    }
+
+    /**
+     * @param  array<string, string>  $headers
+     * @param  array<string, mixed>  $result
+     */
+    private function page(Request $request, EventType $event, array $headers, ?string $once = null, int $status = 200, array $result = []): Response
+    {
+        $embedded = $once === null;
+        $params = $embedded ? ['type' => $event->handle] : ['token' => $once];
+        $colors = [];
+        foreach (['accent', 'text', 'bg'] as $name) {
+            $color = $request->query($name);
+            if ($embedded && is_string($color) && preg_match('/\A(?:[a-f0-9]{3}|[a-f0-9]{6})\z/i', $color)) {
+                $colors[$name] = $params[$name] = $color;
+            }
+        }
+        $parent = $request->query('parent');
+        if ($embedded && is_string($parent) && self::validOrigin($parent)) {
+            $params['parent'] = $parent;
+        }
+
+        $view = $this->picker->data($event, app()->getLocale(), month: $request->query('booking_month', ''));
+        $route = $embedded ? 'statamic-booking.native.embed' : 'statamic-booking.native.once';
+        $month = $view['first']->startOfMonth();
+        $pageUrl = fn (CarbonImmutable $date) => route($route, $params + ['booking_month' => $date->format('Y-m')]);
+        $proof = $embedded ? Crypt::encryptString($event->id.':'.now()->addHours(4)->timestamp) : null;
+        $inputs = $embedded && $request->isMethod('POST') ? $request->only(['name', 'email', 'start', 'answers']) : null;
+
+        return response()->view('statamic-booking::native.embed', $view + [
+            'title' => $event->title,
+            'class' => '',
+            'colors' => $colors,
+            'embedded' => $embedded,
+            'parentOrigin' => $params['parent'] ?? '',
+            'frameJs' => $embedded ? PickerAssetController::url('embed-frame.js') : null,
+            'monthLabel' => $month->locale($view['locale'])->isoFormat('MMMM YYYY'),
+            'previousMonth' => $month > $view['today']->startOfMonth() ? $pageUrl($month->subMonth()) : null,
+            'nextMonth' => $view['last'] < $view['limit'] ? $pageUrl($month->addMonth()) : null,
+            'embedAction' => $embedded ? route('statamic-booking.native.embed.submit', $params + ['booking_month' => $month->format('Y-m')]) : null,
+            'embedProof' => $proof,
+            'once' => $once,
+            'pickerInput' => $inputs,
+            'pickerErrors' => new MessageBag($result['errors'] ?? []),
+            'bookingResult' => $status < 300 ? $result : [],
+            'bookingError' => $status >= 400 && empty($result['errors']) ? ($result['message'] ?? null) : null,
+        ], $status, $headers);
+    }
+}

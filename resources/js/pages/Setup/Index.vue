@@ -56,6 +56,10 @@ function formatPrice(row) {
             <p>{{ __('statamic-booking::cp.calendar_delay') }}</p>
         </Alert>
 
+        <Alert v-if="page === 'event-types'" class="mb-6" :live="false">
+            {{ __('statamic-booking::cp.embed_origins_hint') }}
+        </Alert>
+
         <EmptyStateMenu v-if="!hasAny" :heading="__('statamic-booking::cp.empty_' + page)">
             <EmptyStateItem :href="createUrl" :icon="icon" :heading="__('statamic-booking::cp.create_' + page)" />
         </EmptyStateMenu>

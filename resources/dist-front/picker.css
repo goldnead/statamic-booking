@@ -7,6 +7,7 @@
     color: inherit;
 }
 
+.booking-picker[hidden],
 .booking-picker [hidden] {
     display: none;
 }
@@ -158,4 +159,50 @@
 
 .booking-manage li + li {
     margin-block-start: .5rem;
+}
+
+.booking-standalone {
+    margin: 0;
+    color: var(--booking-text, #17212b);
+    background: var(--booking-bg, #fff);
+    font: var(--booking-font, 1rem/1.5 system-ui, sans-serif);
+}
+
+.booking-standalone main {
+    box-sizing: border-box;
+    display: flow-root;
+    max-width: var(--booking-max-width, 38rem);
+    margin-inline: auto;
+    padding: 1rem;
+    overflow-wrap: anywhere;
+}
+
+.booking-standalone h1 {
+    margin: 0 0 1rem;
+    font-size: 1.5rem;
+}
+
+.booking-standalone a {
+    color: var(--booking-accent, #234f87);
+}
+
+.booking-standalone :is(input:not([type=radio], [type=checkbox]), select, textarea) {
+    background-color: var(--booking-bg, #fff);
+    border: 1px solid var(--booking-accent, currentColor);
+}
+
+.booking-standalone a:focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: 3px;
+}
+
+.booking-standalone .booking-picker__navigation {
+    display: none;
+}
+
+.booking-standalone nav {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 1rem;
+    margin-block-end: 1rem;
 }

@@ -16,6 +16,7 @@ use Goldnead\StatamicBooking\Native\CheckoutRefusedException;
 use Goldnead\StatamicBooking\Native\CoachingCreditCheckFailedException;
 use Goldnead\StatamicBooking\Native\Feeds\FeedHealth;
 use Goldnead\StatamicBooking\Native\NoCoachingCreditException;
+use Goldnead\StatamicBooking\Native\SingleLinkUnavailableException;
 use Goldnead\StatamicBooking\Native\SlotTakenException;
 use Goldnead\StatamicBooking\Native\TooManyOpenBookingsException;
 use Illuminate\Http\JsonResponse;
@@ -28,8 +29,13 @@ class BookingController
 {
     public function __construct(private readonly BookingService $bookings, private readonly SlotFinder $slots) {}
 
-    public function slots(Request $request, string $type): JsonResponse
+    public function slots(Request $request, string $type): JsonResponse|Response
     {
+        // Die zwei überlappenden Pfade bedienen weiterhin die JSON-API
+        // einer Terminart namens "embed" und die iframe-Ansicht für "slots"/"days".
+        if ($type === 'embed' && ! $request->expectsJson() && ! $request->hasAny(['from', 'to'])) {
+            return app(BookingPageController::class)->embed($request, 'slots');
+        }
         $request->headers->set('Accept', 'application/json');
         $event = $this->activeType($type);
         $dates = $request->validate([
@@ -58,8 +64,11 @@ class BookingController
         ]);
     }
 
-    public function days(Request $request, string $type): JsonResponse
+    public function days(Request $request, string $type): JsonResponse|Response
     {
+        if ($type === 'embed' && ! $request->expectsJson() && ! $request->has('month')) {
+            return app(BookingPageController::class)->embed($request, 'days');
+        }
         $request->headers->set('Accept', 'application/json');
         $event = $this->activeType($type);
         $month = $request->validate(['month' => ['required', 'date_format:Y-m']])['month'];
@@ -80,14 +89,33 @@ class BookingController
         ]);
     }
 
-    public function book(Request $request, string $type): JsonResponse|RedirectResponse
+    public function book(Request $request, string $type): JsonResponse|RedirectResponse|Response
     {
         $event = $this->activeType($type);
+        $once = $request->input('once');
+        if ($request->has('once') && (! is_string($once) || ! preg_match('/\A[A-Za-z0-9]{40}\z/', $once))) {
+            return $this->gone($request, new SingleLinkUnavailableException);
+        }
+
+        try {
+            return $this->submit($request, $event, $once);
+        } catch (ValidationException $e) {
+            if ($once !== null && ! $request->expectsJson()) {
+                $e->redirectTo($this->onceUrl($request, $once));
+            }
+
+            throw $e;
+        }
+    }
+
+    private function submit(Request $request, EventType $event, ?string $once): JsonResponse|RedirectResponse|Response
+    {
+        $back = fn () => $once === null ? back() : redirect()->to($this->onceUrl($request, $once));
 
         if ($request->filled('website')) {
             return $request->expectsJson()
                 ? response()->json(['status' => $event->requires_confirmation ? Booking::STATUS_REQUESTED : Booking::STATUS_BOOKED, 'manage_url' => null])
-                : back();
+                : $back();
         }
 
         if ($event->price_cents !== null && ! PaymentsBridge::available()) {
@@ -99,9 +127,17 @@ class BookingController
                 $event,
                 $this->start($request),
                 $request->only(['name', 'email', 'timezone', 'answers']),
+                once: $once,
             );
+        } catch (SingleLinkUnavailableException $e) {
+            return $this->gone($request, $e);
         } catch (SlotTakenException) {
-            return $this->conflict($request, FeedHealth::anyBlocking() ? 'picker_unavailable' : 'slot_taken');
+            $key = FeedHealth::anyBlocking() ? 'picker_unavailable' : 'slot_taken';
+            if ($once !== null && ! $request->expectsJson()) {
+                return $back()->withErrors(['start' => __('statamic-booking::native.'.$key)])->withInput();
+            }
+
+            return $this->conflict($request, $key);
         } catch (TooManyOpenBookingsException) {
             throw ValidationException::withMessages(['email' => __('statamic-booking::native.booking_limit')]);
         } catch (NoCoachingCreditException) {
@@ -111,7 +147,7 @@ class BookingController
 
             return $request->expectsJson()
                 ? response()->json(['message' => $message], 503)
-                : back()->withInput()->withErrors(['start' => $message]);
+                : $back()->withInput()->withErrors(['start' => $message]);
         } catch (CheckoutRefusedException $e) {
             throw ValidationException::withMessages(['start' => $e->getMessage()]);
         } catch (CheckoutFailedException $e) {
@@ -120,7 +156,7 @@ class BookingController
 
             return $request->expectsJson()
                 ? response()->json(['message' => $message], 502)
-                : back()->withInput()->withErrors(['start' => $message]);
+                : $back()->withInput()->withErrors(['start' => $message]);
         }
 
         if ($result['checkout_url'] !== null) {
@@ -134,10 +170,27 @@ class BookingController
         if (CoachingBridge::enabled($event)) {
             return $request->expectsJson()
                 ? response()->json(['status' => $result['booking']->status, 'manage_url' => null, 'check_email' => true])->header('Cache-Control', 'no-store')
-                : back()->with('statamic-booking.check_email', $event->handle);
+                : ($once === null
+                    ? back()->with('statamic-booking.check_email', $event->handle)
+                    : redirect()->route('statamic-booking.native.booked'));
         }
 
         return $this->bookingResponse($request, $result['booking'], $result['token']);
+    }
+
+    private function gone(Request $request, SingleLinkUnavailableException $e): JsonResponse|Response
+    {
+        return $request->expectsJson()
+            ? response()->json(['message' => $e->getMessage()], 410)->header('Cache-Control', 'no-store')
+            : BookingPageController::gone($e->getMessage());
+    }
+
+    private function onceUrl(Request $request, string $token): string
+    {
+        $month = $request->input('_booking_month');
+        $date = is_string($month) && preg_match('/\A[0-9]{4}-(0[1-9]|1[0-2])\z/', $month) ? ['booking_month' => $month] : [];
+
+        return route('statamic-booking.native.once', ['token' => $token] + $date);
     }
 
     public function booked(): Response

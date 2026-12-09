@@ -17,6 +17,7 @@ use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Models\Feed;
 use Goldnead\StatamicBooking\Models\Schedule;
+use Goldnead\StatamicBooking\Models\SingleLink;
 use Goldnead\StatamicBooking\Native\Calendars\ExternalCalendars;
 use Goldnead\StatamicBooking\Native\Feeds\FeedFetcher;
 use Goldnead\StatamicBooking\Native\Mail\BookingCancelledMail;
@@ -42,7 +43,7 @@ class BookingService
      * @param  array<string, mixed>  $guest
      * @return array{booking: Booking, token: string, checkout_url: string|null}
      */
-    public function book(EventType $type, CarbonImmutable $startUtc, array $guest, ?CarbonImmutable $now = null): array
+    public function book(EventType $type, CarbonImmutable $startUtc, array $guest, ?CarbonImmutable $now = null, ?string $once = null): array
     {
         $validated = GuestValidation::validate($type, $guest);
         CoachingBridge::requireCredit($type, $validated['email']);
@@ -52,9 +53,21 @@ class BookingService
         }
         ExternalCalendars::refreshStale(60);
 
-        [$type, $result] = DB::transaction(function () use ($type, $startUtc, $guest, $now): array {
+        [$type, $result] = DB::transaction(function () use ($type, $startUtc, $guest, $now, $once): array {
             $schedule = Schedule::lockCurrent();
             $type = EventType::query()->find($type->id) ?? throw new SlotTakenException;
+            $link = null;
+            $now ??= CarbonImmutable::now();
+            if ($once !== null) {
+                $link = SingleLink::forToken($once)->lockForUpdate()->first();
+                if ($link === null || $link->event_type_id !== $type->id || ! $type->active) {
+                    throw new SingleLinkUnavailableException;
+                }
+                if (($status = $link->status($now)) !== 'open') {
+                    throw new SingleLinkUnavailableException($status);
+                }
+            }
+
             $paid = $type->price_cents !== null;
             if ($paid && ! PaymentsBridge::available()) {
                 throw new LogicException('paid event types need statamic-payments');
@@ -62,12 +75,18 @@ class BookingService
 
             $guest = GuestValidation::validate($type, $guest);
             $this->assertBelowOpenLimit($guest['email'], $now);
+            $meta = ['answers' => $guest['answers'] ?? [], 'source' => 'native'];
+            if ($link !== null) {
+                $meta['single_link_id'] = $link->id;
+            }
             $result = $this->reserve($type, $startUtc, [
                 'name' => $guest['name'],
                 'email' => $guest['email'],
                 'timezone' => $guest['timezone'] ?? $schedule->timezone,
-                'meta' => ['answers' => $guest['answers'] ?? [], 'source' => 'native'],
+                'meta' => $meta,
             ], $now, $paid);
+
+            $link?->update(['used_at' => $now, 'booking_external_id' => $result['booking']->external_id]);
 
             return [$type, $result];
         });
@@ -181,6 +200,14 @@ class BookingService
                 'hold_expires_at' => null,
                 'meta' => $meta,
             ]);
+            // Eine verspätete Zahlung zählt weiterhin. Ein bereits erneut
+            // eingelöster oder gelöschter Link gehört dem neueren Vorgang.
+            if ($released && isset($meta['single_link_id'])) {
+                SingleLink::query()->whereKey($meta['single_link_id'])->whereNull('used_at')->update([
+                    'used_at' => UtcDateTime::format($now),
+                    'booking_external_id' => $externalId,
+                ]);
+            }
             $this->announce($booking, $type, $token);
             ExternalCalendars::booking($booking);
         });
@@ -294,6 +321,13 @@ class BookingService
                 'hold_expires_at' => null,
                 'meta' => $meta,
             ]);
+
+            if (isset($meta['single_link_id'])) {
+                SingleLink::query()->whereKey($meta['single_link_id'])->where('booking_external_id', $externalId)->update([
+                    'used_at' => null,
+                    'booking_external_id' => null,
+                ]);
+            }
 
             return true;
         });

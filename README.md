@@ -323,6 +323,82 @@ scheinbar erfolgreiche Antwort mit `manage_url: null` und legt keine Buchung an.
 Bei `checkout_url` oder `manage_url` leite den Gast zur jeweiligen URL weiter. Bei
 `check_email: true` erhält der Gast den Link per E-Mail. Bei 409 frage die Verfügbarkeit erneut ab.
 
+## Embedding on other sites
+
+The embed URL is `https://booking.example/!/statamic-booking/native/embed/intro`. Replace
+`intro` with the handle of an active event type. By default, only the booking site's own
+origin can frame it. To allow other sites, list their exact origins in the booking site's
+environment or set `statamic-booking.native.embed.allowed_origins` to an array in the published
+configuration.
+
+```dotenv
+BOOKING_EMBED_ORIGINS=https://www.example.com,https://partner.example:8443
+```
+
+Use HTTP(S) origins with an optional port. Leave out paths, including a trailing slash.
+Invalid entries are ignored and logged. **The wildcard `*` is unsafe.** It allows any site
+to frame your booking form. The embed sends a `Content-Security-Policy` header with
+`frame-ancestors`. If your web server or proxy adds its own framing policy, allow the same
+origins on the embed path there as well.
+
+### Inline
+
+```html
+<div data-statamic-booking="intro" data-accent="325da8" data-text="17212b" data-bg="fff"></div>
+<script defer src="https://booking.example/!/statamic-booking/native/assets/embed.js?v=1"></script>
+```
+
+You can also put the embed URL directly into an `iframe` with a descriptive `title` and an
+initial height. The booking form and month links work without JavaScript. The script adds
+automatic height based on the content.
+
+### Popup
+
+```html
+<button type="button" data-statamic-booking-popup="intro">Book an appointment</button>
+<script defer src="https://booking.example/!/statamic-booking/native/assets/embed.js?v=1"></script>
+```
+
+Load the script once if you use both variants. Change the `v` query value when you deploy a new
+version of the script under the same URL.
+
+If you prefer to mount the widget in your own JavaScript, call
+`StatamicBookingEmbed.inline(target, { type, host, height })` or
+`StatamicBookingEmbed.popup({ type, host, closeOnBooked })` after the script loads.
+`target` can be a selector or an element. `host` defaults to the script's origin and
+`height` is the inline frame's initial pixel height. The data-attribute equivalents are
+`data-host`, `data-height`, and `data-close-on-booked="true"`. The popup stays open by default.
+
+Use `accent`, `text`, and `bg` in the JavaScript options or as query parameters on the iframe URL.
+They set `--booking-accent`, `--booking-text`, and `--booking-bg` inside the frame. Use three or six hex
+digits without `#`. Override the other picker CSS variables in styles served by the booking site.
+
+```js
+document.addEventListener('statamic-booking:booked', ({ detail }) => {
+    // detail.status is "booked" or "requested". detail.redirect is present if configured.
+    console.log(detail.status);
+});
+```
+
+The widget checks the iframe window and its exact origin before forwarding the event.
+Confirmation stays inside the iframe. The management or checkout link opens in a new tab.
+Checkout reservations have to be paid before they become bookings. If the booking response
+includes a redirect URL, the embed passes it to the host page through the event and leaves
+navigation to that page.
+
+## Single-use links
+
+Run `php artisan migrate`, then open **Bookings → Single-use links** with the
+`manage booking setup` permission. Choose an active event type, optionally add a private
+note and specify how many days the link should last. Copy the generated URL from the
+dialog or the listing. Guests can use it once. Deleting a link revokes access through
+that URL. The event type's public booking form remains available.
+
+The link is spent once the booking or a paid appointment's reservation is saved. An
+unpaid hold that is released makes the link available again, subject to its expiry.
+Guest cancellation leaves the link spent. The CP lists the external booking ID
+associated with a spent link. Keep the URL private because anyone with it can book.
+
 ## In the Control Panel
 
 Utilities → **Bookings**. A listing of what came in: when, who, status, how long, which endpoint.

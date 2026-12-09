@@ -1,10 +1,13 @@
 <?php
 
 use Goldnead\StatamicBooking\Http\Controllers\Native\BookingController;
+use Goldnead\StatamicBooking\Http\Controllers\Native\BookingPageController;
 use Goldnead\StatamicBooking\Http\Controllers\Native\CalendarSubscriptionFeedController;
 use Goldnead\StatamicBooking\Http\Controllers\Native\PickerAssetController;
 use Goldnead\StatamicBooking\Http\Controllers\WebhookController;
+use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Route;
+use Illuminate\View\Middleware\ShareErrorsFromSession;
 
 /*
  * CSRF is dropped: the caller is a server, not a browser, and it authenticates
@@ -46,6 +49,7 @@ Route::prefix('/!/statamic-booking/native')
         Route::get('{type}/slots', 'slots')->name('slots');
         Route::get('{type}/days', 'days')->name('days');
         Route::post('{type}/book', 'book')->middleware('throttle:statamic-booking-book')->name('book');
+        Route::get('once/{token}', [BookingPageController::class, 'once'])->where('token', '[A-Za-z0-9]{40}')->name('once');
         Route::get('booked', 'booked')->name('booked');
         Route::get('manage/{token}', 'manage')->where('token', '[A-Za-z0-9]{40}')->name('manage');
         Route::get('manage/{token}/cancel', 'confirmCancellation')->where('token', '[A-Za-z0-9]{40}')->name('confirm-cancellation');
@@ -53,8 +57,27 @@ Route::prefix('/!/statamic-booking/native')
         Route::post('manage/{token}/reschedule', 'reschedule')->where('token', '[A-Za-z0-9]{40}')->middleware('throttle:statamic-booking-book')->name('reschedule');
     });
 
+// Das Embed prüft beim POST seinen eigenen zeitlich begrenzten Formularnachweis.
+// So bleibt es mit und ohne JavaScript unabhängig von Drittanbieter-Cookies.
+Route::prefix('/!/statamic-booking/native/embed')
+    ->name('statamic-booking.native.')
+    ->controller(BookingPageController::class)
+    ->middleware('throttle:statamic-booking')
+    ->withoutMiddleware([
+        StartSession::class,
+        ShareErrorsFromSession::class,
+        'App\Http\Middleware\VerifyCsrfToken',
+        'Illuminate\Foundation\Http\Middleware\VerifyCsrfToken',
+        'Illuminate\Foundation\Http\Middleware\ValidateCsrfToken',
+        'Illuminate\Foundation\Http\Middleware\PreventRequestForgery',
+    ])
+    ->group(function (): void {
+        Route::get('{type}', 'embed')->name('embed');
+        Route::post('{type}/submit', 'submitEmbed')->middleware('throttle:statamic-booking-book')->name('embed.submit');
+    });
+
 Route::get('/!/statamic-booking/native/assets/{file}', PickerAssetController::class)
-    ->whereIn('file', ['picker.js', 'picker.css', 'calendar.js', 'calendar.css'])
+    ->whereIn('file', ['picker.js', 'picker.css', 'calendar.js', 'calendar.css', 'embed.js', 'embed-frame.js'])
     ->name('statamic-booking.native.assets');
 
 Route::middleware('throttle:statamic-booking')->group(function (): void {
