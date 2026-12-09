@@ -242,6 +242,12 @@ class HostCpTest extends TestCase
             ->assertUnprocessable()->assertJsonValidationErrors('coaching_session_type_id');
         $this->assertSame(0, EventType::query()->count());
 
+        foreach (['google_meet', 'teams', 'zoom'] as $provider) {
+            $this->postJson('/cp/booking/event-types', array_replace($collective, ['conference_provider' => $provider]) + ['participants' => $both])
+                ->assertUnprocessable()->assertJsonValidationErrors('conference_provider');
+        }
+        $this->assertSame(0, EventType::query()->count());
+
         $this->postJson('/cp/booking/event-types', $collective + ['participants' => $both])->assertOk();
         $type = EventType::query()->sole();
         $this->assertSame([$this->main->id => true, $this->second->id => false], $type->hosts->mapWithKeys(fn (Host $host) => [$host->id => (bool) $host->pivot->required])->all());
@@ -268,6 +274,24 @@ class HostCpTest extends TestCase
 
         $this->assertStringContainsString($hint, (string) $this->getJson("/cp/booking/event-types/{$mine->id}/edit")->assertOk()->getContent());
         $this->assertStringNotContainsString($hint, (string) $this->getJson("/cp/booking/event-types/{$theirs->id}/edit")->assertOk()->getContent());
+    }
+
+    public function test_the_event_type_list_shows_the_kind_and_the_form_asks_who_takes_part_right_after_the_name(): void
+    {
+        $this->signIn('manage booking setup');
+        $single = EventType::create($this->type(['handle' => 'one']));
+        EventType::create($this->type(['handle' => 'many', 'kind' => EventType::KIND_GROUP, 'capacity' => 4]));
+
+        $rows = $this->getJson('/cp/booking/event-types?sort=kind')->assertOk()->assertJsonPath('meta.columns.1.field', 'kind')->json('data');
+        $this->assertSame(
+            [__('statamic-booking::cp.option_group'), __('statamic-booking::cp.option_single')],
+            array_column($rows, 'kind'),
+        );
+
+        $sections = collect($this->getJson("/cp/booking/event-types/{$single->id}/edit")->assertOk()->json('blueprint.tabs.0.sections'));
+        $this->assertSame([__('statamic-booking::cp.details'), __('statamic-booking::cp.attendance')], $sections->take(2)->pluck('display')->all());
+        $this->assertSame(['title', 'handle', 'description'], array_column($sections[0]['fields'], 'handle'));
+        $this->assertSame('kind', $sections[1]['fields'][0]['handle']);
     }
 
     public function test_changing_the_kind_back_to_single_drops_the_participants(): void

@@ -17,6 +17,7 @@ const props = defineProps({
     title: { type: String, required: true },
     hosts: { type: Array, default: () => [] },
     currentTarget: { type: Object, default: null },
+    hostTargets: { type: Array, default: () => [] },
     presets: { type: Array, default: () => [] },
     accounts: { type: Array, default: () => [] },
     eventCount: { type: Number, default: 0 },
@@ -26,21 +27,35 @@ const props = defineProps({
 
 const entries = computed(() => props.accounts.flatMap((account) => account.calendars));
 const read = ref([]);
-// 0 stands for "write no events": a radio needs a value for that choice too.
-const target = ref(0);
+// Every host has its own target calendar: one choice per host, by host id. 0 stands for "write no events":
+// a radio needs a value for that choice too.
+const targets = ref({});
 const saving = ref(false);
 const disconnecting = ref(null);
 
+const groups = computed(() => [...new Set(props.accounts.map((account) => account.hostId))].map((hostId) => ({
+    hostId,
+    name: props.hosts.find((host) => host.value === hostId)?.label,
+    accounts: props.accounts.filter((account) => account.hostId === hostId),
+})));
+
 function reset() {
     read.value = entries.value.filter((entry) => entry.readBusy).map((entry) => entry.id);
-    target.value = entries.value.find((entry) => entry.isTarget)?.id ?? 0;
+    targets.value = Object.fromEntries(groups.value.map((group) => [
+        group.hostId,
+        group.accounts.flatMap((account) => account.calendars).find((entry) => entry.isTarget)?.id ?? 0,
+    ]));
 }
 reset();
 watch(() => props.accounts, reset);
 
 const connected = computed(() => props.accounts.length > 0);
 const needsReauth = computed(() => props.accounts.some((account) => account.status === 'reauth_required'));
-const otherProvider = computed(() => props.currentTarget && props.currentTarget.provider !== 'caldav');
+// Whether a host writes into another provider's calendar: its "none" choice then keeps that one.
+const otherProvider = (hostId) => {
+    const target = props.hostTargets.find((entry) => entry.hostId === hostId)?.target;
+    return Boolean(target) && target.provider !== 'caldav';
+};
 // `__` is a template global of the Control Panel app; the script reaches it through the component instance.
 const instance = getCurrentInstance();
 const t = (key) => instance.proxy.__('statamic-booking::cp.caldav_' + key);
@@ -50,7 +65,9 @@ function toggle(id, on) {
 }
 
 function save() {
-    router.patch(props.urls.update, { read: read.value, target: target.value || null }, {
+    const chosen = Object.fromEntries(groups.value.map((group) => [group.hostId, targets.value[group.hostId] || null]));
+
+    router.patch(props.urls.update, { read: read.value, targets: chosen }, {
         preserveScroll: true,
         onStart: () => (saving.value = true),
         onFinish: () => (saving.value = false),
@@ -126,12 +143,12 @@ function submit() {
 
         <Description class="mb-4">
             {{ __('statamic-booking::cp.calendar_target_site') }}
-            <template v-if="currentTarget">
-                {{ __('statamic-booking::cp.' + currentTarget.provider) }}
-                <template v-if="currentTarget.account"> / {{ currentTarget.account }}</template>
-                / {{ currentTarget.calendar }}
-            </template>
-            <template v-else>{{ __('statamic-booking::cp.calendar_target_unset') }}</template>
+            <span v-for="entry in hostTargets" :key="entry.hostId" :class="{ block: hostTargets.length > 1 }">
+                <strong v-if="hostTargets.length > 1">{{ entry.name }}:</strong>
+                {{ entry.target
+                    ? [__('statamic-booking::cp.' + entry.target.provider), entry.target.account, entry.target.calendar].filter(Boolean).join(' / ')
+                    : __('statamic-booking::cp.calendar_target_unset') }}
+            </span>
         </Description>
 
         <Alert v-if="waiting > 0" class="mb-6" variant="info" :live="false">
@@ -154,8 +171,11 @@ function submit() {
         <template v-if="connected">
             <Description class="mb-4">{{ t('calendars_help') }}</Description>
 
-            <RadioGroup v-model="target" class="space-y-6">
-                <Panel v-for="account in accounts" :key="account.id">
+            <div class="space-y-10">
+            <RadioGroup v-for="group in groups" :key="group.hostId" class="space-y-6"
+                :model-value="targets[group.hostId]" @update:model-value="targets[group.hostId] = $event">
+                <Heading v-if="hosts.length > 1" size="lg">{{ group.name }}</Heading>
+                <Panel v-for="account in group.accounts" :key="account.id">
                     <PanelHeader>
                         <Heading>{{ account.name }}</Heading>
                         <Badge
@@ -224,18 +244,22 @@ function submit() {
                 </Panel>
 
                 <Panel>
-                    <Card class="space-y-4">
-                        <Radio :value="0" :label="otherProvider ? __('statamic-booking::cp.calendar_target_other_provider') : t('target_none')" />
-                        <div class="flex flex-wrap items-center gap-3">
-                            <Button variant="primary" :text="__('Save')" :loading="saving" @click="save" />
-                            <Button :text="t('resync')" @click="resync" />
-                            <span class="text-sm text-gray-600 dark:text-gray-400">
-                                {{ t('events') }}: <span class="tabular-nums">{{ eventCount }}</span>
-                            </span>
-                        </div>
+                    <Card>
+                        <Radio :value="0" :label="otherProvider(group.hostId) ? __('statamic-booking::cp.calendar_target_other_provider') : t('target_none')" />
                     </Card>
                 </Panel>
             </RadioGroup>
+
+            <Panel>
+                <Card class="flex flex-wrap items-center gap-3">
+                    <Button variant="primary" :text="__('Save')" :loading="saving" @click="save" />
+                    <Button :text="t('resync')" @click="resync" />
+                    <span class="text-sm text-gray-600 dark:text-gray-400">
+                        {{ t('events') }}: <span class="tabular-nums">{{ eventCount }}</span>
+                    </span>
+                </Card>
+            </Panel>
+            </div>
         </template>
 
         <Modal v-model:open="adding" :title="t('add_title')" icon="calendar">

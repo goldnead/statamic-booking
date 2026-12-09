@@ -1,7 +1,7 @@
 <script setup>
 import { computed } from 'vue';
 import { Badge, Button, Text } from '@statamic/cms/ui';
-import { agendaKey, bookingLabel, formatDay, formatTime, segments, statusClasses, statusColor, statusKey, statusSymbol } from './helpers';
+import { agendaKey, bookingLabel, eventTitle, formatDay, formatTime, seatCount, segments, statusClasses, statusColor, statusKey, statusSymbol } from './helpers';
 
 const props = defineProps(['days', 'date', 'today', 'data', 'timezone', 'locale']);
 defineEmits(['booking', 'day']);
@@ -55,7 +55,8 @@ const cells = computed(() => props.days.map((day) => ({
                     @click="$emit('booking', event.id)">
                     <Badge pill :color="statusColor(event.status)" :class="statusClasses(event.status)" class="max-w-full">
                         <span aria-hidden="true">{{ statusSymbol(event.status) }}</span>
-                        <span class="truncate">{{ formatTime(event.start, locale, timezone) }} {{ event.name || __(agendaKey('unnamed')) }}</span>
+                        <span v-if="seatCount(event)" class="shrink-0 font-semibold tabular-nums">{{ seatCount(event) }}</span>
+                        <span class="truncate">{{ formatTime(event.start, locale, timezone) }} {{ eventTitle(event) || __(agendaKey('unnamed')) }}</span>
                     </Badge>
                 </Button>
                 <Button v-if="cell.bookings.length > 3" size="xs" variant="ghost"

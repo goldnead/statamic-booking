@@ -59,6 +59,7 @@ class GoogleController extends CpController
             'title' => $title,
             'hosts' => Host::choices(),
             'currentTarget' => TargetCalendar::current(),
+            'hostTargets' => TargetCalendar::perHost(),
             'configured' => $this->google()->configured(),
             'redirectUri' => $this->google()->redirectUri(),
             'accounts' => $accounts->map(fn (GoogleConnection $account) => [
@@ -116,10 +117,12 @@ class GoogleController extends CpController
             'read' => ['present', 'array'],
             'read.*' => ['integer', Rule::in($entries->keys()->all())],
             'target' => ['nullable', 'integer', Rule::in($entries->keys()->all())],
+            'targets' => ['sometimes', 'array'],
+            'targets.*' => ['nullable', 'integer', Rule::in($entries->keys()->all())],
         ]);
 
         $read = array_map('intval', $values['read']);
-        $target = ($values['target'] ?? null) === null ? null : (int) $values['target'];
+        $choices = TargetCalendar::choices($values, $entries);
 
         // Only what Google granted can be switched on (the consent screen lets the user untick single permissions).
         foreach ($read as $id) {
@@ -127,12 +130,14 @@ class GoogleController extends CpController
                 return back()->with('error', __('statamic-booking::cp.google_scope_missing'));
             }
         }
-        if ($target !== null && (! $entries[$target]->writable || ! $entries[$target]->account->grants(GoogleClient::SCOPE_EVENTS))) {
-            return back()->with('error', __('statamic-booking::cp.google_target_not_writable'));
+        foreach ($choices as $id) {
+            if ($id !== null && (! $entries[$id]->writable || ! $entries[$id]->account->grants(GoogleClient::SCOPE_EVENTS))) {
+                return back()->with('error', __('statamic-booking::cp.google_target_not_writable'));
+            }
         }
 
         $newlyRead = [];
-        TargetCalendar::set('google', $target, saveCalendars: function () use ($read, &$newlyRead): void {
+        TargetCalendar::setChoices('google', $choices, function () use ($read, &$newlyRead): void {
             foreach (GoogleCalendarEntry::query()->get() as $entry) {
                 $ticked = in_array($entry->id, $read, true);
 

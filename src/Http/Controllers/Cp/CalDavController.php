@@ -53,6 +53,7 @@ class CalDavController extends CpController
             'title' => $title,
             'hosts' => Host::choices(),
             'currentTarget' => TargetCalendar::current(),
+            'hostTargets' => TargetCalendar::perHost(),
             'presets' => $this->presets(),
             'accounts' => $accounts->map(fn (CalDavConnection $account) => [
                 'id' => $account->id,
@@ -164,16 +165,20 @@ class CalDavController extends CpController
             'read' => ['present', 'array'],
             'read.*' => ['integer', Rule::in($entries->keys()->all())],
             'target' => ['nullable', 'integer', Rule::in($entries->keys()->all())],
+            'targets' => ['sometimes', 'array'],
+            'targets.*' => ['nullable', 'integer', Rule::in($entries->keys()->all())],
         ]);
 
         $read = array_map('intval', $values['read']);
-        $target = ($values['target'] ?? null) === null ? null : (int) $values['target'];
+        $choices = TargetCalendar::choices($values, $entries);
 
-        if ($target !== null && ! $entries[$target]->writable) {
-            return back()->with('error', __('statamic-booking::cp.caldav_target_not_writable'));
+        foreach ($choices as $id) {
+            if ($id !== null && ! $entries[$id]->writable) {
+                return back()->with('error', __('statamic-booking::cp.caldav_target_not_writable'));
+            }
         }
 
-        TargetCalendar::set('caldav', $target, saveCalendars: function () use ($read): void {
+        TargetCalendar::setChoices('caldav', $choices, function () use ($read): void {
             foreach (CalDavCalendarEntry::query()->get() as $entry) {
                 $ticked = in_array($entry->id, $read, true);
 

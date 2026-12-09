@@ -97,6 +97,12 @@ export function segments(events, day) {
     });
 }
 
+/** What a badge shows as the title: a group session without its seat count (that has its own chip, see `seatCount`). */
+export const eventTitle = (event) => (event.capacity != null && event.event_type ? event.event_type : event.name);
+
+/** "3/8" for a group session, nothing for a single appointment. */
+export const seatCount = (event) => (event.capacity != null ? `${event.seats_taken ?? 0}/${event.capacity}` : null);
+
 export function bookingLabel(event, locale, timezone, name, status) {
     return [
         formatInstant(event.start, locale, timezone, { weekday: 'long', month: 'long', day: 'numeric', hour: 'numeric', minute: 'numeric' }),

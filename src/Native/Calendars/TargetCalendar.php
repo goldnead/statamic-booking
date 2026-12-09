@@ -6,6 +6,8 @@ use Closure;
 use Goldnead\StatamicBooking\Contracts\CalendarWriter;
 use Goldnead\StatamicBooking\Models\Host;
 use Goldnead\StatamicBooking\Models\Schedule;
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
 use InvalidArgumentException;
 
@@ -36,6 +38,56 @@ class TargetCalendar
         }
 
         return null;
+    }
+
+    /**
+     * Every host with its target, for the provider pages.
+     *
+     * @return list<array{hostId: int, name: string, target: array{id: int, provider: string, account: string|null, calendar: string}|null}>
+     */
+    public static function perHost(): array
+    {
+        return Host::query()->orderBy('id')->get()->map(fn (Host $host) => [
+            'hostId' => $host->id, 'name' => $host->name, 'target' => self::current($host),
+        ])->all();
+    }
+
+    /**
+     * What one save of a provider page chooses, as host id => calendar entry id (null: none): the `targets` the page sends,
+     * one per host, or the single `target` of an older caller (the target of the calendar's host, or the default host's).
+     *
+     * @param  array<string, mixed>  $values  The validated request.
+     * @param  Collection<int, Model>  $entries  The provider's calendar entries by id, with their account.
+     * @return array<int, int|null>
+     */
+    public static function choices(array $values, Collection $entries): array
+    {
+        if (is_array($values['targets'] ?? null)) {
+            return collect($values['targets'])->mapWithKeys(fn ($id, $hostId) => [(int) $hostId => filled($id) && (int) $id !== 0 ? (int) $id : null])->all();
+        }
+
+        $id = ($values['target'] ?? null) === null ? null : (int) $values['target'];
+
+        return [($id === null ? Host::default() : CalendarSubject::hostOfAccount($entries[$id]->account))->id => $id];
+    }
+
+    /**
+     * Applies the choices of {@see self::choices()}, each host on its own. `$saveCalendars` (the ticks) runs once, with the first.
+     *
+     * @param  array<int, int|null>  $choices
+     */
+    public static function setChoices(string $provider, array $choices, Closure $saveCalendars): void
+    {
+        if ($choices === []) {
+            $saveCalendars();
+
+            return;
+        }
+
+        foreach ($choices as $hostId => $id) {
+            self::set($provider, $id, saveCalendars: $saveCalendars, host: Host::query()->find($hostId));
+            $saveCalendars = null;
+        }
     }
 
     /**

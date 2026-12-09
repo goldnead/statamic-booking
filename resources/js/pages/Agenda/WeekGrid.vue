@@ -1,7 +1,7 @@
 <script setup>
 import { computed } from 'vue';
 import { Badge, Button } from '@statamic/cms/ui';
-import { agendaKey, bookingLabel, formatDay, formatTime, placeBookings, segments, statusClasses, statusColor, statusKey, statusSymbol } from './helpers';
+import { agendaKey, bookingLabel, eventTitle, formatDay, seatCount, formatTime, placeBookings, segments, statusClasses, statusColor, statusKey, statusSymbol } from './helpers';
 
 const props = defineProps(['days', 'today', 'now', 'data', 'timezone', 'locale']);
 defineEmits(['booking']);
@@ -81,14 +81,17 @@ const nowMinute = computed(() => {
 
                 <div v-for="item in column.bookings" :key="item.event.id" class="absolute py-px"
                     :style="{ ...intervalStyle(item), insetInlineStart: (100 * item.column / item.width) + '%', width: (100 / item.width) + '%' }">
-                    <Button variant="default" size="xs" class="w-full min-w-0 overflow-hidden"
+                    <Button variant="default" size="xs" class="agenda-event w-full min-w-0 items-start justify-start overflow-hidden"
                         :style="{ height: '100%', minHeight: '5px', paddingInline: '2px' }"
                         :title="bookingLabel(item.event, locale, timezone, item.event.name || __(agendaKey('unnamed')), __(statusKey(item.event.status)))"
                         :aria-label="bookingLabel(item.event, locale, timezone, item.event.name || __(agendaKey('unnamed')), __(statusKey(item.event.status)))"
                         @click="$emit('booking', item.event.id)">
-                        <Badge pill :color="statusColor(item.event.status)" :class="statusClasses(item.event.status)" class="max-w-full">
+                        <!-- The seat count sits in front and never shrinks; the title wraps (the box clips it, the tooltip has it all). -->
+                        <Badge :color="statusColor(item.event.status)" :class="statusClasses(item.event.status)"
+                            class="rounded-lg h-auto max-h-full min-h-0 w-full min-w-0 max-w-full items-start whitespace-normal py-px text-start leading-tight">
                             <span aria-hidden="true">{{ statusSymbol(item.event.status) }}</span>
-                            <span class="truncate">{{ formatTime(item.event.start, locale, timezone) }} {{ item.event.name || __(agendaKey('unnamed')) }}</span>
+                            <span v-if="seatCount(item.event)" class="shrink-0 font-semibold tabular-nums">{{ seatCount(item.event) }}</span>
+                            <span class="min-w-0 break-words">{{ formatTime(item.event.start, locale, timezone) }} {{ eventTitle(item.event) || __(agendaKey('unnamed')) }}</span>
                         </Badge>
                     </Button>
                 </div>
@@ -103,6 +106,13 @@ const nowMinute = computed(() => {
 </template>
 
 <style scoped>
+/* The button wraps its content in a flex row of its own: it must take the width of the block, or a long title widens it past the column. */
+.agenda-event > :deep(div) {
+    width: 100%;
+    min-width: 0;
+    align-items: flex-start;
+}
+
 .agenda-block {
     background-image: repeating-linear-gradient(135deg, transparent 0 5px, color-mix(in srgb, currentColor 35%, transparent) 5px 6px);
 }

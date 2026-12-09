@@ -11,6 +11,7 @@ use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Models\GoogleCalendarEntry;
 use Goldnead\StatamicBooking\Models\GoogleConnection;
 use Goldnead\StatamicBooking\Models\GoogleEvent;
+use Goldnead\StatamicBooking\Models\Host;
 use Goldnead\StatamicBooking\Models\MicrosoftCalendarEntry;
 use Goldnead\StatamicBooking\Models\MicrosoftConnection;
 use Goldnead\StatamicBooking\Models\MicrosoftEvent;
@@ -529,6 +530,38 @@ class MicrosoftCalendarTest extends TestCase
         $this->assertSame(0, GoogleEvent::query()->count());
         $this->assertCount(1, $this->requests('POST', '/me/calendars/primary/events'));
         $this->assertCount(2, $this->requests('DELETE', '/calendars/google-primary/events'));
+    }
+
+    public function test_every_host_picks_its_own_target_on_the_page_and_clearing_one_leaves_the_other(): void
+    {
+        $this->signIn('manage booking setup');
+        $second = Host::create(['name' => 'Ben', 'active' => true]);
+        $entries = [];
+        foreach ([Host::default(), $second] as $host) {
+            $account = (new MicrosoftConnection)->forceFill([
+                'host_id' => $host->id, 'graph_user_id' => 'id-'.$host->id, 'email' => 'h'.$host->id.'@outlook.test', 'access_token' => 'x', 'refresh_token' => 'y',
+                'access_expires_at' => now()->addHour(), 'scope' => MicrosoftClient::SCOPES, 'status' => 'connected', 'connected_at' => now(),
+            ]);
+            $account->save();
+            $entries[$host->id] = MicrosoftCalendarEntry::create([
+                'microsoft_id' => $account->id, 'calendar_id' => 'cal-'.$host->id, 'summary' => 'Calendar '.$host->id, 'writable' => true,
+                'read_busy' => false, 'is_target' => false, 'fetched_at' => now(), 'busy' => [],
+            ]);
+        }
+        $first = Host::default();
+
+        // The page sends one choice per host: both get their target, neither takes the other's away.
+        $this->patch('/cp/booking/microsoft', ['read' => [], 'targets' => [$first->id => $entries[$first->id]->id, $second->id => $entries[$second->id]->id]])->assertSessionHas('success');
+        $this->assertTrue($entries[$first->id]->fresh()->is_target);
+        $this->assertTrue($entries[$second->id]->fresh()->is_target);
+        $this->get('/cp/booking/microsoft')->assertOk()->assertInertia(fn ($page) => $page
+            ->where('hostTargets.0.target.account', 'h'.$first->id.'@outlook.test')
+            ->where('hostTargets.1.target.account', 'h'.$second->id.'@outlook.test'));
+
+        // "None" for one host clears that host's target only.
+        $this->patch('/cp/booking/microsoft', ['read' => [], 'targets' => [$first->id => $entries[$first->id]->id, $second->id => null]])->assertSessionHas('success');
+        $this->assertTrue($entries[$first->id]->fresh()->is_target);
+        $this->assertFalse($entries[$second->id]->fresh()->is_target);
     }
 
     public function test_moving_the_target_both_ways_writes_then_cleans_up_with_the_old_account(): void

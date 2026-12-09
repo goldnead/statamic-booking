@@ -59,6 +59,7 @@ class MicrosoftController extends CpController
             'title' => $title,
             'hosts' => Host::choices(),
             'currentTarget' => TargetCalendar::current(),
+            'hostTargets' => TargetCalendar::perHost(),
             'configured' => $this->microsoft()->configured(),
             'redirectUri' => $this->microsoft()->redirectUri(),
             'accounts' => $accounts->map(fn (MicrosoftConnection $account) => [
@@ -116,21 +117,25 @@ class MicrosoftController extends CpController
             'read' => ['present', 'array'],
             'read.*' => ['integer', Rule::in($entries->keys()->all())],
             'target' => ['nullable', 'integer', Rule::in($entries->keys()->all())],
+            'targets' => ['sometimes', 'array'],
+            'targets.*' => ['nullable', 'integer', Rule::in($entries->keys()->all())],
         ]);
 
         $read = array_map('intval', $values['read']);
-        $target = ($values['target'] ?? null) === null ? null : (int) $values['target'];
+        $choices = TargetCalendar::choices($values, $entries);
 
         foreach ($read as $id) {
             if (! $entries[$id]->account->canRead()) {
                 return back()->with('error', __('statamic-booking::cp.microsoft_scope_missing'));
             }
         }
-        if ($target !== null && (! $entries[$target]->writable || ! $entries[$target]->account->canWrite())) {
-            return back()->with('error', __('statamic-booking::cp.microsoft_target_not_writable'));
+        foreach ($choices as $id) {
+            if ($id !== null && (! $entries[$id]->writable || ! $entries[$id]->account->canWrite())) {
+                return back()->with('error', __('statamic-booking::cp.microsoft_target_not_writable'));
+            }
         }
 
-        TargetCalendar::set('microsoft', $target, saveCalendars: function () use ($read): void {
+        TargetCalendar::setChoices('microsoft', $choices, function () use ($read): void {
             foreach (MicrosoftCalendarEntry::query()->get() as $entry) {
                 $ticked = in_array($entry->id, $read, true);
 

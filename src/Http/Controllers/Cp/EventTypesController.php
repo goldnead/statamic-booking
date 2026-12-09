@@ -33,6 +33,7 @@ class EventTypesController extends SetupListingController
 
     protected const COLUMNS = [
         'title' => 'title',
+        'kind' => 'kind',
         'duration_minutes' => 'duration_minutes',
         'price' => 'price_cents',
         'requires_confirmation' => 'requires_confirmation',
@@ -50,6 +51,7 @@ class EventTypesController extends SetupListingController
         return [
             'id' => $record->id,
             'title' => $record->title,
+            'kind' => __('statamic-booking::cp.option_'.($record->kind ?: EventType::KIND_SINGLE)),
             'duration_minutes' => $record->duration_minutes,
             'price' => $record->price_cents === null ? null : $record->price_cents / 100,
             'currency' => $record->getAttribute('currency'),
@@ -215,6 +217,11 @@ class EventTypesController extends SetupListingController
 
         $participants = [];
         if ($kind === EventType::KIND_COLLECTIVE) {
+            // The same rule as for a group, for the same reason: one video meeting needs one calendar to make it, and the other
+            // participants of a collective booking sit in other accounts (or have none) and would only get the link later.
+            if (in_array($values['conference_provider'] ?? null, Conference::API, true)) {
+                $messages['conference_provider'] = __('statamic-booking::cp.collective_no_conference');
+            }
             foreach ((array) $rows as $row) {
                 if (is_array($row) && filled($row['host'] ?? null)) {
                     $participants[(int) $row['host']] = ['required' => (bool) ($row['required'] ?? false)];
@@ -298,6 +305,10 @@ class EventTypesController extends SetupListingController
                 'validate' => ['required', 'regex:/^[a-z0-9]+(?:[-_][a-z0-9]+)*$/D', 'max:64', (string) $unique],
             ]),
             SetupBlueprint::field('description', 'textarea', ['validate' => ['nullable', 'string']]),
+        ];
+
+        // Who takes part comes right after the name: it decides which of the other settings make sense.
+        $settings = [
             SetupBlueprint::field('location_type', 'select', ['options' => $locations, 'validate' => ['required', (string) Rule::in(array_keys($locations))]]),
             SetupBlueprint::field('location_value', 'text', ['validate' => ['nullable', 'string', 'max:255']]),
             SetupBlueprint::field('conference_provider', 'select', [
@@ -323,14 +334,14 @@ class EventTypesController extends SetupListingController
         ];
 
         if (Schema::hasColumn($record->getTable(), 'coaching_mode')) {
-            $details[] = SetupBlueprint::field('coaching_mode', 'select', [
+            $settings[] = SetupBlueprint::field('coaching_mode', 'select', [
                 'options' => SetupBlueprint::options(['track', 'credit']),
                 'clearable' => true,
                 'validate' => ['nullable', 'in:track,credit'],
             ]);
         }
         if (Schema::hasColumn($record->getTable(), 'coaching_session_type_id')) {
-            $details[] = SetupBlueprint::field('coaching_session_type_id', 'integer', ['validate' => ['nullable', 'integer', 'min:1']]);
+            $settings[] = SetupBlueprint::field('coaching_session_type_id', 'integer', ['validate' => ['nullable', 'integer', 'min:1']]);
         }
 
         $timing = [];
@@ -397,6 +408,7 @@ class EventTypesController extends SetupListingController
         return SetupBlueprint::make([
             'details' => $details,
             'attendance' => $attendance,
+            'event_settings' => $settings,
             'timing' => $timing,
             'durations' => [
                 SetupBlueprint::field('durations', 'grid', [
