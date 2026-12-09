@@ -18,6 +18,7 @@ use Illuminate\Support\Facades\Schema;
  * `toArray()` and out of any JSON a screen builds from the model by accident.
  *
  * @property int $id
+ * @property int|null $host_id
  * @property string $graph_user_id
  * @property string|null $email
  * @property string|null $access_token
@@ -41,7 +42,7 @@ class MicrosoftConnection extends Model
     public const STATUS_REAUTH = 'reauth_required';
 
     protected $fillable = [
-        'graph_user_id', 'email', 'access_token', 'refresh_token', 'access_expires_at', 'scope', 'status',
+        'host_id', 'graph_user_id', 'email', 'access_token', 'refresh_token', 'access_expires_at', 'scope', 'status',
         'last_error', 'write_error', 'write_failed_at', 'connected_at',
     ];
 

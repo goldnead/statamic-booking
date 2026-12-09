@@ -9,6 +9,7 @@ use Illuminate\Validation\ValidationException;
 
 /**
  * @property int $id
+ * @property int|null $host_id
  * @property int $duration_minutes
  * @property int $buffer_before_minutes
  * @property int $buffer_after_minutes
@@ -74,6 +75,12 @@ class EventType extends Model
             'active' => 'boolean',
             'requires_confirmation' => 'boolean',
         ];
+    }
+
+    /** Who takes this appointment: the host the type names, else the site's default host. */
+    public function resolveHost(): Host
+    {
+        return ($this->host_id === null ? null : Host::query()->find($this->host_id)) ?? Host::default();
     }
 
     /** @return HasMany<Booking, $this> */

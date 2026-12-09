@@ -4,8 +4,10 @@ namespace Goldnead\StatamicBooking\Native\CalDav;
 
 use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Contracts\BlockingBusySource;
+use Goldnead\StatamicBooking\Contracts\HostBusySource;
 use Goldnead\StatamicBooking\Contracts\RefreshesBusySource;
 use Goldnead\StatamicBooking\Models\CalDavCalendarEntry;
+use Goldnead\StatamicBooking\Models\Host;
 use Goldnead\StatamicBooking\Native\Feeds\FeedHealth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -16,16 +18,27 @@ use Throwable;
  * feeds. It reads the copy `CalDavSync` keeps in the database (a slot query must not wait for the server)
  * and applies the same health rule as the feeds.
  */
-class CalDavBusySource implements BlockingBusySource, RefreshesBusySource
+class CalDavBusySource implements BlockingBusySource, HostBusySource, RefreshesBusySource
 {
     public function busy(CarbonImmutable $from, CarbonImmutable $to): array
+    {
+        return $this->collect($from, $to, null);
+    }
+
+    public function busyForHost(Host $host, CarbonImmutable $from, CarbonImmutable $to): array
+    {
+        return $this->collect($from, $to, $host);
+    }
+
+    /** @return list<array{CarbonImmutable, CarbonImmutable}> */
+    private function collect(CarbonImmutable $from, CarbonImmutable $to, ?Host $host): array
     {
         if ($from >= $to) {
             return [];
         }
 
         try {
-            $entries = CalDavCalendarEntry::reading();
+            $entries = CalDavCalendarEntry::reading($host);
         } catch (Throwable $e) {
             // Database trouble: no CalDAV data, not a broken booking page.
             report($e);

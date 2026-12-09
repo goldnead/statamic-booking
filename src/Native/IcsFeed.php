@@ -5,11 +5,13 @@ namespace Goldnead\StatamicBooking\Native;
 use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Casts\UtcDateTime;
 use Goldnead\StatamicBooking\Models\Booking;
+use Goldnead\StatamicBooking\Models\Host;
 use Goldnead\StatamicBooking\Native\Conference\Conference;
 
 final class IcsFeed
 {
-    public function render(): string
+    /** @param  Host|null  $host  Whose appointments to list; all of them when null. */
+    public function render(?Host $host = null): string
     {
         $header = [
             'BEGIN:VCALENDAR',
@@ -25,6 +27,7 @@ final class IcsFeed
         Booking::query()
             ->select(['id', 'endpoint', 'external_id', 'event_type_id', 'status', 'scheduled_at', 'duration_minutes', 'name', 'meeting_url', 'created_at', 'updated_at', 'type_snapshot'])
             ->with('eventType:id,title,location_value')
+            ->when($host !== null, fn ($query) => $query->forHost($host))
             ->whereNull('cancelled_at')
             ->whereNotIn('status', [Booking::STATUS_CANCELLED, Booking::STATUS_REJECTED, Booking::STATUS_EXPIRED])
             // A lapsed hold is bookable again (as in SlotFinder), so it does not belong in the feed.

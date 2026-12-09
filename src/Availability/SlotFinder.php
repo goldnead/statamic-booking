@@ -5,9 +5,11 @@ namespace Goldnead\StatamicBooking\Availability;
 use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Casts\UtcDateTime;
 use Goldnead\StatamicBooking\Contracts\BusySource;
+use Goldnead\StatamicBooking\Contracts\HostBusySource;
 use Goldnead\StatamicBooking\Models\Block;
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\EventType;
+use Goldnead\StatamicBooking\Models\Host;
 use Goldnead\StatamicBooking\Models\Override;
 use Goldnead\StatamicBooking\Models\Schedule;
 use Illuminate\Database\Eloquent\Builder;
@@ -31,19 +33,21 @@ class SlotFinder
      */
     public function slots(EventType $type, CarbonImmutable $fromDate, CarbonImmutable $toDate, ?CarbonImmutable $now = null, ?Booking $ignore = null): array
     {
-        return $this->slotsForSchedule(Schedule::current(), $type, $fromDate, $toDate, $now, $ignore);
+        return $this->slotsForHost($type->resolveHost(), $type, $fromDate, $toDate, $now, $ignore);
     }
 
     /** @return list<array{start: CarbonImmutable, end: CarbonImmutable}> */
-    private function slotsForSchedule(Schedule $schedule, EventType $type, CarbonImmutable $fromDate, CarbonImmutable $toDate, ?CarbonImmutable $now, ?Booking $ignore): array
+    private function slotsForHost(Host $host, EventType $type, CarbonImmutable $fromDate, CarbonImmutable $toDate, ?CarbonImmutable $now, ?Booking $ignore): array
     {
         $duration = $type->duration_minutes;
         $interval = $type->slot_interval_minutes ?? $duration;
 
-        if (! $type->active || $duration <= 0 || $interval <= 0 || $type->daily_limit === 0) {
+        if (! $host->active || ! $type->active || $duration <= 0 || $interval <= 0 || $type->daily_limit === 0) {
             return [];
         }
 
+        $schedule = Schedule::forHost($host);
+        $defaultHostId = Host::default()->id;
         $zone = $schedule->timezone;
         $firstDay = CarbonImmutable::parse($fromDate->toDateString(), $zone);
         $lastDay = CarbonImmutable::parse($toDate->toDateString(), $zone);
@@ -59,14 +63,15 @@ class SlotFinder
         $lastDay = $lastDay->min($latest->setTimezone($zone)->startOfDay());
 
         $overrides = Override::query()
+            ->forHost($host, $defaultHostId)
             ->whereBetween('date', [$firstDay->toDateString(), $lastDay->toDateString()])
             ->get()
             ->keyBy(fn (Override $override) => $override->date->toDateString());
 
         $from = $firstDay->utc()->subMinutes($type->buffer_before_minutes);
         $to = $lastDay->addDay()->utc()->addMinutes($type->buffer_after_minutes);
-        [$busy, $dailyCounts] = $this->bookingAvailability($type, $from, $to, $now, $ignore);
-        $busy = array_merge($busy, $this->otherBusyTimes($from, $to));
+        [$busy, $dailyCounts] = $this->bookingAvailability($host, $type, $from, $to, $now, $ignore);
+        $busy = array_merge($busy, $this->otherBusyTimes($host, $from, $to));
 
         $slots = [];
 
@@ -105,10 +110,10 @@ class SlotFinder
 
     public function isFree(EventType $type, CarbonImmutable $start, ?CarbonImmutable $now = null): bool
     {
-        $schedule = Schedule::current();
-        $day = $start->setTimezone($schedule->timezone);
+        $host = $type->resolveHost();
+        $day = $start->setTimezone(Schedule::forHost($host)->timezone);
 
-        foreach ($this->slotsForSchedule($schedule, $type, $day, $day, $now, null) as $slot) {
+        foreach ($this->slotsForHost($host, $type, $day, $day, $now, null) as $slot) {
             if ($slot['start']->equalTo($start)) {
                 return true;
             }
@@ -126,15 +131,16 @@ class SlotFinder
         $type = $booking->snapshot($type) ?? $type;
         $from = $booking->scheduled_at->subMinutes($type->buffer_before_minutes);
         $to = $booking->scheduled_at->addMinutes(($booking->duration_minutes ?? $type->duration_minutes) + $type->buffer_after_minutes);
-        [$busy] = $this->bookingAvailability($type, $from, $to, $now, $booking);
+        $host = ($booking->host_id === null ? null : Host::query()->find($booking->host_id)) ?? Host::default();
+        [$busy] = $this->bookingAvailability($host, $type, $from, $to, $now, $booking);
 
-        return $this->overlaps($from, $to, array_merge($busy, $this->otherBusyTimes($from, $to)));
+        return $this->overlaps($from, $to, array_merge($busy, $this->otherBusyTimes($host, $from, $to)));
     }
 
     /**
      * @return array{list<array{CarbonImmutable, CarbonImmutable}>, array<string, int>}
      */
-    private function bookingAvailability(EventType $type, CarbonImmutable $from, CarbonImmutable $to, CarbonImmutable $now, ?Booking $ignore): array
+    private function bookingAvailability(Host $host, EventType $type, CarbonImmutable $from, CarbonImmutable $to, CarbonImmutable $now, ?Booking $ignore): array
     {
         // An existing booking blocks its own buffers too, so the buffers of every type decide how
         // far from the window a booking can still reach into it.
@@ -143,6 +149,7 @@ class SlotFinder
         $maxAfter = (int) $buffers->max('buffer_after_minutes');
 
         $bookings = Booking::query()
+            ->forHost($host)
             // Look back for the longest appointment (see self::MAX_DURATION_MINUTES) plus the longest
             // after-buffer, and ahead for the longest before-buffer.
             ->where('scheduled_at', '>=', UtcDateTime::format($from->subMinutes(self::MAX_DURATION_MINUTES + $maxAfter)))
@@ -191,17 +198,19 @@ class SlotFinder
     }
 
     /** @return list<array{CarbonImmutable, CarbonImmutable}> */
-    private function otherBusyTimes(CarbonImmutable $from, CarbonImmutable $to): array
+    private function otherBusyTimes(Host $host, CarbonImmutable $from, CarbonImmutable $to): array
     {
         $busy = [];
 
-        foreach (Block::query()->where('starts_at', '<', UtcDateTime::format($to))
+        foreach (Block::query()->forHost($host)->where('starts_at', '<', UtcDateTime::format($to))
             ->where('ends_at', '>', UtcDateTime::format($from))->cursor() as $block) {
             $busy[] = [$block->starts_at, $block->ends_at];
         }
 
         foreach ($this->busySources as $source) {
-            foreach ($source->busy($from, $to) as $span) {
+            // A source that knows whose calendar it reads gives only this host's times; one that does not counts for everybody.
+            $spans = $source instanceof HostBusySource ? $source->busyForHost($host, $from, $to) : $source->busy($from, $to);
+            foreach ($spans as $span) {
                 $busy[] = $span;
             }
         }

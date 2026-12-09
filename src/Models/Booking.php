@@ -27,6 +27,7 @@ use Illuminate\Support\Carbon;
  * @property string|null $token_hash
  * @property-read EventType|null $eventType
  * @property int|null $event_type_id
+ * @property int|null $host_id
  * @property string|null $timezone
  * @property int|null $duration_minutes
  * @property string|null $name

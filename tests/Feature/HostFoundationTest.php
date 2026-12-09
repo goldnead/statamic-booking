@@ -2,11 +2,15 @@
 
 namespace Goldnead\StatamicBooking\Tests\Feature;
 
+use Goldnead\StatamicBooking\Models\Block;
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\Host;
+use Goldnead\StatamicBooking\Models\Override;
 use Goldnead\StatamicBooking\Models\Schedule;
 use Goldnead\StatamicBooking\Tests\TestCase;
+use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Schema;
 use LogicException;
 use PHPUnit\Framework\Attributes\Test;
 
@@ -75,11 +79,53 @@ class HostFoundationTest extends TestCase
     {
         $migration = require __DIR__.'/../../database/migrations/2026_12_14_000000_create_booking_hosts.php';
 
+        $prefix = Booking::tableName();
+
         $migration->down();
         $this->restartTransaction();
+
+        $this->assertFalse(Schema::hasTable($prefix.'_hosts'));
+        foreach (['_schedule', '_overrides', '_blocks', '_feeds', '_google', '_microsoft', '_caldav', '_event_types', ''] as $suffix) {
+            $this->assertFalse(Schema::hasColumn($prefix.$suffix, 'host_id'), $suffix);
+        }
+
         $migration->up();
 
         $this->assertSame(1, Host::query()->count());
+        foreach (['_schedule', '_overrides', '_blocks', '_feeds', '_google', '_microsoft', '_caldav', '_event_types', ''] as $suffix) {
+            $this->assertTrue(Schema::hasColumn($prefix.$suffix, 'host_id'), $suffix);
+        }
+    }
+
+    #[Test]
+    public function an_exception_day_is_unique_per_host_and_a_new_row_always_has_a_host(): void
+    {
+        $first = Host::default();
+        $second = Host::query()->create(['name' => 'Zweite']);
+
+        // No host given: the row belongs to the default host (a NULL would slip through a unique index).
+        $override = Override::query()->create(['date' => '2027-02-01', 'ranges' => []]);
+        $this->assertSame($first->id, $override->host_id);
+
+        // The same day for another host is fine.
+        Override::query()->create(['date' => '2027-02-01', 'ranges' => [], 'host_id' => $second->id]);
+
+        // The same day twice for one host is refused by the database.
+        $this->expectException(QueryException::class);
+        Override::query()->create(['date' => '2027-02-01', 'ranges' => []]);
+    }
+
+    #[Test]
+    public function rows_without_a_host_count_for_the_default_host_only(): void
+    {
+        $first = Host::default();
+        $second = Host::query()->create(['name' => 'Zweite']);
+        Block::query()->create(['starts_at' => '2027-02-01 08:00:00', 'ends_at' => '2027-02-01 09:00:00']);
+        DB::table((new Block)->getTable())->insert(['host_id' => null, 'starts_at' => '2027-02-02 08:00:00', 'ends_at' => '2027-02-02 09:00:00']);
+        Block::query()->create(['starts_at' => '2027-02-03 08:00:00', 'ends_at' => '2027-02-03 09:00:00', 'host_id' => $second->id]);
+
+        $this->assertSame(2, Block::query()->forHost($first)->count());
+        $this->assertSame(1, Block::query()->forHost($second)->count());
     }
 
     #[Test]

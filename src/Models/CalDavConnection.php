@@ -18,6 +18,7 @@ use Illuminate\Support\Facades\Schema;
  * of any JSON a screen builds from the model by accident.
  *
  * @property int $id
+ * @property int|null $host_id
  * @property string|null $label
  * @property string $server_url
  * @property string $username
@@ -41,7 +42,7 @@ class CalDavConnection extends Model
     public const STATUS_REAUTH = 'reauth_required';
 
     protected $fillable = [
-        'label', 'server_url', 'username', 'password', 'principal_url', 'home_url', 'status',
+        'host_id', 'label', 'server_url', 'username', 'password', 'principal_url', 'home_url', 'status',
         'last_error', 'write_error', 'write_failed_at', 'connected_at',
     ];
 

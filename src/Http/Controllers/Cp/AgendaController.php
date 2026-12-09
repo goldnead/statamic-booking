@@ -61,14 +61,18 @@ class AgendaController extends CpController
             return $this->unavailable();
         }
 
-        $schedule = Schedule::current();
+        // `?host=<id>` shows one host's appointments, blocks and hours; without it the list shows every host's
+        // appointments next to the hours of the default host.
+        $filtered = $request->filled('host');
+        $host = $filtered ? Host::query()->findOrFail((int) $request->query('host')) : Host::default();
+        $schedule = Schedule::forHost($host);
         $zone = $schedule->timezone;
         $first = CarbonImmutable::parse($range['from'], $zone);
         $after = CarbonImmutable::parse($range['to'], $zone)->addDay()->startOfDay();
         $from = UtcDateTime::format($first);
         $to = UtcDateTime::format($after);
 
-        $query = Booking::query()->where('scheduled_at', '<', $to);
+        $query = Booking::query()->where('scheduled_at', '<', $to)->when($filtered, fn ($query) => $query->forHost($host));
         if (! $request->boolean('cancelled')) {
             // What the slot finder treats as free again stays out of the way as well.
             $query->whereNotIn('status', [Booking::STATUS_CANCELLED, Booking::STATUS_REJECTED, Booking::STATUS_EXPIRED])
@@ -84,7 +88,7 @@ class AgendaController extends CpController
             ->filter(fn (Booking $booking) => $booking->scheduled_at >= $first || $this->bookingEnd($booking) > $first)
             ->map(fn (Booking $booking) => $this->event($booking, $zone))->values();
 
-        $blocks = Block::query()->where('starts_at', '<', $to)->where('ends_at', '>', $from)
+        $blocks = Block::query()->when($filtered, fn ($query) => $query->forHost($host))->where('starts_at', '<', $to)->where('ends_at', '>', $from)
             ->orderBy('starts_at')->get()->map(fn (Block $block) => [
                 'id' => $block->getKey(),
                 'start' => $block->starts_at->setTimezone($zone)->toIso8601String(),
@@ -92,7 +96,7 @@ class AgendaController extends CpController
                 'note' => $block->getAttribute('note'),
             ]);
 
-        $overrides = Override::query()->whereBetween('date', [$range['from'], $range['to']])->orderBy('date')
+        $overrides = Override::query()->forHost($host)->whereBetween('date', [$range['from'], $range['to']])->orderBy('date')
             ->get()->keyBy(fn (Override $override) => $override->date->toDateString());
         $exceptions = [];
         $windows = [];

@@ -53,14 +53,19 @@ class MicrosoftCalendarEntry extends Model
      *
      * @return Collection<int, MicrosoftCalendarEntry>
      */
-    public static function reading(): Collection
+    public static function reading(?Host $host = null): Collection
     {
         if (! MicrosoftConnection::tablesExist()) {
             return new Collection;
         }
 
+        $query = static::query()->where('read_busy', true)->whereHas('account')->with('account');
+        if ($host !== null) {
+            $query->whereHas('account', fn ($query) => $query->forHost($host));
+        }
+
         /** @var Collection<int, MicrosoftCalendarEntry> $entries */
-        $entries = static::query()->where('read_busy', true)->whereHas('account')->with('account')->orderBy('id')->get();
+        $entries = $query->orderBy('id')->get();
 
         return $entries;
     }

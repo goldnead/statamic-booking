@@ -4,7 +4,9 @@ namespace Goldnead\StatamicBooking\Native\Microsoft;
 
 use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Contracts\BlockingBusySource;
+use Goldnead\StatamicBooking\Contracts\HostBusySource;
 use Goldnead\StatamicBooking\Contracts\RefreshesBusySource;
+use Goldnead\StatamicBooking\Models\Host;
 use Goldnead\StatamicBooking\Models\MicrosoftCalendarEntry;
 use Goldnead\StatamicBooking\Native\Feeds\FeedHealth;
 use Illuminate\Support\Facades\Cache;
@@ -16,16 +18,27 @@ use Throwable;
  * the calendar feeds. It reads the copy `MicrosoftSync` keeps in the database (a slot query must not
  * wait for Microsoft) and applies the same health rule as the feeds.
  */
-class MicrosoftBusySource implements BlockingBusySource, RefreshesBusySource
+class MicrosoftBusySource implements BlockingBusySource, HostBusySource, RefreshesBusySource
 {
     public function busy(CarbonImmutable $from, CarbonImmutable $to): array
+    {
+        return $this->collect($from, $to, null);
+    }
+
+    public function busyForHost(Host $host, CarbonImmutable $from, CarbonImmutable $to): array
+    {
+        return $this->collect($from, $to, $host);
+    }
+
+    /** @return list<array{CarbonImmutable, CarbonImmutable}> */
+    private function collect(CarbonImmutable $from, CarbonImmutable $to, ?Host $host): array
     {
         if ($from >= $to) {
             return [];
         }
 
         try {
-            $entries = MicrosoftCalendarEntry::reading();
+            $entries = MicrosoftCalendarEntry::reading($host);
         } catch (Throwable $e) {
             // Database trouble: no Microsoft data, not a broken booking page.
             report($e);

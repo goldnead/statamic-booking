@@ -6,6 +6,7 @@ use Carbon\CarbonImmutable;
 use DateTimeZone;
 use Goldnead\StatamicBooking\Casts\UtcDateTime;
 use Goldnead\StatamicBooking\Models\Block;
+use Goldnead\StatamicBooking\Models\Host;
 use Goldnead\StatamicBooking\Models\Override;
 use Goldnead\StatamicBooking\Models\Schedule;
 use Goldnead\StatamicBooking\Support\Setup;
@@ -22,14 +23,24 @@ class AvailabilityController extends CpController
 {
     private const DAYS = ['mon', 'tue', 'wed', 'thu', 'fri', 'sat', 'sun'];
 
-    public function index()
+    /** The host the screen is about: `?host=<id>` (or the form field `host`), else the site's default host. */
+    private function host(Request $request): Host
+    {
+        $id = $request->input('host');
+
+        return $id === null || $id === '' ? Host::default() : Host::query()->findOrFail((int) $id);
+    }
+
+    public function index(Request $request)
     {
         $title = __('statamic-booking::cp.availability');
-        if ($setup = Setup::guard($title, (new Schedule)->getTable(), (new Override)->getTable(), (new Block)->getTable())) {
+        if ($setup = Setup::guard($title, (new Schedule)->getTable(), (new Override)->getTable(), (new Block)->getTable(), (new Host)->getTable())) {
             return $setup;
         }
 
-        $schedule = Schedule::current();
+        $host = $this->host($request);
+        $defaultHostId = Host::default()->id;
+        $schedule = Schedule::forHost($host);
         $now = CarbonImmutable::now($schedule->timezone);
         $weekly = [];
         foreach (self::DAYS as $day) {
@@ -41,7 +52,7 @@ class AvailabilityController extends CpController
         }
 
         $overrides = [];
-        foreach (Override::query()->where('date', '>=', $now->toDateString())->orderBy('date')->get() as $override) {
+        foreach (Override::query()->forHost($host, $defaultHostId)->where('date', '>=', $now->toDateString())->orderBy('date')->get() as $override) {
             $date = $override->date->toDateString();
             $note = $override->getAttribute('note');
             foreach ($override->ranges ?: [[null, null]] as [$from, $to]) {
@@ -49,7 +60,7 @@ class AvailabilityController extends CpController
             }
         }
 
-        $blocks = Block::query()->where('ends_at', '>', UtcDateTime::format($now))->orderBy('starts_at')->get()
+        $blocks = Block::query()->forHost($host, $defaultHostId)->where('ends_at', '>', UtcDateTime::format($now))->orderBy('starts_at')->get()
             ->map(fn (Block $block) => [
                 'from' => $block->starts_at->toIso8601String(),
                 'to' => $block->ends_at->toIso8601String(),
@@ -67,7 +78,7 @@ class AvailabilityController extends CpController
     {
         $this->authorize('manage booking setup');
 
-        $token = Schedule::current()->regenerateFeedToken();
+        $token = Schedule::forHost($this->host($request))->regenerateFeedToken();
 
         return $request->expectsJson()
             ? response()->json(['url' => route('statamic-booking.feed', $token)], 200, ['Cache-Control' => 'no-store'])
@@ -125,9 +136,13 @@ class AvailabilityController extends CpController
             $blocks[] = ['starts_at' => $start, 'ends_at' => $end, 'note' => $row['note'] ?? null];
         }
 
+        $host = $this->host($request);
+        $defaultHostId = Host::default()->id;
         Schedule::ensureLockRow();
-        DB::transaction(function () use ($values, $weekly, $overrides, $blocks): void {
-            $schedule = Schedule::lockCurrent();
+        Schedule::forHost($host);
+        DB::transaction(function () use ($values, $weekly, $overrides, $blocks, $host, $defaultHostId): void {
+            Schedule::lockCurrent();
+            $schedule = Schedule::forHost($host);
             $now = CarbonImmutable::now($schedule->timezone);
             $today = $now->toDateString();
             foreach ($overrides as $date => $override) {
@@ -137,14 +152,14 @@ class AvailabilityController extends CpController
             }
 
             $schedule->update(['timezone' => $values['timezone'], 'weekly' => $weekly]);
-            Override::query()->where('date', '>=', $today)->delete();
-            Block::query()->where('ends_at', '>', UtcDateTime::format($now))->delete();
+            Override::query()->forHost($host, $defaultHostId)->where('date', '>=', $today)->delete();
+            Block::query()->forHost($host, $defaultHostId)->where('ends_at', '>', UtcDateTime::format($now))->delete();
             foreach ($overrides as $override) {
-                Override::query()->create($override);
+                Override::query()->create($override + ['host_id' => $host->id]);
             }
             foreach ($blocks as $block) {
                 if ($block['ends_at'] > $now) {
-                    Block::query()->create($block);
+                    Block::query()->create($block + ['host_id' => $host->id]);
                 }
             }
         });

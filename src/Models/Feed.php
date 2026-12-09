@@ -9,6 +9,7 @@ use Illuminate\Database\Eloquent\Model;
 
 /**
  * @property int $id
+ * @property int|null $host_id
  * @property string $label
  * @property string $url
  * @property bool $active

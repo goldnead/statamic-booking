@@ -10,19 +10,34 @@ final class CalendarSubscriptionFeedController
 {
     public function __invoke(IcsFeed $feed, string $token = ''): Response
     {
-        $stored = Schedule::current()->feedTokenOrNull();
-        $matches = hash_equals($stored ?? str_repeat('0', 40), str_pad($token, 40, '0'));
+        $schedule = $token === '' ? null : $this->scheduleFor($token);
 
-        if (! $matches || $stored === null || $token === '') {
+        if ($schedule === null) {
             return response('', 404);
         }
 
-        return response($feed->render(), 200, [
+        return response($feed->render($schedule->host), 200, [
             'Content-Type' => 'text/calendar; charset=utf-8',
             // Let the subscriber cache briefly while keeping this secret feed out of shared caches.
             'Cache-Control' => 'private, max-age=300',
             'X-Robots-Tag' => 'noindex',
             'Referrer-Policy' => 'no-referrer',
         ]);
+    }
+
+    /** Each host has a subscription address of its own: the token tells whose schedule it opens. */
+    private function scheduleFor(string $token): ?Schedule
+    {
+        $found = null;
+
+        // Every stored token is compared, so how long the answer takes does not say which host (if any) matched.
+        foreach (Schedule::query()->whereNotNull('feed_token')->with('host')->get() as $schedule) {
+            $stored = $schedule->feedTokenOrNull();
+            if ($stored !== null && hash_equals($stored, str_pad($token, 40, '0')) && $found === null) {
+                $found = $schedule;
+            }
+        }
+
+        return $found;
     }
 }

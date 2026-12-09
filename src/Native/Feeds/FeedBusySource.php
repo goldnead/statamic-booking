@@ -3,14 +3,26 @@
 namespace Goldnead\StatamicBooking\Native\Feeds;
 
 use Carbon\CarbonImmutable;
-use Goldnead\StatamicBooking\Contracts\BusySource;
+use Goldnead\StatamicBooking\Contracts\HostBusySource;
 use Goldnead\StatamicBooking\Models\Feed;
+use Goldnead\StatamicBooking\Models\Host;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
 
-class FeedBusySource implements BusySource
+class FeedBusySource implements HostBusySource
 {
     public function busy(CarbonImmutable $from, CarbonImmutable $to): array
+    {
+        return $this->collect($from, $to, null);
+    }
+
+    public function busyForHost(Host $host, CarbonImmutable $from, CarbonImmutable $to): array
+    {
+        return $this->collect($from, $to, $host);
+    }
+
+    /** @return list<array{CarbonImmutable, CarbonImmutable}> */
+    private function collect(CarbonImmutable $from, CarbonImmutable $to, ?Host $host): array
     {
         if ($from >= $to) {
             return [];
@@ -19,7 +31,12 @@ class FeedBusySource implements BusySource
         $busy = [];
         $now = CarbonImmutable::now();
 
-        foreach (Feed::query()->where('active', true)->cursor() as $feed) {
+        $query = Feed::query()->where('active', true);
+        if ($host !== null) {
+            $query->forHost($host);
+        }
+
+        foreach ($query->cursor() as $feed) {
             if (($reason = FeedHealth::reason($feed, $now)) !== null) {
                 // Every slot query passes here: log once per feed and hour, not on each request.
                 if (Cache::add('statamic-booking:feed-unhealthy-logged:'.$feed->id, true, 3600)) {

@@ -59,7 +59,7 @@ class BookingService
         ExternalCalendars::refreshStale(60);
 
         [$type, $result] = DB::transaction(function () use ($type, $startUtc, $guest, $now, $duration, $once): array {
-            $schedule = Schedule::lockCurrent();
+            Schedule::lockCurrent();
             $type = (EventType::query()->find($type->id) ?? throw new SlotTakenException)->forDuration($duration);
             $link = null;
             $now ??= CarbonImmutable::now();
@@ -87,7 +87,7 @@ class BookingService
             $result = $this->reserve($type, $startUtc, [
                 'name' => $guest['name'],
                 'email' => $guest['email'],
-                'timezone' => $guest['timezone'] ?? $schedule->timezone,
+                'timezone' => $guest['timezone'] ?? Schedule::forHost($type->resolveHost())->timezone,
                 'meta' => $meta,
             ], $now, $paid, $guest['language'] ?? null);
 

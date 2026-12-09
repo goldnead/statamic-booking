@@ -4,6 +4,7 @@ namespace Goldnead\StatamicBooking\Models\Concerns;
 
 use Goldnead\StatamicBooking\Models\Host;
 use Illuminate\Database\Eloquent\Builder;
+use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 /**
@@ -12,6 +13,19 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
  */
 trait BelongsToHost
 {
+    /**
+     * A new row without a host belongs to the default host. Without this the unique index on (host_id, date)
+     * of the overrides would not hold for new rows (NULL is never equal to NULL in a unique index).
+     */
+    public static function bootBelongsToHost(): void
+    {
+        static::creating(function (Model $model): void {
+            if ($model->getAttribute('host_id') === null) {
+                $model->setAttribute('host_id', Host::default()->id);
+            }
+        });
+    }
+
     /** @return BelongsTo<Host, $this> */
     public function host(): BelongsTo
     {

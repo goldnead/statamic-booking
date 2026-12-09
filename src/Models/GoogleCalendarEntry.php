@@ -53,14 +53,19 @@ class GoogleCalendarEntry extends Model
      *
      * @return Collection<int, GoogleCalendarEntry>
      */
-    public static function reading(): Collection
+    public static function reading(?Host $host = null): Collection
     {
         if (! GoogleConnection::tablesExist()) {
             return new Collection;
         }
 
+        $query = static::query()->where('read_busy', true)->whereHas('account')->with('account');
+        if ($host !== null) {
+            $query->whereHas('account', fn ($query) => $query->forHost($host));
+        }
+
         /** @var Collection<int, GoogleCalendarEntry> $entries */
-        $entries = static::query()->where('read_busy', true)->whereHas('account')->with('account')->orderBy('id')->get();
+        $entries = $query->orderBy('id')->get();
 
         return $entries;
     }
