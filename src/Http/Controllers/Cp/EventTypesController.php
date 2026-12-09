@@ -335,7 +335,8 @@ class EventTypesController extends SetupListingController
             ]);
         }
 
-        $hosts = collect(Host::choices())->mapWithKeys(fn (array $host) => [(string) $host['value'] => $host['label']])->all();
+        // key/value pairs, not a keyed array: numeric keys would be read as a list and show the id instead of the name.
+        $hosts = array_map(fn (array $host) => ['key' => (string) $host['value'], 'value' => $host['label']], Host::choices());
         $hostRule = (string) Rule::exists((new Host)->getTable(), 'id');
         // The kind decides which of the three fields show; the server decides what is allowed (applyKind).
         $attendance = [

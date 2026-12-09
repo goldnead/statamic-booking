@@ -9,7 +9,7 @@ import { Select } from '@statamic/cms/ui';
  */
 const emit = defineEmits(Fieldtype.emits);
 const props = defineProps(Fieldtype.props);
-const { expose } = Fieldtype.use(emit, props);
+const { expose, isReadOnly } = Fieldtype.use(emit, props);
 defineExpose(expose);
 
 function visit(host) {
@@ -19,5 +19,5 @@ function visit(host) {
 </script>
 
 <template>
-    <Select :id="id" :model-value="config.selected" :options="config.options" @update:model-value="visit" />
+    <Select :id="id" :read-only="isReadOnly" :model-value="config.selected" :options="config.options" @update:model-value="visit" />
 </template>

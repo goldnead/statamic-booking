@@ -103,7 +103,7 @@ function displayTime(instant, zone) {
                             </Badge>
                         </li>
                     </ul>
-                    <Button v-if="detail.can_cancel" variant="danger" :text="__(agendaKey('cancel_session'))" @click="confirming = true" />
+                    <Button v-if="detail.can_cancel" :text="__(agendaKey('cancel_session'))" @click="confirming = true" />
                     <ConfirmationModal
                         v-model:open="confirming"
                         :title="__(agendaKey('cancel_session'))"
