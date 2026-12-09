@@ -31,12 +31,14 @@ use Goldnead\StatamicBooking\Native\Microsoft\SyncMicrosoftEvent;
 use Goldnead\StatamicBooking\Native\SlotTakenException;
 use Goldnead\StatamicBooking\Tests\TestCase;
 use Illuminate\Contracts\Queue\Job;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Schema;
 use Statamic\Facades\Role;
 use Statamic\Facades\User;
 
@@ -828,5 +830,24 @@ class MicrosoftCalendarTest extends TestCase
         $this->assertSame(0, Booking::query()->count());
         $this->assertSame(['unrelated'], MicrosoftEvent::query()->pluck('booking_external_id')->all());
         $this->assertSame(0, GoogleEvent::query()->count());
+    }
+
+    public function test_connecting_and_resyncing_work_before_the_catch_up_column_is_migrated(): void
+    {
+        $this->signIn('manage booking setup');
+        Schema::table((new MicrosoftConnection)->getTable(), fn (Blueprint $table) => $table->dropColumn('catch_up_since'));
+        Http::fake([
+            self::TOKEN => Http::response(['access_token' => 'personal', 'refresh_token' => 'refresh-1', 'scope' => MicrosoftClient::SCOPES]),
+            self::API.'/me?*' => Http::response(['id' => 'identity-1', 'mail' => 'personal@outlook.com']),
+            self::API.'/me/calendars?*' => Http::response(['value' => $this->calendarList()]),
+            self::API.'/me/calendars/*/calendarView*' => Http::response(['value' => []]),
+        ]);
+
+        $this->withSession([self::STATE => 'expected'])->get('/cp/booking/microsoft/callback?code=personal&state=expected')
+            ->assertRedirect(cp_route('booking.microsoft.index'))->assertSessionHas('success')->assertSessionMissing('error');
+        $this->assertSame(1, MicrosoftConnection::accounts()->count());
+
+        $this->post(cp_route('booking.microsoft.resync'))->assertRedirect()->assertSessionMissing('error');
+        $this->get('/cp/booking/microsoft')->assertOk();
     }
 }

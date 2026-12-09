@@ -128,7 +128,7 @@ class CalDavController extends CpController
         $account = DB::transaction(function () use ($server, $values, $probe, $sync, $listed): CalDavConnection {
             $account = CalDavConnection::query()->where('server_url', $server)->where('username', $values['username'])->first()
                 ?? new CalDavConnection;
-            if (! $account->exists) {
+            if (! $account->exists && CalendarCatchUp::supported($account)) {
                 // The bookings that exist now are not written into this calendar on their own (see `resync`).
                 $account->forceFill(['catch_up_since' => CarbonImmutable::now()]);
             }
@@ -215,7 +215,9 @@ class CalDavController extends CpController
         abort_if(CalDavConnection::accounts()->isEmpty(), 404);
 
         // The host asked for it: this includes the bookings from before an account was connected.
-        CalDavConnection::query()->whereNotNull('catch_up_since')->update(['catch_up_since' => null]);
+        if (CalendarCatchUp::supported(new CalDavConnection)) {
+            CalDavConnection::query()->whereNotNull('catch_up_since')->update(['catch_up_since' => null]);
+        }
         Artisan::call('statamic:booking:caldav');
 
         return $this->answer(back(), 'statamic-booking::cp.caldav_resynced');

@@ -44,8 +44,13 @@ class ExternalCalendars
                             continue;
                         }
 
-                        self::queue($writer->job($subject->key));
-                        $queued = true;
+                        // A booking from before the account was connected waits for the host's "write now": confirming,
+                        // paying or cancelling it is no reason to put it into the new calendar on its own.
+                        $since = $writer->catchUpSince($subject->host);
+                        if ($since === null || ! CalendarCatchUp::holdsBack($subject, $since, $writer->hasMapping($subject->key))) {
+                            self::queue($writer->job($subject->key));
+                            $queued = true;
+                        }
 
                         break;
                     }

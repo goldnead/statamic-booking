@@ -2,6 +2,7 @@
 
 namespace Goldnead\StatamicBooking\Native\CalDav;
 
+use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Contracts\CalendarWriter;
 use Goldnead\StatamicBooking\Models\CalDavCalendarEntry;
 use Goldnead\StatamicBooking\Models\CalDavConnection;
@@ -59,6 +60,11 @@ class CalDavWriter implements CalendarWriter
     public function writes(?Host $host = null): bool
     {
         return CalDavCalendarEntry::writes($host);
+    }
+
+    public function catchUpSince(?Host $host = null): ?CarbonImmutable
+    {
+        return CalDavCalendarEntry::target($host)?->account->catch_up_since;
     }
 
     public function job(string $key): ShouldQueue

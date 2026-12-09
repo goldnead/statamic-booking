@@ -33,6 +33,7 @@ use Goldnead\StatamicBooking\Native\Mail\FeedBlockedMail;
 use Goldnead\StatamicBooking\Native\Microsoft\MicrosoftClient;
 use Goldnead\StatamicBooking\Native\SlotTakenException;
 use Goldnead\StatamicBooking\Tests\TestCase;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
 use Illuminate\Log\Events\MessageLogged;
@@ -41,6 +42,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Schema;
 use Statamic\Facades\Role;
 use Statamic\Facades\User;
 
@@ -1376,5 +1378,20 @@ class CalDavCalendarTest extends TestCase
         Http::assertNothingSent();
         $this->assertTrue(collect(app(\Illuminate\Console\Scheduling\Schedule::class)->events())
             ->contains(fn ($event) => str_contains((string) $event->command, 'statamic:booking:caldav')));
+    }
+
+    public function test_connecting_and_resyncing_work_before_the_catch_up_column_is_migrated(): void
+    {
+        $this->signIn('manage booking setup');
+        Schema::table((new CalDavConnection)->getTable(), fn (Blueprint $table) => $table->dropColumn('catch_up_since'));
+        $this->server();
+
+        $this->post('/cp/booking/caldav', [
+            'label' => 'Mein iCloud', 'server_url' => self::SERVER, 'username' => self::USER, 'password' => self::PASSWORD,
+        ])->assertRedirect(cp_route('booking.caldav.index'))->assertSessionHas('success')->assertSessionMissing('error');
+        $this->assertSame(1, CalDavConnection::accounts()->count());
+
+        $this->post(cp_route('booking.caldav.resync'))->assertRedirect()->assertSessionMissing('error');
+        $this->get('/cp/booking/caldav')->assertOk();
     }
 }

@@ -89,19 +89,22 @@ class SyncGoogleEvent implements ShouldQueue
     }
 
     /**
-     * The account a failure is blamed on: the target of the event's host. When the booking or session behind the key is
-     * gone there is no such host (the default host only stands in), and the account that holds the event is the one that failed.
+     * The account a failure is blamed on: the one that holds the event. After a change of host (or of the host's target) that
+     * is not the account the event's host has now: taking the old event out is what failed, not writing to the new target.
+     * Without an event there is nothing held yet, and the target of the event's host is the one. When the booking or session
+     * behind the key is gone there is no such host (the default host only stands in) and no account to blame.
      */
     private function account(): ?GoogleConnection
     {
-        $subject = CalendarSubject::resolve($this->externalId);
-        if ($subject->hostKnown) {
-            return GoogleCalendarEntry::target($subject->host)?->account;
+        $mapping = GoogleEvent::query()->where('booking_external_id', $this->externalId)->first();
+        if ($mapping !== null) {
+            // Old mappings without an account id belong to the connection that was the only one.
+            return $mapping->google_id === null ? GoogleConnection::accounts()->first() : GoogleConnection::query()->find($mapping->google_id);
         }
 
-        $holder = GoogleEvent::query()->where('booking_external_id', $this->externalId)->value('google_id');
+        $subject = CalendarSubject::resolve($this->externalId);
 
-        return $holder === null ? null : GoogleConnection::query()->find($holder);
+        return $subject->hostKnown ? GoogleCalendarEntry::target($subject->host)?->account : null;
     }
 
     private function record(string $message): void

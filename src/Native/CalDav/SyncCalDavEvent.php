@@ -55,7 +55,7 @@ class SyncCalDavEvent implements ShouldQueue
                 ExternalCalendars::removePrevious('caldav', $this->externalId);
             }
         } catch (CalDavException $e) {
-            $this->record($e->getMessage(), $account?->id);
+            $this->record($e->getMessage());
             if ($e->retryable && ! $this->onSyncQueue()) {
                 if ($e->retryAfter !== null && $this->attempts() < $this->tries) {
                     $delay = $this->backoff()[$this->attempts() - 1] ?? 30;
@@ -72,7 +72,7 @@ class SyncCalDavEvent implements ShouldQueue
             }
 
             report($e);
-            $this->record(__('statamic-booking::cp.caldav_unexpected_write_error'), $account?->id);
+            $this->record(__('statamic-booking::cp.caldav_unexpected_write_error'));
         }
     }
 
@@ -87,22 +87,24 @@ class SyncCalDavEvent implements ShouldQueue
     }
 
     /**
-     * The account a failure is blamed on: the calendar the event's host chose. When the booking or session behind the key
-     * is gone there is no such host (the default host only stands in), and the account that holds the event is the one that failed.
+     * The account a failure is blamed on: the one that holds the event. After a change of host (or of the host's target) that
+     * is not the account the event's host has now: taking the old event out is what failed, not writing to the new target.
+     * Without an event there is nothing held yet, and the calendar the event's host chose is the one. When the booking or
+     * session behind the key is gone there is no such host (the default host only stands in) and no account to blame.
      */
     private function account(): ?CalDavConnection
     {
-        $subject = CalendarSubject::resolve($this->externalId);
-        if ($subject->hostKnown) {
-            return CalDavCalendarEntry::selected($subject->host)?->account;
+        $holder = CalDavEvent::query()->where('booking_external_id', $this->externalId)->value('caldav_id');
+        if ($holder !== null) {
+            return CalDavConnection::query()->find($holder);
         }
 
-        $holder = CalDavEvent::query()->where('booking_external_id', $this->externalId)->value('caldav_id');
+        $subject = CalendarSubject::resolve($this->externalId);
 
-        return $holder === null ? null : CalDavConnection::query()->find($holder);
+        return $subject->hostKnown ? CalDavCalendarEntry::selected($subject->host)?->account : null;
     }
 
-    private function record(string $message, ?int $accountId = null): void
+    private function record(string $message): void
     {
         Log::warning('statamic-booking: a booking could not be written to the CalDAV calendar.', [
             'booking_external_id' => $this->externalId,
@@ -110,7 +112,7 @@ class SyncCalDavEvent implements ShouldQueue
         ]);
 
         try {
-            $account = $accountId === null ? $this->account() : CalDavConnection::query()->find($accountId);
+            $account = $this->account();
             if ($account !== null) {
                 app(CalDavEventSync::class)->recordError($account, $message);
             }

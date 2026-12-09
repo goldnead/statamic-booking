@@ -43,8 +43,10 @@ class MicrosoftEventSync
 
         if ($payload === null) {
             if ($mapping !== null) {
+                // The account that holds the event is the one shown to work, after a change of host not the current target's.
+                $holder = MicrosoftConnection::query()->find($mapping->microsoft_id) ?? $account;
                 $this->remove($mapping);
-                $this->clearError($account);
+                $this->clearError($holder);
             }
 
             return;

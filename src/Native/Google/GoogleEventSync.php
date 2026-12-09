@@ -56,10 +56,10 @@ class GoogleEventSync
         $payload = $this->payloadFor($subject);
 
         if ($payload === null) {
-            if ($mapping !== null) {
-                $this->remove($mapping, $connection);
-            }
-            $this->clearError($connection);
+            // The event goes from the account that holds it, which after a change of host is not the current target's:
+            // that account is the one that has just been shown to work, so its error is the one to clear.
+            $holder = $mapping === null ? $connection : $this->remove($mapping, $connection);
+            $this->clearError($holder ?? $connection);
 
             return;
         }
@@ -255,8 +255,10 @@ class GoogleEventSync
      * Delete the event where it lives, which may be another account than the current target's.
      * With `$tolerant` (the target moved) an old account that cannot be reached any more must not
      * hold up the new event: the old one is left behind then, the way events stay after a disconnect.
+     *
+     * @return GoogleConnection|null The account the event was taken from (null: it has none any more).
      */
-    private function remove(GoogleEvent $mapping, GoogleConnection $current, bool $tolerant = false): void
+    private function remove(GoogleEvent $mapping, GoogleConnection $current, bool $tolerant = false): ?GoogleConnection
     {
         $owner = $mapping->google_id === null || $mapping->google_id === $current->id ? $current : GoogleConnection::query()->find($mapping->google_id);
 
@@ -273,6 +275,8 @@ class GoogleEventSync
         }
 
         $mapping->delete();
+
+        return $owner;
     }
 
     /**

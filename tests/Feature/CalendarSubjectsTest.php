@@ -781,4 +781,105 @@ class CalendarSubjectsTest extends TestCase
         $this->assertSame('an old problem of Anna', $anna->fresh()->write_error, 'the default host is not blamed for Ben\'s event');
         $this->assertNotNull($ben->fresh()->write_error, 'the account that could not delete is told');
     }
+
+    #[Test]
+    #[DataProvider('providers')]
+    public function the_safety_belt_of_a_new_account_holds_back_old_bookings_for_every_provider(string $provider): void
+    {
+        $old = $this->book($this->annaType, 'old@example.com', '2026-12-08T09:00:00Z');
+        $this->travel(5)->minutes();
+        $entry = match ($provider) {
+            'google' => $this->google($this->anna, 'anna-cal'),
+            'microsoft' => $this->outlook($this->anna, 'anna-cal'),
+            default => $this->dav($this->anna, 'anna-cal'),
+        };
+        $entry->account->forceFill(['catch_up_since' => now()])->save();
+        match ($provider) {
+            'google' => Http::fake(fn () => Http::response(['id' => 'x'])),
+            'microsoft' => Http::fake(fn (Request $request) => Http::response(['id' => 'graph-1'], $request->method() === 'POST' ? 201 : 200)),
+            default => $this->fakeDav(),
+        };
+        $count = fn () => match ($provider) {
+            'google' => GoogleEvent::query()->count(),
+            'microsoft' => MicrosoftEvent::query()->count(),
+            default => CalDavEvent::query()->count(),
+        };
+
+        $old->update(['status' => Booking::STATUS_BOOKED]);
+        ExternalCalendars::booking($old);
+        $this->assertSame(0, $count(), 'a change to a booking from before the connection is not written on its own');
+
+        $this->travel(5)->minutes();
+        $this->book($this->annaType, 'new@example.com', '2026-12-08T11:00:00Z');
+        $this->assertSame(1, $count(), 'a booking made after the connection is');
+    }
+
+    #[Test]
+    public function the_catch_up_scope_also_holds_back_the_events_of_the_previous_provider(): void
+    {
+        // Anna's bookings are in her CalDAV calendar; she then connects Google and makes it her target.
+        $dav = $this->dav($this->anna, 'anna-dav');
+        $this->fakeDav();
+        $old = $this->book($this->annaType, 'old@example.com', '2026-12-08T09:00:00Z');
+        $this->travel(5)->minutes();
+        $connected = CarbonImmutable::now();
+        $this->travel(5)->minutes();
+        $new = $this->book($this->annaType, 'new@example.com', '2026-12-08T11:00:00Z');
+        $this->assertSame(2, CalDavEvent::query()->count());
+        $dav->update(['is_target' => false]);
+        $this->google($this->anna, 'anna-google');
+
+        $keys = function (?\Closure $scope): array {
+            $dispatched = [];
+            CalendarCatchUp::run('google', $this->anna, collect(), fn () => false, function (string $key) use (&$dispatched): void {
+                $dispatched[] = $key;
+            }, 50, $scope);
+            sort($dispatched);
+
+            return $dispatched;
+        };
+
+        $this->assertSame([$new->external_id], $keys(CalendarCatchUp::since($connected)), 'the booking from before the connection waits, also the one that is still in the old provider');
+        $everything = [$old->external_id, $new->external_id];
+        sort($everything);
+        $this->assertSame($everything, $keys(null), 'without a marker both move on');
+    }
+
+    /** Ben's pruned booking comes back as a cancelled one that now belongs to Anna: the host changed, the event is still in Ben's account. */
+    private function handedToAnnaAndCancelled(string $key): void
+    {
+        Booking::create([
+            'endpoint' => 'native:ben', 'external_id' => $key, 'event_type_id' => $this->benType->id, 'host_id' => $this->anna->id,
+            'scheduled_at' => CarbonImmutable::parse('2026-12-08T10:00:00Z'), 'duration_minutes' => 60, 'name' => 'Gast', 'email' => 'gast@example.com',
+            'status' => Booking::STATUS_CANCELLED, 'cancelled_at' => now(),
+        ]);
+    }
+
+    #[Test]
+    #[DataProvider('providers')]
+    public function after_a_change_of_host_a_failed_removal_is_blamed_on_the_account_that_holds_the_event(string $provider): void
+    {
+        [$anna, $ben, $key] = $this->bensEventWithAGoneBooking($provider);
+        $this->handedToAnnaAndCancelled($key);
+        $this->refuseDelete = true;
+
+        $this->runJob($provider, $key);
+
+        $this->assertSame('an old problem of Anna', $anna->fresh()->write_error, 'Anna\'s account only is the target now, it did not fail');
+        $this->assertNotNull($ben->fresh()->write_error, 'the account that holds the event and could not give it up is told');
+    }
+
+    #[Test]
+    #[DataProvider('providers')]
+    public function after_a_change_of_host_a_removal_clears_the_error_of_the_account_that_held_the_event(string $provider): void
+    {
+        [$anna, $ben, $key] = $this->bensEventWithAGoneBooking($provider);
+        $ben->forceFill(['write_error' => 'an old problem of Ben', 'write_failed_at' => now()])->save();
+        $this->handedToAnnaAndCancelled($key);
+
+        $this->runJob($provider, $key);
+
+        $this->assertNull($ben->fresh()->write_error, 'the event could be taken out of Ben\'s account: it works');
+        $this->assertSame('an old problem of Anna', $anna->fresh()->write_error, 'nothing was written to Anna\'s account');
+    }
 }

@@ -2,6 +2,7 @@
 
 namespace Goldnead\StatamicBooking\Native\Microsoft;
 
+use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Contracts\CalendarWriter;
 use Goldnead\StatamicBooking\Models\Host;
 use Goldnead\StatamicBooking\Models\MicrosoftCalendarEntry;
@@ -59,6 +60,11 @@ class MicrosoftWriter implements CalendarWriter
     public function writes(?Host $host = null): bool
     {
         return MicrosoftCalendarEntry::writes($host);
+    }
+
+    public function catchUpSince(?Host $host = null): ?CarbonImmutable
+    {
+        return MicrosoftCalendarEntry::target($host)?->account->catch_up_since;
     }
 
     public function job(string $key): ShouldQueue

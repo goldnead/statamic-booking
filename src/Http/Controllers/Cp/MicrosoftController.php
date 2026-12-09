@@ -209,7 +209,7 @@ class MicrosoftController extends CpController
             'last_error' => null,
         ]);
 
-        if ($account->wasRecentlyCreated) {
+        if ($account->wasRecentlyCreated && CalendarCatchUp::supported($account)) {
             // The bookings that exist now are not written into this calendar on their own (see `resync`).
             $account->forceFill(['catch_up_since' => CarbonImmutable::now()])->save();
         }
@@ -243,7 +243,9 @@ class MicrosoftController extends CpController
         abort_if(MicrosoftConnection::accounts()->isEmpty(), 404);
 
         // The host asked for it: this includes the bookings from before an account was connected.
-        MicrosoftConnection::query()->whereNotNull('catch_up_since')->update(['catch_up_since' => null]);
+        if (CalendarCatchUp::supported(new MicrosoftConnection)) {
+            MicrosoftConnection::query()->whereNotNull('catch_up_since')->update(['catch_up_since' => null]);
+        }
         Artisan::call('statamic:booking:microsoft');
 
         return $this->answer(back(), 'statamic-booking::cp.microsoft_resynced');

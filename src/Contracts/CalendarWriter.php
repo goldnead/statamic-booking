@@ -2,7 +2,9 @@
 
 namespace Goldnead\StatamicBooking\Contracts;
 
+use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Models\Host;
+use Goldnead\StatamicBooking\Native\Calendars\CalendarCatchUp;
 use Goldnead\StatamicBooking\Native\Calendars\CalendarSubject;
 use Illuminate\Contracts\Queue\ShouldQueue;
 
@@ -37,6 +39,12 @@ interface CalendarWriter
     public function hostOf(int $id): Host;
 
     public function writes(?Host $host = null): bool;
+
+    /**
+     * Since when the target account of this host is new (null: not, or it has no target): the bookings made before that moment
+     * are not written into it until the host asks for them. {@see CalendarCatchUp::since()}
+     */
+    public function catchUpSince(?Host $host = null): ?CarbonImmutable;
 
     public function job(string $key): ShouldQueue;
 

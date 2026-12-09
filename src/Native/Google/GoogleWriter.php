@@ -2,6 +2,7 @@
 
 namespace Goldnead\StatamicBooking\Native\Google;
 
+use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Contracts\CalendarWriter;
 use Goldnead\StatamicBooking\Models\GoogleCalendarEntry;
 use Goldnead\StatamicBooking\Models\GoogleConnection;
@@ -59,6 +60,11 @@ class GoogleWriter implements CalendarWriter
     public function writes(?Host $host = null): bool
     {
         return GoogleCalendarEntry::writes($host);
+    }
+
+    public function catchUpSince(?Host $host = null): ?CarbonImmutable
+    {
+        return GoogleCalendarEntry::target($host)?->account->catch_up_since;
     }
 
     public function job(string $key): ShouldQueue

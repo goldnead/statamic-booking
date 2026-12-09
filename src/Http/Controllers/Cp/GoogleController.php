@@ -217,8 +217,7 @@ class GoogleController extends CpController
             'status' => GoogleConnection::STATUS_CONNECTED,
             'connected_at' => CarbonImmutable::now(),
             // The bookings that exist now are not written into this calendar on their own (see `resync`).
-            'catch_up_since' => CarbonImmutable::now(),
-        ])->save();
+        ] + (CalendarCatchUp::supported($account) ? ['catch_up_since' => CarbonImmutable::now()] : []))->save();
 
         $sync = app(GoogleSync::class);
         $listed = $sync->refreshCalendars($account);
@@ -263,7 +262,9 @@ class GoogleController extends CpController
         abort_if(GoogleConnection::accounts()->isEmpty(), 404);
 
         // The host asked for it: this includes the bookings from before an account was connected.
-        GoogleConnection::query()->whereNotNull('catch_up_since')->update(['catch_up_since' => null]);
+        if (CalendarCatchUp::supported(new GoogleConnection)) {
+            GoogleConnection::query()->whereNotNull('catch_up_since')->update(['catch_up_since' => null]);
+        }
         Artisan::call('statamic:booking:google');
 
         return $this->answer(back(), 'statamic-booking::cp.google_resynced');

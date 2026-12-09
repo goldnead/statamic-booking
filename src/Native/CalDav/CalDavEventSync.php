@@ -61,10 +61,12 @@ class CalDavEventSync
         $mapping = CalDavEvent::query()->where('booking_external_id', $externalId)->first();
 
         if ($payload === null) {
+            // The account that holds the event is the one shown to work, after a change of host not the current target's.
+            $holder = $mapping === null ? $account : (CalDavConnection::query()->find($mapping->caldav_id) ?? $account);
             if ($mapping !== null) {
                 $this->remove($mapping);
             }
-            $this->clearError($account);
+            $this->clearError($holder);
 
             return;
         }

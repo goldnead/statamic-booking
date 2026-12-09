@@ -14,6 +14,7 @@ use Goldnead\StatamicBooking\Models\MicrosoftCalendarEntry;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * The part of the scheduled run every provider shares: find the events of one host that are missing or wrong and queue
@@ -92,7 +93,8 @@ final class CalendarCatchUp
             if ($queued >= $limit) {
                 break;
             }
-            if (! isset($dispatched[$key])) {
+            // The scope holds back what was booked before the account was connected, whichever provider has the event now.
+            if (! isset($dispatched[$key]) && ($scope === null || self::inScope(CalendarSubject::resolve($key), $scope))) {
                 $dispatch($key);
                 $dispatched[$key] = true;
                 $queued++;
@@ -100,6 +102,26 @@ final class CalendarCatchUp
         }
 
         return $queued;
+    }
+
+    /**
+     * Whether the scope lets the event of a key through: a booking (or a participant of a collective one) passes when the
+     * scope accepts its row, a group session when it accepts one of its guests. A key without a booking behind it is not
+     * held back (there is nothing to write, only an old event to take out).
+     *
+     * @param  Closure(Builder<Booking>): mixed  $scope
+     */
+    private static function inScope(CalendarSubject $subject, Closure $scope): bool
+    {
+        $ids = $subject->booking !== null ? [$subject->booking->id] : ($subject->session?->bookings()->pluck('id')->all() ?? []);
+        if ($ids === []) {
+            return true;
+        }
+
+        $query = Booking::query()->whereKey($ids);
+        $scope($query);
+
+        return $query->exists();
     }
 
     /**
@@ -111,6 +133,25 @@ final class CalendarCatchUp
     public static function since(?CarbonImmutable $since): ?Closure
     {
         return $since === null ? null : fn (Builder $query) => $query->where('created_at', '>=', self::inAppTimezone($since));
+    }
+
+    /**
+     * Whether the safety belt of a freshly connected account keeps an event out of the calendar: `$since` is set, the
+     * booking behind the subject was made before it, and the provider holds no event for it yet (an event that is there
+     * keeps following the booking, whatever its age).
+     */
+    public static function holdsBack(CalendarSubject $subject, CarbonImmutable $since, bool $hasEvent): bool
+    {
+        return ! $hasEvent && ! self::inScope($subject, fn (Builder $query) => $query->where('created_at', '>=', self::inAppTimezone($since)));
+    }
+
+    /**
+     * Whether the account table has the marker column yet. A site that has updated the code and not yet run `php artisan
+     * migrate` must still be able to connect an account and use the "write now" button, without the safety belt.
+     */
+    public static function supported(Model $account): bool
+    {
+        return Schema::hasColumn($account->getTable(), 'catch_up_since');
     }
 
     /** `created_at` is written by Eloquent in the application's time zone (the addon's own times are UTC), so the marker is compared in that one. */

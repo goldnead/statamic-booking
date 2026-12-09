@@ -25,6 +25,7 @@ use Goldnead\StatamicBooking\Native\Mail\FeedBlockedMail;
 use Goldnead\StatamicBooking\Native\SlotTakenException;
 use Goldnead\StatamicBooking\Tests\TestCase;
 use GuzzleHttp\Promise\PromiseInterface;
+use Illuminate\Database\Schema\Blueprint;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\Request;
@@ -34,6 +35,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Schema;
 use Statamic\Facades\Role;
 use Statamic\Facades\User;
 
@@ -733,6 +735,28 @@ class GoogleCalendarTest extends TestCase
         $this->get('/cp/booking/google')->assertInertia(fn ($page) => $page->where('waiting', 0));
     }
 
+    public function test_confirming_a_booking_from_before_the_connection_does_not_write_it_into_the_new_calendar(): void
+    {
+        $this->signIn('manage booking setup');
+        $this->type->update(['requires_confirmation' => true]);
+        $old = $this->book('2026-12-08T09:00:00Z');
+        $this->travel(5)->minutes();
+
+        $this->connectViaCallback($this->allScopes(), 'info@example.com');
+        $this->fakeEvents();
+        app(BookingService::class)->confirm($old);
+        $this->assertNull($this->sentTo('POST', '/events'), 'the safety belt of a new account also holds for a confirmation');
+        $this->assertSame(0, GoogleEvent::query()->count());
+
+        // The booking made after the connection is confirmed into the calendar like any other.
+        $new = $this->book('2026-12-08T11:00:00Z');
+        app(BookingService::class)->confirm($new);
+        $this->assertSame([$new->external_id], GoogleEvent::query()->pluck('booking_external_id')->all());
+
+        $this->post(cp_route('booking.google.resync'))->assertRedirect();
+        $this->assertSame(2, GoogleEvent::query()->count());
+    }
+
     public function test_a_second_account_adds_its_calendars_and_the_first_one_stays_the_target(): void
     {
         $this->signIn('manage booking setup');
@@ -1033,5 +1057,18 @@ class GoogleCalendarTest extends TestCase
 
         $this->assertSame(0, GoogleEvent::query()->count());
         Log::shouldHaveReceived('warning')->once();
+    }
+
+    public function test_connecting_and_resyncing_work_before_the_catch_up_column_is_migrated(): void
+    {
+        $this->signIn('manage booking setup');
+        Schema::table((new GoogleConnection)->getTable(), fn (Blueprint $table) => $table->dropColumn('catch_up_since'));
+
+        $this->connectViaCallback($this->allScopes(), 'info@example.com');
+        $this->assertSame(1, GoogleConnection::accounts()->count());
+
+        $this->fakeEvents();
+        $this->post(cp_route('booking.google.resync'))->assertRedirect()->assertSessionMissing('error');
+        $this->get('/cp/booking/google')->assertOk();
     }
 }

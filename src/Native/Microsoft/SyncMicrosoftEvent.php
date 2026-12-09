@@ -51,7 +51,7 @@ class SyncMicrosoftEvent implements ShouldQueue
                 ExternalCalendars::removePrevious('microsoft', $this->externalId);
             }
         } catch (MicrosoftException $e) {
-            $this->record($e->getMessage(), $account?->id);
+            $this->record($e->getMessage());
             if ($e->retryable && ! $this->onSyncQueue()) {
                 if ($e->retryAfter !== null && $this->attempts() < $this->tries) {
                     $delay = $this->backoff()[$this->attempts() - 1] ?? 30;
@@ -68,7 +68,7 @@ class SyncMicrosoftEvent implements ShouldQueue
             }
 
             report($e);
-            $this->record(__('statamic-booking::cp.microsoft_unexpected_write_error'), $account?->id);
+            $this->record(__('statamic-booking::cp.microsoft_unexpected_write_error'));
         }
     }
 
@@ -83,22 +83,24 @@ class SyncMicrosoftEvent implements ShouldQueue
     }
 
     /**
-     * The account a failure is blamed on: the calendar the event's host chose. When the booking or session behind the key
-     * is gone there is no such host (the default host only stands in), and the account that holds the event is the one that failed.
+     * The account a failure is blamed on: the one that holds the event. After a change of host (or of the host's target) that
+     * is not the account the event's host has now: taking the old event out is what failed, not writing to the new target.
+     * Without an event there is nothing held yet, and the calendar the event's host chose is the one. When the booking or
+     * session behind the key is gone there is no such host (the default host only stands in) and no account to blame.
      */
     private function account(): ?MicrosoftConnection
     {
-        $subject = CalendarSubject::resolve($this->externalId);
-        if ($subject->hostKnown) {
-            return MicrosoftCalendarEntry::selected($subject->host)?->account;
+        $holder = MicrosoftEvent::query()->where('booking_external_id', $this->externalId)->value('microsoft_id');
+        if ($holder !== null) {
+            return MicrosoftConnection::query()->find($holder);
         }
 
-        $holder = MicrosoftEvent::query()->where('booking_external_id', $this->externalId)->value('microsoft_id');
+        $subject = CalendarSubject::resolve($this->externalId);
 
-        return $holder === null ? null : MicrosoftConnection::query()->find($holder);
+        return $subject->hostKnown ? MicrosoftCalendarEntry::selected($subject->host)?->account : null;
     }
 
-    private function record(string $message, ?int $accountId = null): void
+    private function record(string $message): void
     {
         Log::warning('statamic-booking: a booking could not be written to Microsoft 365 / Outlook.', [
             'booking_external_id' => $this->externalId,
@@ -106,7 +108,7 @@ class SyncMicrosoftEvent implements ShouldQueue
         ]);
 
         try {
-            $account = $accountId === null ? $this->account() : MicrosoftConnection::query()->find($accountId);
+            $account = $this->account();
             if ($account !== null) {
                 app(MicrosoftEventSync::class)->recordError($account, $message);
             }
