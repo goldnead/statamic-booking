@@ -1,0 +1,182 @@
+<?php
+
+namespace Goldnead\StatamicBooking\Native\Google;
+
+use Carbon\CarbonImmutable;
+use Goldnead\StatamicBooking\Models\Booking;
+use Goldnead\StatamicBooking\Models\GoogleConnection;
+use Goldnead\StatamicBooking\Models\GoogleEvent;
+
+/**
+ * Makes the host's Google calendar show what the booking table says: one event
+ * per own booking that stands, none for one that is cancelled, declined, expired
+ * or still waiting for payment.
+ *
+ * It states the *wanted end result* and compares it with what was sent last
+ * (`state_hash`), instead of replaying "created / moved / cancelled". That way
+ * jobs may run late, twice or out of order and the calendar still ends up right,
+ * and a retry after a half-finished attempt cannot create a second event: the
+ * event id is derived from the booking (see {@see GoogleClient::eventId}).
+ *
+ * A rescheduled appointment is a new booking row (the old one is closed), so the
+ * old event is deleted and a new one inserted, which is what the host sees as a move.
+ */
+class GoogleEventSync
+{
+    public function __construct(private readonly GoogleClient $client) {}
+
+    public function sync(string $externalId): void
+    {
+        $connection = GoogleConnection::current();
+        if ($connection === null || ! $connection->write_events || $connection->status !== GoogleConnection::STATUS_CONNECTED) {
+            // Nothing to do now. `statamic:booking:google` catches up after a new connection.
+            return;
+        }
+
+        $booking = Booking::query()->where('external_id', $externalId)->first();
+        $mapping = GoogleEvent::query()->where('booking_external_id', $externalId)->first();
+        $payload = $booking === null ? null : $this->payload($booking);
+
+        if ($payload === null) {
+            if ($mapping !== null) {
+                $this->client->deleteEvent($connection, $mapping->calendar_id, $mapping->google_event_id);
+                $mapping->delete();
+            }
+            $this->clearError($connection);
+
+            return;
+        }
+
+        $hash = sha1((string) json_encode([$payload, $connection->calendar_id]));
+
+        if ($mapping !== null && $mapping->calendar_id !== $connection->calendar_id) {
+            // The host chose another calendar: take the event out of the old one first.
+            $this->client->deleteEvent($connection, $mapping->calendar_id, $mapping->google_event_id);
+            $mapping->delete();
+            $mapping = null;
+        }
+
+        if ($mapping !== null && $mapping->state_hash === $hash) {
+            return;
+        }
+
+        if ($mapping === null) {
+            $eventId = GoogleClient::eventId($externalId);
+
+            try {
+                $this->client->insertEvent($connection, ['id' => $eventId] + $payload);
+            } catch (GoogleException $e) {
+                // 409: a previous attempt got through (or the host deleted that event in Google
+                // and the id is taken). Bringing it to the wanted state is right in both cases.
+                if ($e->status !== 409) {
+                    throw $e;
+                }
+
+                $this->client->patchEvent($connection, $connection->calendar_id, $eventId, $payload);
+            }
+
+            GoogleEvent::query()->updateOrCreate(['booking_external_id' => $externalId], [
+                'google_event_id' => $eventId,
+                'calendar_id' => $connection->calendar_id,
+                'state_hash' => $hash,
+                'synced_at' => CarbonImmutable::now(),
+            ]);
+        } else {
+            try {
+                $this->client->patchEvent($connection, $mapping->calendar_id, $mapping->google_event_id, $payload);
+            } catch (GoogleException $e) {
+                // The host removed the event in Google on purpose: do not put it back on every change.
+                if (! in_array($e->status, [404, 410], true)) {
+                    throw $e;
+                }
+            }
+
+            $mapping->update(['state_hash' => $hash, 'synced_at' => CarbonImmutable::now()]);
+        }
+
+        $this->clearError($connection);
+    }
+
+    /** Whether Google already shows this booking the way it should (no job needed). */
+    public function isCurrent(Booking $booking, ?GoogleEvent $mapping, GoogleConnection $connection): bool
+    {
+        $payload = $this->payload($booking);
+
+        if ($payload === null) {
+            return $mapping === null;
+        }
+
+        return $mapping !== null
+            && $mapping->calendar_id === $connection->calendar_id
+            && $mapping->state_hash === sha1((string) json_encode([$payload, $connection->calendar_id]));
+    }
+
+    /**
+     * What the event looks like, or null when the booking gets none.
+     *
+     * Guests are never added as attendees: Google would send its own invitation next to
+     * the booking mail, and the guest already has the .ics from there.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function payload(Booking $booking): ?array
+    {
+        $start = $booking->scheduled_at;
+        $status = match ($booking->status) {
+            Booking::STATUS_BOOKED, Booking::STATUS_RESCHEDULED => 'confirmed',
+            Booking::STATUS_REQUESTED => 'tentative',
+            default => null,
+        };
+
+        if ($status === null || $start === null || ! $booking->isNative() || $booking->isCancelled()) {
+            return null;
+        }
+
+        $type = $booking->eventType;
+        $title = $type !== null ? $type->title : __('statamic-booking::native.google_event_fallback');
+        $summary = __('statamic-booking::native.google_event_summary', ['title' => $title, 'name' => $this->line((string) $booking->name)]);
+        if ($status === 'tentative') {
+            $summary = __('statamic-booking::native.google_event_requested').' '.$summary;
+        }
+
+        $location = $booking->meeting_url ?? ($type !== null && $type->location_type !== 'link' ? $type->location_value : null);
+
+        $description = [__('statamic-booking::native.google_event_guest', ['name' => $this->line((string) $booking->name), 'email' => $this->line((string) $booking->email)])];
+        foreach ((array) ($booking->meta['answers'] ?? []) as $key => $answer) {
+            if (is_scalar($answer) && (string) $answer !== '') {
+                $description[] = $this->line((string) $key).': '.mb_substr($this->line((string) $answer), 0, 500);
+            }
+        }
+
+        $payload = [
+            'summary' => mb_substr($summary, 0, 250),
+            'description' => implode("\n", $description),
+            'start' => ['dateTime' => $start->utc()->toIso8601ZuluString(), 'timeZone' => 'UTC'],
+            'end' => ['dateTime' => $start->utc()->addMinutes($booking->duration_minutes ?? 0)->toIso8601ZuluString(), 'timeZone' => 'UTC'],
+            'status' => $status,
+            // Own bookings are authoritative in this addon; an event that blocked time in Google would
+            // block the guest's own old slot while rescheduling. See config `native.google.mark_busy`.
+            'transparency' => config('statamic-booking.native.google.mark_busy') ? 'opaque' : 'transparent',
+            'guestsCanModify' => false,
+            'extendedProperties' => ['private' => ['statamic_booking' => $booking->external_id]],
+        ];
+
+        if ($location !== null && $location !== '') {
+            $payload['location'] = mb_substr($location, 0, 1000);
+        }
+
+        return $payload;
+    }
+
+    private function line(string $text): string
+    {
+        return trim((string) preg_replace('/\s+/u', ' ', $text));
+    }
+
+    private function clearError(GoogleConnection $connection): void
+    {
+        if ($connection->write_error !== null) {
+            $connection->forceFill(['write_error' => null, 'write_failed_at' => null])->save();
+        }
+    }
+}

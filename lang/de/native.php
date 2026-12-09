@@ -78,5 +78,9 @@ return [
     'reminders_summary' => ':due fällig, :sent versendet, :failed Fehler',
     'holds_summary' => ':released freigegeben, :failed Fehler',
     'payment_conflict' => 'Doppelt belegt, bitte einen der Termine verschieben. Die Zahlung kam nach Ablauf der Reservierung, der Termin war inzwischen vergeben.',
+    'google_event_summary' => ':title mit :name',
+    'google_event_requested' => '(Anfrage)',
+    'google_event_fallback' => 'Termin',
+    'google_event_guest' => 'Gast: :name (:email)',
     'booking_limit' => 'Für diese E-Mail-Adresse ist gerade keine weitere Buchung möglich. Bitte melde dich direkt bei uns.',
 ];
