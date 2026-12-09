@@ -117,6 +117,7 @@ return [
     'calendar_one_time' => ':count freie Zeit',
     'calendar_many_times' => ':count freie Zeiten',
     'calendar_choose_day' => 'Wähle einen Tag mit freien Zeiten.',
+    'picker_seats_left' => 'noch 1 Platz|noch :count Plätze',
     'mail_date' => 'dddd, D. MMMM YYYY, HH:mm',
     'picker_trap' => 'Website',
     'meeting_link_subject' => 'Dein Meeting-Link: :title',

@@ -1,4 +1,4 @@
-import { clearFieldErrors, durationChoice, nextUrl, showFieldErrors, slotsUrl, timezones } from './booking-options.js';
+import { clearFieldErrors, durationChoice, nextUrl, seatNote, seatsOf, showFieldErrors, slotsUrl, timezones } from './booking-options.js';
 
 const headers = { Accept: 'application/json' };
 for (const form of document.querySelectorAll('[data-booking-picker]')) {
@@ -16,6 +16,7 @@ for (const form of document.querySelectorAll('[data-booking-picker]')) {
   let from = data.first, to = data.last, booked;
   let starts = [...list.querySelectorAll('[name=start]')].map(input => input.value);
   let blocked = false;
+  let seats = seatsOf([...list.querySelectorAll('[name=start][data-seats]')].map(({ value, dataset }) => ({ start: value, seats_left: dataset.seats })));
 
   const move = (date, offset) => new Date(Date.parse(date) + offset * 864e5).toISOString().slice(0, 10);
   const element = (tag, text = '') => Object.assign(document.createElement(tag), { textContent: text });
@@ -38,7 +39,9 @@ for (const form of document.querySelectorAll('[data-booking-picker]')) {
       const input = element('input');
       Object.assign(input, { type: 'radio', name: 'start', value: start, required: true, checked: start === selected });
       input.setAttribute('aria-describedby', startError);
-      option.append(input, element('span', time(date)));
+      const clock = element('span', time(date));
+      if (seats.has(start)) clock.append(' ', seatNote(data, seats.get(start)));
+      option.append(input, clock);
       groups.get(label).lastElementChild.append(option);
     }
     const buttons = [];
@@ -77,6 +80,7 @@ for (const form of document.querySelectorAll('[data-booking-picker]')) {
       to = last;
       blocked = unavailable;
       starts = slots.map(({ start }) => start);
+      seats = seatsOf(slots);
       render();
       status.textContent = unavailable ? data.unavailable : message;
       return true;

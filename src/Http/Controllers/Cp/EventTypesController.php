@@ -2,6 +2,7 @@
 
 namespace Goldnead\StatamicBooking\Http\Controllers\Cp;
 
+use Goldnead\StatamicBooking\Http\Controllers\Native\PickerAssetController;
 use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Native\Conference\Conference;
 use Goldnead\StatamicBooking\Support\Language;
@@ -51,6 +52,9 @@ class EventTypesController extends SetupListingController
             'requires_confirmation' => $record->requires_confirmation,
             'active' => $record->active,
             'snippet' => '{{ booking:picker type="'.$record->handle.'" }}',
+            // data-view: "calendar" (default) or "list".
+            'embed_snippet' => '<div data-statamic-booking="'.$record->handle.'" data-view="calendar"></div> '
+                .'<script defer src="'.PickerAssetController::url('embed.js').'"></script>',
             'edit_url' => cp_route('booking.event-types.edit', $record->id),
         ];
     }

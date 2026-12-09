@@ -40,7 +40,7 @@ class EmbedTest extends TestCase
 
     public function test_embed_is_a_standalone_picker_for_active_event_types(): void
     {
-        $this->get(route('statamic-booking.native.embed', 'intro'))->assertOk()
+        $this->get(route('statamic-booking.native.embed', 'intro').'?view=list')->assertOk()
             ->assertHeader('Content-Security-Policy', "frame-ancestors 'self'")
             ->assertHeaderMissing('X-Frame-Options')
             ->assertHeaderMissing('Set-Cookie')
@@ -175,7 +175,7 @@ class EmbedTest extends TestCase
             ->assertUnprocessable()
             ->assertSee('data-field-error="email"', false)
             ->assertSee('value="Maria"', false)
-            ->assertSee('data-booking-picker')
+            ->assertSee('data-booking-form')
             ->assertSee('The email field is required.');
 
         $this->postJson(self::SUBMIT, self::GUEST + ['_embed_proof' => $proof])->assertOk()

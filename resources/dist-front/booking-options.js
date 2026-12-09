@@ -63,6 +63,19 @@ export function slotsUrl(url, form, from, to) {
     return `${url}?${query}`;
 }
 
+// A group appointment tells how many seats are left: a map of start to seats from the slots JSON (`seats_left`).
+export function seatsOf(slots) {
+    return new Map(slots.filter(slot => slot.seats_left != null).map(slot => [slot.start, +slot.seats_left]));
+}
+
+// The visible "3 spots left" text of one time, in the language the server rendered into the data attributes.
+export function seatNote(data, count) {
+    const note = document.createElement('small');
+    note.dataset.seats = '';
+    note.textContent = (count === 1 ? data.seatsOne : data.seatsMany).replace(':count', count);
+    return note;
+}
+
 export function nextUrl(result) {
     return result.checkout_url || result.redirect_url || result.manage_url;
 }

@@ -76,6 +76,10 @@ function formatPrice(row) {
             <template #cell-title="{ row }">
                 <Link :href="row.edit_url">{{ row.title }}</Link>
                 <Input class="mt-2" :model-value="row.snippet" :aria-label="__('statamic-booking::cp.snippet')" read-only copyable />
+                <template v-if="row.embed_snippet">
+                    <Input class="mt-2" :model-value="row.embed_snippet" :aria-label="__('statamic-booking::cp.embed_snippet')" read-only copyable />
+                    <p class="mt-1 text-xs text-gray-600 dark:text-gray-400">{{ __('statamic-booking::cp.embed_view_hint') }}</p>
+                </template>
             </template>
 
             <template #cell-label="{ row }">

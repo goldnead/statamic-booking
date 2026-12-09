@@ -1,4 +1,4 @@
-import { clearFieldErrors, durationChoice, nextUrl, showFieldErrors, slotsUrl, timezones } from './booking-options.js';
+import { clearFieldErrors, durationChoice, nextUrl, seatNote, seatsOf, showFieldErrors, slotsUrl, timezones } from './booking-options.js';
 
 const iso = date => date.toISOString().slice(0, 10);
 const shift = (date, days) => new Date(+date + days * 86400000);
@@ -28,6 +28,7 @@ for (const calendar of document.querySelectorAll('[data-booking-calendar]')) {
 	const monthLabel = format({ month: 'long', year: 'numeric' });
 	let { month, selected } = data;
 	let unavailable, groups, busy, booked;
+	let seats = new Map();
 
 	function link(target, day) {
 		const url = new URL(location.href);
@@ -81,6 +82,7 @@ for (const calendar of document.querySelectorAll('[data-booking-calendar]')) {
 			const label = find('[data-time]').content.firstElementChild.cloneNode(true);
 			label.firstElementChild.value = start;
 			label.append(document.createTextNode(''));
+			if (seats.has(start)) label.append(seatNote(data, seats.get(start)));
 			fieldset.append(label);
 		}
 		list.replaceChildren(fieldset);
@@ -137,6 +139,7 @@ for (const calendar of document.querySelectorAll('[data-booking-calendar]')) {
 				const { timezone, slots, unavailable: blocked } = await response.json();
 				const scheduleDay = dateIn(timezone);
 				groups = new Map();
+				seats = seatsOf(slots);
 				for (const { start } of slots) {
 					const key = scheduleDay(start);
 					if (!key.startsWith(target)) continue;
@@ -224,13 +227,16 @@ for (const calendar of document.querySelectorAll('[data-booking-calendar]')) {
 				firstInvalid?.focus();
 			} else if (!response.ok) {
 				status.textContent = result.message || data.error;
-			} else if (nextUrl(result)) {
-				booked = true;
-				location.assign(nextUrl(result));
 			} else {
-				status.textContent = data.checkEmail;
 				booked = true;
-				for (const field of form.elements) field.disabled = true;
+				// The embed page listens for this and shows its own confirmation instead of the redirect.
+				if (!form.dispatchEvent(new CustomEvent('booking:result', { detail: result, cancelable: true }))) return;
+				if (nextUrl(result)) {
+					location.assign(nextUrl(result));
+				} else {
+					status.textContent = data.checkEmail;
+					for (const field of form.elements) field.disabled = true;
+				}
 			}
 		} catch {
 			status.textContent = data.error;

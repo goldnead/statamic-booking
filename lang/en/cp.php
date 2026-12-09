@@ -132,6 +132,8 @@ return [
     'enabled' => 'Active',
     'disabled' => 'Inactive',
     'snippet' => 'Antlers embed snippet',
+    'embed_snippet' => 'HTML embed snippet',
+    'embed_view_hint' => 'The embed shows the month calendar by default. Add data-view="list" to the element (or view: "list" in the JavaScript options) to show the list of days and times instead. Unknown values fall back to calendar.',
     'timezone' => 'Time zone',
     'weekly' => 'Weekly hours',
     'exceptions' => 'Exceptions',

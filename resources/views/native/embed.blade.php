@@ -4,7 +4,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{{ $title }}</title>
-    <link rel="stylesheet" href="{{ $css }}">
+    <link rel="stylesheet" href="{{ $css }}">{!! isset($extraCss) ? '<link rel="stylesheet" href="'.e($extraCss).'">' : '' !!}
     @if (isset($frameJs))
         <script type="module" src="{{ $frameJs }}"></script>
     @endif
@@ -25,7 +25,9 @@
             ];
             $resultKey = !empty($bookingResult['check_email']) ? 'email' : ($bookingResult['status'] ?? '');
         @endphp
-        @if (empty($bookingResult))
+        @if (empty($bookingResult) && !empty($calendarView))
+            @include('statamic-booking::calendar', ['standalone' => true])
+        @elseif (empty($bookingResult))
             <nav aria-label="{{ __('statamic-booking::native.picker_days') }}">
                 <span>{{ $monthLabel }}</span>
                 @if ($previousMonth)

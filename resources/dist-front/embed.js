@@ -15,7 +15,7 @@
     }
   }
 
-  function createFrame({ type, host = addonOrigin, height = defaultHeight, accent, text, bg, lang }, lazy) {
+  function createFrame({ type, host = addonOrigin, height = defaultHeight, accent, text, bg, lang, view }, lazy) {
     if (typeof type !== 'string' || !type.trim()) throw new TypeError('An event type is required.');
     const url = new URL(host, addonOrigin);
     if (!['http:', 'https:'].includes(url.protocol)) throw new TypeError('Use an HTTP(S) booking origin.');
@@ -26,6 +26,8 @@
     for (const [name, value] of Object.entries({ accent, text, bg, lang })) {
       if (value) source.searchParams.set(name, value);
     }
+    // `calendar` (the month view) is the default; the server turns any unknown value into it.
+    if (view) source.searchParams.set('view', view);
     frame.src = source.href;
     frame.title = title;
     if (lazy) frame.loading = 'lazy';
@@ -127,7 +129,7 @@
 
   function mount() {
     const options = ({ dataset }) => ({
-      host: dataset.host, accent: dataset.accent, text: dataset.text, bg: dataset.bg, lang: dataset.lang,
+      host: dataset.host, accent: dataset.accent, text: dataset.text, bg: dataset.bg, lang: dataset.lang, view: dataset.view,
       height: Number(dataset.height), closeOnBooked: dataset.closeOnBooked === 'true'
     });
     for (const target of document.querySelectorAll('[data-statamic-booking]')) {

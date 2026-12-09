@@ -132,6 +132,8 @@ return [
     'enabled' => 'Aktiv',
     'disabled' => 'Inaktiv',
     'snippet' => 'Antlers-Einbau-Schnipsel',
+    'embed_snippet' => 'HTML-Einbau-Schnipsel',
+    'embed_view_hint' => 'Die Einbettung zeigt standardmäßig den Monatskalender. Mit data-view="list" am Element (oder view: "list" in den JavaScript-Optionen) erscheint stattdessen die Liste mit Tagen und Uhrzeiten. Unbekannte Werte fallen auf calendar zurück.',
     'timezone' => 'Zeitzone',
     'weekly' => 'Wöchentliche Zeiten',
     'exceptions' => 'Ausnahmen',
