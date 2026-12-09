@@ -34,6 +34,16 @@ class CalDavSync
             return false;
         }
 
+        // A successful but empty list is more likely a lost permission or a half answer than a wish
+        // to delete every calendar, with the target and the ticks. Keep what is stored and say so.
+        if ($listed === [] && CalDavCalendarEntry::query()->forAccount($account)->exists()) {
+            if ($account->exists) {
+                $account->update(['last_error' => __('statamic-booking::cp.caldav_empty_calendar_list')]);
+            }
+
+            return false;
+        }
+
         $this->storeCalendars($account, $listed);
 
         return true;

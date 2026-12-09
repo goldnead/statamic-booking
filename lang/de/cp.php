@@ -261,6 +261,7 @@ return [
     'caldav_unreachable' => 'Der CalDAV-Server ist nicht erreichbar.',
     'caldav_http_error' => 'Der CalDAV-Server hat mit HTTP :status geantwortet.',
     'caldav_invalid_response' => 'Der CalDAV-Server hat unvollständige Kalenderdaten geliefert.',
+    'caldav_empty_calendar_list' => 'Der CalDAV-Server hat keine Kalender geliefert. Die gespeicherten Kalender bleiben erhalten; Konto prüfen und bei Bedarf das Passwort neu eingeben.',
     'caldav_invalid_events' => 'Keines der vom CalDAV-Server gelieferten Ereignisse ließ sich lesen.',
     'caldav_invalid_redirect' => 'Der CalDAV-Server hat eine ungültige Weiterleitung geschickt.',
     'caldav_host_refused' => 'Diese Serveradresse ist nicht erlaubt (nötig sind https und eine öffentliche Adresse).',

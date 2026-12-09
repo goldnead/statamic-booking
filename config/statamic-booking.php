@@ -90,6 +90,10 @@ return [
             // this calendar.
             'mark_busy' => false,
 
+            // Whether the guest's email address is written into the event description. On by default;
+            // turn it off when the calendar is shared with people who should not see it.
+            'include_guest_email' => true,
+
             'timeout_seconds' => 10,
         ],
         // Microsoft Graph uses the same feed health policy. The common tenant accepts
@@ -100,6 +104,7 @@ return [
             'tenant' => env('BOOKING_MICROSOFT_TENANT', 'common'),
             'horizon_days' => 90,
             'mark_busy' => false,
+            'include_guest_email' => true,
             'timeout_seconds' => 10,
         ],
         // CalDAV (iCloud, Fastmail, Nextcloud, any server) uses the same feed health policy and the same
@@ -109,6 +114,8 @@ return [
         'caldav' => [
             'horizon_days' => 90,
             'mark_busy' => false,
+            // Shared iCloud/Nextcloud calendars show the description to everyone with access: off by default.
+            'include_guest_email' => false,
             'timeout_seconds' => 10,
             'allowed_hosts' => [],
         ],

@@ -487,7 +487,9 @@ Events are written after the booking commits, as one calendar object resource pe
 from the booking (`booking-<id>.ics`, `booking-<id>@<host>`). A create is `PUT` with `If-None-Match: *`, a change
 `If-Match: <etag>`, so a retry never makes a second event. The event has no attendees; the guest gets the addon's
 booking mail with the ICS file. Pending bookings show as tentative; events are transparent by default and block time
-with `native.caldav.mark_busy`.
+with `native.caldav.mark_busy`. The description names the guest but not the email address, because CalDAV calendars
+are often shared; set `native.caldav.include_guest_email` to `true` to add it. Google and Outlook events keep the
+address by default; `native.google.include_guest_email` and `native.microsoft.include_guest_email` switch it off.
 
 **Security.** The password is stored encrypted and is never shown, logged or returned. The server address is checked
 like a calendar subscription URL: https only, no address in a private range unless `native.feeds.allow_private_hosts`

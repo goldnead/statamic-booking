@@ -65,4 +65,11 @@ class CalDavWriter implements CalendarWriter
             $this->events->removePrevious($externalId);
         }
     }
+
+    public function forget(array $externalIds): void
+    {
+        if ($externalIds !== [] && CalDavConnection::tablesExist()) {
+            CalDavEvent::query()->whereIn('booking_external_id', $externalIds)->delete();
+        }
+    }
 }

@@ -17,9 +17,11 @@ use Goldnead\StatamicBooking\Models\Schedule;
 use Goldnead\StatamicBooking\Native\BookingService;
 use Goldnead\StatamicBooking\Native\CalDav\CalDavAlert;
 use Goldnead\StatamicBooking\Native\CalDav\CalDavEventSync;
+use Goldnead\StatamicBooking\Native\CalDav\CalDavException;
 use Goldnead\StatamicBooking\Native\CalDav\CalDavHealth;
 use Goldnead\StatamicBooking\Native\CalDav\CalDavSync;
 use Goldnead\StatamicBooking\Native\CalDav\SyncCalDavEvent;
+use Goldnead\StatamicBooking\Native\Calendars\BookingEventDetails;
 use Goldnead\StatamicBooking\Native\Calendars\TargetCalendar;
 use Goldnead\StatamicBooking\Native\Feeds\FeedHealth;
 use Goldnead\StatamicBooking\Native\Feeds\HostResolver;
@@ -713,7 +715,8 @@ class CalDavCalendarTest extends TestCase
         // The booking stands, the failure is reported on the account and not thrown.
         $this->assertSame(Booking::STATUS_BOOKED, $booking->fresh()->status);
         $this->assertStringContainsString('503', (string) $entry->account->fresh()->write_error);
-        $this->assertSame(0, CalDavEvent::query()->count());
+        // The link exists without a confirmed state, so a cancellation in between would find the event.
+        $this->assertSame('', CalDavEvent::query()->firstOrFail()->state_hash);
         $this->assertCount(1, $this->store);
 
         // The catch-up writes again: 412 for If-None-Match, then the state is read and the event brought to the wanted one.
@@ -801,6 +804,245 @@ class CalDavCalendarTest extends TestCase
         $this->assertSame(CalDavConnection::STATUS_REAUTH, $entry->account->fresh()->status);
         $this->assertNotNull($entry->account->fresh()->write_error);
         Http::assertSentCount(1);
+    }
+
+    // ---------------------------------------------------------------- Review lessons (Microsoft fixes carried over)
+
+    private const CAL2 = 'https://p12-caldav.icloud.com/123456/calendars/other/home/';
+
+    private function secondCalDav(): CalDavCalendarEntry
+    {
+        return $this->caldav(['is_target' => false, 'read_busy' => false, 'url' => self::CAL2], ['username' => 'other@icloud.com']);
+    }
+
+    /** @return int How many log lines carry the text. */
+    private function loggedCount(string $text): int
+    {
+        return count(array_filter($this->logged, fn (string $line) => str_contains($line, $text)));
+    }
+
+    public function test_pruning_forgets_the_caldav_links_but_leaves_the_event_on_the_server(): void
+    {
+        config(['statamic-booking.keep_days' => 30]);
+        $this->caldav(['read_busy' => false]);
+        $this->server();
+        $old = Booking::create([
+            'endpoint' => 'beratung', 'external_id' => 'alt-1', 'status' => Booking::STATUS_BOOKED,
+            'scheduled_at' => now()->subDays(40), 'name' => 'Maria', 'email' => 'guest@example.com',
+        ]);
+        $keep = $this->book();
+        $this->assertSame(1, CalDavEvent::query()->count());
+        CalDavEvent::create(['booking_external_id' => $old->external_id, 'caldav_id' => CalDavConnection::query()->value('id'), 'calendar_url' => self::CAL, 'uid' => 'u', 'href' => self::CAL.'booking-alt-1.ics', 'state_hash' => 'x']);
+
+        Artisan::call('statamic:booking:prune');
+
+        $this->assertSame([$keep->external_id], CalDavEvent::query()->pluck('booking_external_id')->all());
+        $this->assertCount(0, $this->requests('DELETE'));
+        $this->assertCount(1, $this->store);
+    }
+
+    public function test_moving_the_target_from_an_account_that_needs_a_new_password_still_writes_the_new_event(): void
+    {
+        $first = $this->caldav(['read_busy' => false]);
+        $second = $this->secondCalDav();
+        $this->server();
+        $booking = $this->book();
+        $this->assertCount(1, $this->store);
+
+        $this->before = fn (Request $request, string $method) => $method === 'DELETE' ? Http::response('', 401) : null;
+        $first->update(['is_target' => false]);
+        $second->update(['is_target' => true]);
+
+        (new SyncCalDavEvent($booking->external_id))->handle(app(CalDavEventSync::class));
+
+        $mapping = CalDavEvent::query()->firstOrFail();
+        $this->assertSame(self::CAL2, $mapping->calendar_url);
+        $this->assertSame($second->caldav_id, $mapping->caldav_id);
+        $this->assertArrayHasKey('/123456/calendars/other/home/booking-'.$booking->external_id.'.ics', $this->store);
+        $this->assertSame(CalDavConnection::STATUS_REAUTH, $first->account->fresh()->status);
+        $this->assertNull($second->account->fresh()->write_error);
+    }
+
+    public function test_cleanup_at_an_old_caldav_account_that_lost_its_rights_is_dropped_once_with_a_warning(): void
+    {
+        $this->caldav(['read_busy' => false]);
+        $this->google(false);
+        $this->server();
+        $booking = $this->book();
+        $this->before = fn (Request $request, string $method) => $method === 'DELETE' ? Http::response('', 403) : null;
+
+        app(CalDavEventSync::class)->removePrevious($booking->external_id);
+
+        $this->assertSame(0, CalDavEvent::query()->count());
+        $this->assertSame(1, $this->loggedCount('an old CalDAV event could not be removed'));
+        $this->assertCount(1, $this->requests('DELETE'));
+
+        app(CalDavEventSync::class)->removePrevious($booking->external_id);
+        $this->assertCount(1, $this->requests('DELETE'));
+        $this->assertSame(1, $this->loggedCount('an old CalDAV event could not be removed'));
+    }
+
+    public function test_cleanup_at_an_old_account_with_a_temporary_failure_is_retried(): void
+    {
+        $this->caldav(['read_busy' => false]);
+        $this->server();
+        $booking = $this->book();
+        $this->before = fn (Request $request, string $method) => $method === 'DELETE' ? Http::response('', 503) : null;
+
+        try {
+            app(CalDavEventSync::class)->removePrevious($booking->external_id);
+            $this->fail('A temporary failure must be thrown so the queue retries.');
+        } catch (CalDavException $e) {
+            $this->assertSame(503, $e->status);
+        }
+
+        $this->assertSame(1, CalDavEvent::query()->count());
+    }
+
+    public function test_an_empty_calendar_list_keeps_calendars_target_and_ticks(): void
+    {
+        $entry = $this->caldav();
+        $this->before = fn (Request $request, string $method, string $path) => $method === 'PROPFIND' && $path === '/123456/calendars/'
+            ? $this->xml($this->multistatus(''))
+            : null;
+        $this->server();
+
+        $this->assertFalse(app(CalDavSync::class)->refreshCalendars($entry->account));
+
+        $this->assertTrue($entry->fresh()->is_target);
+        $this->assertTrue($entry->fresh()->read_busy);
+        $this->assertNotNull($entry->account->fresh()->last_error);
+    }
+
+    public function test_marking_an_account_for_a_new_password_moves_its_updated_at_for_the_alert_time(): void
+    {
+        $entry = $this->caldav(['read_busy' => false]);
+        $booking = $this->book();
+        $before = $entry->account->fresh()->updated_at;
+        $this->travelTo(CarbonImmutable::parse('2026-12-07T09:00:00Z'));
+        Http::fake(['*' => Http::response('', 401)]);
+
+        (new SyncCalDavEvent($booking->external_id))->handle(app(CalDavEventSync::class));
+
+        $account = $entry->account->fresh();
+        $this->assertSame(CalDavConnection::STATUS_REAUTH, $account->status);
+        $this->assertTrue($account->updated_at->greaterThan($before));
+        $this->assertEquals(CarbonImmutable::parse('2026-12-07T09:00:00Z')->getTimestamp(), $account->updated_at->getTimestamp());
+    }
+
+    public function test_a_cancellation_after_a_lost_first_answer_still_removes_the_event_from_the_server(): void
+    {
+        $this->caldav(['read_busy' => false]);
+        $this->server();
+        $lost = true;
+        $this->before = function (Request $request, string $method, string $path) use (&$lost) {
+            if ($method === 'PUT' && $lost) {
+                $lost = false;
+                $this->store[$path] = ['body' => $request->body(), 'etag' => '"e'.++$this->etags.'"'];
+
+                return Http::response('', 503);
+            }
+
+            return null;
+        };
+
+        $booking = $this->book();
+        $this->assertCount(1, $this->store);
+        // The link is there even though no answer came, with no confirmed state.
+        $this->assertSame('', CalDavEvent::query()->firstOrFail()->state_hash);
+
+        app(BookingService::class)->cancelByHost($booking->fresh());
+
+        $this->assertSame([], $this->store);
+        $this->assertSame(0, CalDavEvent::query()->count());
+    }
+
+    public function test_a_retry_after_an_existing_event_was_found_keeps_its_state_even_when_the_second_write_is_refused(): void
+    {
+        $this->caldav(['read_busy' => false]);
+        $this->server();
+        $lost = true;
+        $refuse = false;
+        $this->before = function (Request $request, string $method, string $path) use (&$lost, &$refuse) {
+            if ($method === 'PUT' && $lost) {
+                $lost = false;
+                $this->store[$path] = ['body' => $request->body(), 'etag' => '"e'.++$this->etags.'"'];
+
+                return Http::response('', 503);
+            }
+            if ($method === 'PUT' && $refuse && $request->hasHeader('If-Match')) {
+                return Http::response('', 403);
+            }
+
+            return null;
+        };
+        $booking = $this->book();
+        $refuse = true;
+
+        Artisan::call('statamic:booking:caldav', ['--skip-calendar-list' => true]);
+
+        // The 412 on create showed the event; the refused update must not forget it.
+        $mapping = CalDavEvent::query()->firstOrFail();
+        $this->assertSame('"e1"', $mapping->etag);
+        $this->assertSame('', $mapping->state_hash);
+
+        $refuse = false;
+        app(BookingService::class)->cancelByHost($booking->fresh());
+        $this->assertSame([], $this->store);
+        $this->assertSame(0, CalDavEvent::query()->count());
+    }
+
+    public function test_a_definitive_rejection_of_the_first_attempt_leaves_no_link_behind(): void
+    {
+        $this->caldav(['read_busy' => false]);
+        $this->server();
+        $this->before = fn (Request $request, string $method) => $method === 'PUT' ? Http::response('', 403) : null;
+
+        $this->book();
+
+        $this->assertSame(0, CalDavEvent::query()->count());
+    }
+
+    public function test_the_guest_address_is_left_out_of_the_description_unless_it_is_allowed(): void
+    {
+        $this->caldav(['read_busy' => false]);
+        $this->server();
+
+        $this->book();
+        $this->assertStringContainsString('Guest: Maria', str_replace("\r\n ", '', $this->requests('PUT')[0]->body()));
+        $this->assertStringNotContainsString('guest@example.com', $this->requests('PUT')[0]->body());
+
+        config(['statamic-booking.native.caldav.include_guest_email' => true]);
+        $this->book('2026-12-08T11:00:00Z');
+        $this->assertStringContainsString('guest@example.com', str_replace("\r\n ", '', $this->requests('PUT')[1]->body()));
+    }
+
+    public function test_google_and_microsoft_keep_the_address_by_default_and_can_drop_it(): void
+    {
+        $booking = $this->book();
+        $details = new BookingEventDetails;
+
+        $this->assertStringContainsString('guest@example.com', $details->forBooking($booking, false, 'google')['description']);
+        $this->assertStringContainsString('guest@example.com', $details->forBooking($booking, false, 'microsoft')['description']);
+
+        config(['statamic-booking.native.google.include_guest_email' => false, 'statamic-booking.native.microsoft.include_guest_email' => false]);
+        $this->assertStringNotContainsString('guest@example.com', $details->forBooking($booking, false, 'google')['description']);
+        $this->assertStringNotContainsString('guest@example.com', $details->forBooking($booking, false, 'microsoft')['description']);
+        $this->assertStringContainsString('Maria', $details->forBooking($booking, false, 'google')['description']);
+    }
+
+    public function test_the_password_is_never_in_the_account_json_the_error_the_log_or_the_page(): void
+    {
+        $entry = $this->caldav(['read_busy' => false]);
+        $this->server();
+        $this->before = fn (Request $request, string $method) => $method === 'PUT' ? Http::response('boom '.self::PASSWORD, 500) : null;
+
+        $this->book();
+
+        $account = $entry->account->fresh();
+        $this->assertStringNotContainsString(self::PASSWORD, (string) json_encode($account));
+        $this->assertStringNotContainsString(self::PASSWORD, (string) json_encode($account->toArray()));
+        $this->assertStringNotContainsString(self::PASSWORD, (string) $account->write_error.(string) $account->last_error.implode("\n", $this->logged));
     }
 
     // ---------------------------------------------------------------- One target for all providers

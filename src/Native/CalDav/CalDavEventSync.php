@@ -10,6 +10,7 @@ use Goldnead\StatamicBooking\Models\CalDavEvent;
 use Goldnead\StatamicBooking\Native\Calendars\BookingEventDetails;
 use Goldnead\StatamicBooking\Native\Ics;
 use Illuminate\Http\Client\Response;
+use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
@@ -60,7 +61,8 @@ class CalDavEventSync
         }
 
         if ($mapping !== null && ! $this->sameCalendar($mapping, $target)) {
-            $this->remove($mapping);
+            // Like Google: an old account that cannot be reached (new password needed, revoked) must not block the new target.
+            $this->remove($mapping, tolerant: true);
             $mapping = null;
         }
 
@@ -71,7 +73,9 @@ class CalDavEventSync
             return;
         }
 
-        if ($mapping === null) {
+        // A mapping without a confirmed state (the answer of the first PUT never arrived) may or may not
+        // have an event on the server: it goes through the create path, which finds out.
+        if ($mapping === null || $mapping->state_hash === '') {
             $this->create($account, $target, $externalId, $payload, $hash);
         } else {
             $this->change($account, $mapping, $payload, $hash);
@@ -95,8 +99,25 @@ class CalDavEventSync
     public function removePrevious(string $externalId): void
     {
         $mapping = CalDavEvent::query()->where('booking_external_id', $externalId)->first();
-        if ($mapping !== null) {
-            $this->remove($mapping);
+        if ($mapping === null) {
+            return;
+        }
+
+        try {
+            // The old provider is no longer the target: its account is not blamed for a failure.
+            $this->remove($mapping, recordErrors: false);
+        } catch (CalDavException $e) {
+            // An account that needs a new password or lost its rights will not recover by itself.
+            // Keeping the mapping would retry every catch-up run for ever.
+            if (! $e instanceof CalDavReauthRequired && ! in_array($e->status, [401, 403], true)) {
+                throw $e;
+            }
+
+            Log::warning('statamic-booking: an old CalDAV event could not be removed any more and was left behind.', [
+                'booking_external_id' => $externalId,
+                'status' => $e->status,
+            ]);
+            $mapping->delete();
         }
     }
 
@@ -105,30 +126,50 @@ class CalDavEventSync
     {
         $href = $this->resourceUrl($target->url, $externalId);
         $ics = $this->render($payload);
-        $response = $this->client->put($account, $href, $ics, null);
 
-        if (! $response->successful()) {
-            // 412: an earlier attempt got through. 403 no-uid-conflict: the UID is taken by another resource.
-            // 409: the calendar is gone or its parent is missing, which reading the resource shows.
-            // Anything else (403 on a calendar that may not be written to) is a refusal, not a state to adjust.
-            $conflict = $this->client->conflictHref($response, $href);
-            if ($conflict === null && ! in_array($response->status(), [409, 412], true)) {
-                throw $this->rejected($response);
-            }
+        // Written before the request, with an empty state: when the answer is lost, an event may stand on the
+        // server that no mapping knows, and a later cancellation or a changed target would never remove it.
+        $mapping = CalDavEvent::query()->firstOrNew(['booking_external_id' => $externalId]);
+        $mapping->fill(['caldav_id' => $account->id, 'calendar_url' => $target->url, 'uid' => $payload['uid'], 'href' => $href]);
+        if (! $mapping->exists) {
+            $mapping->fill(['etag' => null, 'state_hash' => '']);
+        }
+        $mapping->save();
 
-            $href = $conflict ?? $href;
-            $etag = $this->existing($account, $href);
-            $response = $this->client->put($account, $href, $ics, $etag);
+        $known = false;
+        try {
+            $response = $this->client->put($account, $href, $ics, null);
 
             if (! $response->successful()) {
-                throw $this->rejected($response);
+                // 412: an earlier attempt got through. 403 no-uid-conflict: the UID is taken by another resource.
+                // 409: the calendar is gone or its parent is missing, which reading the resource shows.
+                // Anything else (403 on a calendar that may not be written to) is a refusal, not a state to adjust.
+                $conflict = $this->client->conflictHref($response, $href);
+                if ($conflict === null && ! in_array($response->status(), [409, 412], true)) {
+                    throw $this->rejected($response);
+                }
+
+                $href = $conflict ?? $href;
+                $etag = $this->existing($account, $href);
+                // The event exists: the mapping now says where and in which version, whatever the next PUT answers.
+                $known = true;
+                $mapping->update(['href' => $href, 'etag' => $etag]);
+                $response = $this->client->put($account, $href, $ics, $etag);
+
+                if (! $response->successful()) {
+                    throw $this->rejected($response);
+                }
             }
+        } catch (CalDavException $e) {
+            // A definitive rejection of the first attempt created nothing: no mapping stays behind.
+            if (! $known && $mapping->wasRecentlyCreated && ! $e->retryable) {
+                $mapping->delete();
+            }
+
+            throw $e;
         }
 
-        CalDavEvent::query()->updateOrCreate(['booking_external_id' => $externalId], [
-            'caldav_id' => $account->id,
-            'calendar_url' => $target->url,
-            'uid' => $payload['uid'],
+        $mapping->update([
             'href' => $href,
             'etag' => $this->etagOf($account, $response, $href),
             'state_hash' => $hash,
@@ -173,7 +214,11 @@ class CalDavEventSync
         $mapping->update(['etag' => $this->etagOf($account, $response, $mapping->href), 'state_hash' => $hash, 'synced_at' => CarbonImmutable::now()]);
     }
 
-    private function remove(CalDavEvent $mapping): void
+    /**
+     * With `$tolerant` (the target moved) an old account that cannot be reached must not hold up the new
+     * event: it is reported and the old event is left behind, as Google does.
+     */
+    private function remove(CalDavEvent $mapping, bool $tolerant = false, bool $recordErrors = true): void
     {
         $account = CalDavConnection::query()->find($mapping->caldav_id);
         if ($account !== null) {
@@ -194,11 +239,21 @@ class CalDavEventSync
                     throw $this->rejected($response);
                 }
             } catch (CalDavException $e) {
-                $this->recordError($account, $e->getMessage());
+                if ($tolerant) {
+                    report($e);
+                    $mapping->delete();
+
+                    return;
+                }
+                if ($recordErrors) {
+                    $this->recordError($account, $e->getMessage());
+                }
 
                 throw $e;
             }
-            $this->clearError($account);
+            if ($recordErrors) {
+                $this->clearError($account);
+            }
         }
 
         $mapping->delete();
@@ -247,7 +302,7 @@ class CalDavEventSync
         }
 
         $requested = $booking->status === Booking::STATUS_REQUESTED;
-        $details = (new BookingEventDetails)->forBooking($booking, $requested);
+        $details = (new BookingEventDetails)->forBooking($booking, $requested, 'caldav');
         $start = $start->utc();
         $end = $start->addMinutes($booking->duration_minutes ?? 0);
 
