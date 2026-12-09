@@ -8,6 +8,7 @@ use Goldnead\StatamicBooking\Models\Block;
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Models\Feed;
+use Goldnead\StatamicBooking\Models\GoogleCalendarEntry;
 use Goldnead\StatamicBooking\Models\GoogleConnection;
 use Goldnead\StatamicBooking\Models\GroupSession;
 use Goldnead\StatamicBooking\Models\Host;
@@ -246,6 +247,26 @@ class HostCpTest extends TestCase
 
         $values = $this->getJson("/cp/booking/event-types/{$type->id}/edit")->assertOk()->assertJsonPath('values.kind', 'collective')->json('values.participants');
         $this->assertEquals([$this->main->id, $this->second->id], array_column($values, 'host'));
+    }
+
+    public function test_the_conference_hint_of_a_type_looks_at_the_target_calendar_of_its_own_host(): void
+    {
+        $this->signIn('manage booking setup');
+        // Only the second host has a Google calendar to write to; the default host has none.
+        $account = GoogleConnection::create([
+            'email' => 'second@example.test', 'host_id' => $this->second->id, 'access_token' => 'ya29.access',
+            'access_expires_at' => now()->addHour(), 'refresh_token' => '1//refresh', 'scope' => 'x', 'connected_at' => now(),
+        ]);
+        GoogleCalendarEntry::create([
+            'google_id' => $account->id, 'calendar_id' => 'second', 'summary' => 'Second', 'is_primary' => true,
+            'writable' => true, 'read_busy' => false, 'is_target' => true, 'fetched_at' => now(), 'busy' => [],
+        ]);
+        $mine = EventType::create($this->type(['host_id' => $this->main->id]));
+        $theirs = EventType::create($this->type(['host_id' => $this->second->id]));
+        $hint = 'Google Meet needs a Google calendar as the target';
+
+        $this->assertStringContainsString($hint, (string) $this->getJson("/cp/booking/event-types/{$mine->id}/edit")->assertOk()->getContent());
+        $this->assertStringNotContainsString($hint, (string) $this->getJson("/cp/booking/event-types/{$theirs->id}/edit")->assertOk()->getContent());
     }
 
     public function test_changing_the_kind_back_to_single_drops_the_participants(): void

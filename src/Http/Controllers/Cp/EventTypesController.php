@@ -249,10 +249,14 @@ class EventTypesController extends SetupListingController
             ?? Setup::guardColumns($title, $this->model()->getTable(), 'durations', 'redirect_url', 'conference_provider', 'language', 'kind', 'capacity', 'host_id');
     }
 
-    /** What the providers need, with a warning for each one that is not ready (the form saves anyway: bookings then run without a link). */
-    private function conferenceInstructions(): string
+    /**
+     * What the providers need, with a warning for each one that is not ready (the form saves anyway: bookings then run without a link).
+     * Meet and Teams need the target calendar of the host the type is with, not of the default host.
+     */
+    private function conferenceInstructions(EventType $record): string
     {
-        $warnings = array_filter(array_map(Conference::hint(...), Conference::API));
+        $host = $record->resolveHost();
+        $warnings = array_filter(array_map(fn (string $provider) => Conference::hint($provider, $host), Conference::API));
 
         return trim(__('statamic-booking::cp.conference_instructions').' '.implode(' ', $warnings));
     }
@@ -299,7 +303,7 @@ class EventTypesController extends SetupListingController
             SetupBlueprint::field('conference_provider', 'select', [
                 'options' => SetupBlueprint::options(Conference::providers()),
                 'default' => Conference::NONE,
-                'instructions' => $this->conferenceInstructions(),
+                'instructions' => $this->conferenceInstructions($record),
                 'validate' => ['nullable', (string) Rule::in(Conference::providers())],
             ]),
             SetupBlueprint::field('language', 'select', [
