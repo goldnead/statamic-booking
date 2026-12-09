@@ -48,6 +48,7 @@ class HostFoundationTest extends TestCase
         ]);
 
         $migration->up();
+        $this->restartTransaction();
 
         $this->assertSame(1, Host::query()->count());
         $host = Host::query()->firstOrFail();
@@ -90,6 +91,7 @@ class HostFoundationTest extends TestCase
         }
 
         $migration->up();
+        $this->restartTransaction();
 
         $this->assertSame(1, Host::query()->count());
         foreach (['_schedule', '_overrides', '_blocks', '_feeds', '_google', '_microsoft', '_caldav', '_event_types', ''] as $suffix) {

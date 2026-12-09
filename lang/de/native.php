@@ -131,6 +131,7 @@ return [
     'conference_error_no_microsoft_target' => 'Die Terminart will Teams, aber kein Microsoft-365-Kalender ist Ziel für Buchungen.',
     'conference_error_google_meet_failed' => 'Google konnte den Meet-Link nicht erstellen.',
     'conference_error_teams_unavailable' => 'Microsoft hat kein Teams-Meeting erstellt. Teams braucht ein Arbeits- oder Schulkonto.',
+    'group_already_booked' => 'Diese Adresse hat in diesem Termin schon einen Platz.',
     'conference_error_timeout' => 'Der Anbieter hat nicht rechtzeitig geantwortet.',
     'conference_error_generic' => 'Der Anbieter hat abgelehnt oder nicht geantwortet. Schick dem Gast selbst einen Link.',
 ];

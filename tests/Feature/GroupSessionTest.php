@@ -17,6 +17,7 @@ use Illuminate\Database\QueryException;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Validation\ValidationException;
 use LogicException;
 use PHPUnit\Framework\Attributes\Test;
 
@@ -208,6 +209,86 @@ class GroupSessionTest extends TestCase
     }
 
     #[Test]
+    public function a_late_payment_into_a_session_that_filled_up_meanwhile_is_flagged_as_a_conflict(): void
+    {
+        $this->group->update(['capacity' => 2]);
+        $first = $this->book('a@example.com');
+        $session = GroupSession::query()->sole();
+        $first['booking']->update(['status' => Booking::STATUS_HELD, 'hold_expires_at' => '2026-12-07T07:00:00Z']);
+        $this->book('b@example.com');
+        $this->book('c@example.com');
+        $this->assertSame(2, $session->bookings()->occupying(CarbonImmutable::now())->count());
+
+        $this->service->paymentPaid($first['booking']->external_id, 'pay-1');
+
+        $paid = $first['booking']->fresh();
+        $this->assertSame(Booking::STATUS_BOOKED, $paid->status);
+        $this->assertTrue($paid->meta['conflict']);
+    }
+
+    #[Test]
+    public function a_late_payment_into_a_cancelled_session_is_flagged_as_a_conflict(): void
+    {
+        $first = $this->book('a@example.com');
+        $session = GroupSession::query()->sole();
+        $first['booking']->update(['status' => Booking::STATUS_HELD, 'hold_expires_at' => '2026-12-07T07:00:00Z']);
+        $session->update(['status' => GroupSession::STATUS_CANCELLED]);
+
+        $this->service->paymentPaid($first['booking']->external_id, 'pay-1');
+
+        $this->assertTrue($first['booking']->fresh()->meta['conflict']);
+    }
+
+    #[Test]
+    public function cancelling_a_session_counts_the_guests_and_leaves_a_guest_who_cancelled_alone(): void
+    {
+        Event::fake([BookingCancelled::class]);
+        $a = $this->book('a@example.com');
+        $this->book('b@example.com');
+        $this->service->cancel($a['booking'], CarbonImmutable::parse('2026-12-07T08:00:00Z'));
+        Event::assertDispatchedTimes(BookingCancelled::class, 1);
+        $session = GroupSession::query()->sole();
+
+        $this->assertSame(1, $this->service->cancelSession($session));
+        $this->assertSame(0, $this->service->cancelSession($session));
+
+        // One cancellation by the guest, one by the host, no third one.
+        Event::assertDispatchedTimes(BookingCancelled::class, 2);
+        Mail::assertQueued(BookingCancelledMail::class, fn (BookingCancelledMail $mail) => $mail->hasTo('b@example.com'));
+    }
+
+    #[Test]
+    public function the_same_address_cannot_take_two_seats_of_one_session(): void
+    {
+        $this->book('a@example.com');
+
+        try {
+            $this->book('A@Example.com');
+            $this->fail('A second seat for the same address was given.');
+        } catch (ValidationException $e) {
+            $this->assertArrayHasKey('email', $e->errors());
+        }
+
+        $this->assertSame(1, Booking::query()->count());
+        // Another session is another matter.
+        $this->book('a@example.com', '2026-12-08T11:00:00Z');
+        $this->assertSame(2, Booking::query()->count());
+    }
+
+    #[Test]
+    public function a_rescheduled_guest_leaves_the_old_session_and_sits_in_the_new_one(): void
+    {
+        $first = $this->book('a@example.com');
+        $old = $first['booking']->session_id;
+
+        $moved = $this->service->reschedule($first['booking'], CarbonImmutable::parse('2026-12-08T11:00:00Z'), CarbonImmutable::parse('2026-12-07T08:00:00Z'));
+
+        $this->assertSame(Booking::STATUS_CANCELLED, $first['booking']->fresh()->status);
+        $this->assertNotSame($old, $moved['booking']->session_id);
+        $this->assertSame(CarbonImmutable::parse('2026-12-08T11:00:00Z')->getTimestamp(), GroupSession::query()->findOrFail($moved['booking']->session_id)->starts_at->getTimestamp());
+    }
+
+    #[Test]
     public function the_slots_endpoint_tells_the_guest_how_many_seats_are_left(): void
     {
         $this->book('a@example.com');
@@ -220,9 +301,9 @@ class GroupSessionTest extends TestCase
         );
 
         // A single appointment keeps its shape: no seat keys.
+        $this->assertTrue($single->active);
         $this->getJson('/!/statamic-booking/native/einzel/slots?from=2026-12-08&to=2026-12-08')->assertOk()
             ->assertJsonMissingPath('slots.0.seats_left');
-        $this->assertNotNull($single);
     }
 
     /** @return array{booking: Booking, token: string, checkout_url: string|null} */

@@ -76,7 +76,6 @@ class SlotFinder
         // A group type: the capacity a session was opened with, by start (a session with guests keeps it, whatever the type says now).
         $sessions = $type->isGroup()
             ? GroupSession::query()->where('event_type_id', $type->id)->where('host_id', $host->id)
-                ->where('status', GroupSession::STATUS_OPEN)
                 ->where('starts_at', '>=', UtcDateTime::format($from))->where('starts_at', '<', UtcDateTime::format($to))
                 ->get()->keyBy(fn (GroupSession $session) => $session->starts_at->getTimestamp())
             : collect();
@@ -116,8 +115,13 @@ class SlotFinder
                             continue;
                         }
 
-                        $capacity = $group !== null ? ($sessions->get($timestamp)->capacity ?? (int) $type->capacity) : (int) $type->capacity;
+                        $row = $sessions->get($timestamp);
+                        $capacity = $group !== null ? ($row->capacity ?? (int) $type->capacity) : (int) $type->capacity;
                         $left = $capacity - ($group['seats'] ?? 0);
+                        // A cancelled session that still has a paying guest (a late payment) takes nobody else.
+                        if ($group !== null && $row !== null && $row->status !== GroupSession::STATUS_OPEN) {
+                            continue;
+                        }
                         // The guests of this very session do not block it; every other session of the host does.
                         $others = array_merge($busy, array_column(array_diff_key($groups, [$timestamp => true]), 'interval'));
                         if ($left > 0 && ! $this->overlaps($slotStart, $slotEnd, $others)) {
@@ -226,8 +230,10 @@ class SlotFinder
                 $blockEnd = $start->addMinutes($duration + ($own->buffer_after_minutes ?? 0));
                 if ($blockEnd > $from && $blockStart < $to) {
                     if ($inSession) {
+                        // Guests with different durations (a type with several) share one session: it blocks the longest of them.
+                        $known = $groups[$timestamp]['interval'] ?? null;
                         $groups[$timestamp]['seats'] = ($groups[$timestamp]['seats'] ?? 0) + 1;
-                        $groups[$timestamp]['interval'] = [$blockStart, $blockEnd];
+                        $groups[$timestamp]['interval'] = [$known === null ? $blockStart : min($known[0], $blockStart), $known === null ? $blockEnd : max($known[1], $blockEnd)];
                     } else {
                         $busy[] = [$blockStart, $blockEnd];
                     }

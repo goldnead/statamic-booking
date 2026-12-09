@@ -131,6 +131,7 @@ return [
     'conference_error_no_microsoft_target' => 'The event type wants Teams, but no Microsoft 365 calendar is the target for bookings.',
     'conference_error_google_meet_failed' => 'Google could not make the Meet link.',
     'conference_error_teams_unavailable' => 'Microsoft made no Teams meeting. Teams needs a work or school account.',
+    'group_already_booked' => 'This address already has a place in this session.',
     'conference_error_timeout' => 'The provider did not answer in time.',
     'conference_error_generic' => 'The provider refused or did not answer. Send the guest a link yourself.',
 ];
