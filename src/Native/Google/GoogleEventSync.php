@@ -7,6 +7,7 @@ use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\GoogleCalendarEntry;
 use Goldnead\StatamicBooking\Models\GoogleConnection;
 use Goldnead\StatamicBooking\Models\GoogleEvent;
+use Goldnead\StatamicBooking\Native\TypeSnapshot;
 
 /**
  * Makes the host's Google calendar show what the booking table says: one event
@@ -180,20 +181,18 @@ class GoogleEventSync
             return null;
         }
 
-        $type = $booking->eventType;
+        $type = $booking->snapshot();
         $title = $type !== null ? $type->title : __('statamic-booking::native.google_event_fallback');
         $summary = __('statamic-booking::native.google_event_summary', ['title' => $title, 'name' => $this->line((string) $booking->name)]);
         if ($status === 'tentative') {
             $summary = __('statamic-booking::native.google_event_requested').' '.$summary;
         }
 
-        $location = $booking->meeting_url ?? ($type !== null && $type->location_type !== 'link' ? $type->location_value : null);
+        $location = $booking->meeting_url ?? $type?->location_value;
 
         $description = [__('statamic-booking::native.google_event_guest', ['name' => $this->line((string) $booking->name), 'email' => $this->line((string) $booking->email)])];
-        foreach ((array) ($booking->meta['answers'] ?? []) as $key => $answer) {
-            if (is_scalar($answer) && (string) $answer !== '') {
-                $description[] = $this->line((string) $key).': '.mb_substr($this->line((string) $answer), 0, 500);
-            }
+        foreach (TypeSnapshot::answers($booking) as $answer) {
+            $description[] = $this->line($answer['label']).': '.mb_substr($this->line(TypeSnapshot::answerText($answer['value'])), 0, 500);
         }
 
         $payload = [

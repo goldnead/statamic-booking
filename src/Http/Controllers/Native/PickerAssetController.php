@@ -11,6 +11,7 @@ class PickerAssetController
         'picker.css' => 'text/css; charset=UTF-8',
         'calendar.js' => 'text/javascript; charset=UTF-8',
         'calendar.css' => 'text/css; charset=UTF-8',
+        'booking-options.js' => 'text/javascript; charset=UTF-8',
     ];
 
     public function __invoke(string $file): BinaryFileResponse
@@ -19,7 +20,9 @@ class PickerAssetController
 
         return response()->file(self::path($file), [
             'Content-Type' => self::TYPES[$file],
-            'Cache-Control' => 'public, max-age=31536000, immutable',
+            'Cache-Control' => $file === 'booking-options.js'
+                ? 'public, max-age=0, must-revalidate'
+                : 'public, max-age=31536000, immutable',
         ]);
     }
 

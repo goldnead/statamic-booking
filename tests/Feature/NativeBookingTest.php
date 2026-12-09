@@ -22,6 +22,7 @@ use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Str;
+use Sabre\VObject\Reader;
 
 class NativeBookingTest extends TestCase
 {
@@ -92,7 +93,8 @@ class NativeBookingTest extends TestCase
         $this->assertSame(40, strlen($token));
         $this->assertSame(hash('sha256', $token), $booking->token_hash);
         $this->assertTrue($booking->is($this->service->findByToken($token)));
-        Event::assertDispatched(BookingMade::class, fn ($event) => $event->booking->is($booking) && $event->payload === []);
+        Event::assertDispatched(BookingMade::class, fn ($event) => $event->booking->is($booking)
+            && $event->payload['answers'] === [['handle' => 'topic', 'label' => 'Topic', 'value' => 'Test']]);
         Mail::assertQueued(BookingConfirmationMail::class, fn ($mail) => $mail->hasTo($booking->email)
             && $mail->manageUrl === route('statamic-booking.native.manage', $token));
         Mail::assertQueued(HostNotificationMail::class, fn ($mail) => $mail->hasTo('host@example.com'));
@@ -115,8 +117,9 @@ class NativeBookingTest extends TestCase
 
             $message = Mail::mailer()->getSymfonyTransport()->messages()[0]->getOriginalMessage();
             $calendar = $message->getAttachments()[0]->getBody();
-            $this->assertStringContainsString("DTSTART:20261208T100000Z\r\n", $calendar);
-            $this->assertStringContainsString("DTEND:20261208T103000Z\r\n", $calendar);
+            $this->assertStringContainsString("DTSTART;TZID=America/New_York:20261208T050000\r\n", $calendar);
+            $this->assertStringContainsString("DTEND;TZID=America/New_York:20261208T053000\r\n", $calendar);
+            $this->assertSame('2026-12-08 10:00:00', Reader::read($calendar)->VEVENT->DTSTART->getDateTime()->setTimezone(new \DateTimeZone('UTC'))->format('Y-m-d H:i:s'));
             $this->assertSame('2026-12-08 10:00:00', Booking::firstOrFail()->getRawOriginal('scheduled_at'));
         } finally {
             date_default_timezone_set($previousTimezone);
@@ -188,13 +191,11 @@ class NativeBookingTest extends TestCase
     {
         Mail::fake();
         ['booking' => $booking, 'token' => $token] = $this->service->book(
-            $this->type, $this->start('2026-12-14T08:00:00Z'), ['timezone' => 'Europe/Berlin'] + self::GUEST
+            $this->type, $this->start('2026-12-14T08:00:00Z'), ['timezone' => 'Europe/Berlin', 'language' => 'de'] + self::GUEST
         );
         $url = self::PREFIX.'manage/'.$token;
 
         app()->setLocale('en');
-        $this->get($url)->assertOk()->assertSee('Monday, December 14, 2026, 9:00 AM (Europe/Berlin)');
-        app()->setLocale('de');
         $this->get($url)->assertOk()
             ->assertSee('Montag, 14. Dezember 2026, 09:00 (Europe/Berlin)')
             ->assertSee('Status:')->assertSee('Bestätigt')
@@ -260,13 +261,14 @@ class NativeBookingTest extends TestCase
     public function test_manage_confirms_a_cancelled_appointment_in_the_guest_locale(): void
     {
         Mail::fake();
-        $result = $this->service->book($this->type, $this->start('2026-12-14T08:00:00Z'), self::GUEST);
+        $result = $this->service->book($this->type, $this->start('2026-12-14T08:00:00Z'), self::GUEST + ['language' => 'de']);
         $url = self::PREFIX.'manage/'.$result['token'];
         $this->post($url.'/cancel')->assertRedirect($url);
 
-        app()->setLocale('de');
         $this->get($url)->assertOk()->assertSee('Abgesagt')->assertSee('Dein Termin ist abgesagt.')->assertDontSee('Absagen ist bis');
         app()->setLocale('en');
+        $this->get($url)->assertOk()->assertSee('Dein Termin ist abgesagt.');
+        $result['booking']->refresh()->update(['type_snapshot' => null]);
         $this->get($url)->assertOk()->assertSee('Your appointment has been cancelled.');
     }
 

@@ -9,6 +9,7 @@ use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Models\Schedule;
 use Goldnead\StatamicBooking\Native\Feeds\FeedHealth;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Validation\ValidationException;
 use Statamic\Facades\Site;
 use Statamic\Tags\Tags;
 
@@ -34,6 +35,7 @@ class Booking extends Tags
 
         $locale = str_replace('_', '-', (string) $this->params->get('locale', Site::current()->locale()));
         $language = strtolower(explode('-', $locale)[0]);
+        $selection = $this->durationSelection($event);
         $timezone = Schedule::current()->timezone;
         $today = CarbonImmutable::today($timezone);
         $limit = $today->addDays($event->max_days_ahead);
@@ -53,7 +55,7 @@ class Booking extends Tags
         $gridStart = $first->startOfWeek($weekStart);
         $gridEnd = $last->endOfWeek(($weekStart + 6) % 7)->startOfDay();
         $slots = [];
-        foreach (app(SlotFinder::class)->slots($event, $first, $last) as $slot) {
+        foreach (app(SlotFinder::class)->slots($selection, $first, $last) as $slot) {
             $local = $slot['start']->setTimezone($timezone)->locale($locale);
             $slots[$local->toDateString()][$slot['start']->toIso8601ZuluString()] = $local->isoFormat('LT');
         }
@@ -65,7 +67,7 @@ class Booking extends Tags
         }
 
         return view('statamic-booking::calendar', compact(
-            'event', 'locale', 'language', 'timezone', 'today', 'currentMonth', 'lastMonth',
+            'event', 'selection', 'locale', 'language', 'timezone', 'today', 'currentMonth', 'lastMonth',
             'month', 'first', 'gridStart', 'gridEnd', 'weekStart', 'slots', 'selected',
         ) + [
             'class' => (string) $this->params->get('class', ''),
@@ -94,13 +96,14 @@ class Booking extends Tags
         $days = max(1, min(42, (int) $this->params->get('days', 14)));
         $locale = str_replace('_', '-', (string) $this->params->get('locale', Site::current()->locale()));
         $language = strtolower(explode('-', $locale)[0]);
+        $selection = $this->durationSelection($event);
         $timezone = Schedule::current()->timezone;
         $first = CarbonImmutable::today($timezone);
         $last = $first->addDays($days - 1);
         $limit = $first->addDays($event->max_days_ahead);
         $slots = [];
 
-        foreach (app(SlotFinder::class)->slots($event, $first, $last) as $slot) {
+        foreach (app(SlotFinder::class)->slots($selection, $first, $last) as $slot) {
             $local = $slot['start']->setTimezone($timezone)->locale($locale);
             $slots[$local->toDateString()]['day'] = $local->isoFormat('LL');
             $slots[$local->toDateString()]['times'][$slot['start']->toIso8601ZuluString()] = $local->isoFormat('LT');
@@ -110,11 +113,25 @@ class Booking extends Tags
         $unavailable = $slots === [] && FeedHealth::anyBlocking();
 
         return view('statamic-booking::picker', compact(
-            'event', 'days', 'locale', 'language', 'timezone', 'first', 'last', 'limit', 'slots', 'unavailable'
+            'event', 'selection', 'days', 'locale', 'language', 'timezone', 'first', 'last', 'limit', 'slots', 'unavailable'
         ) + [
             'class' => (string) $this->params->get('class', ''),
             'css' => PickerAssetController::url('picker.css'),
             'js' => PickerAssetController::url('picker.js'),
         ])->render();
+    }
+
+    private function durationSelection(EventType $event): EventType
+    {
+        $type = request()->query('booking_type');
+        $previousType = old('_booking_type');
+        $duration = $previousType === $event->handle ? old('duration') : null;
+        $duration ??= $type === $event->handle ? request()->query('booking_duration') : null;
+
+        try {
+            return $event->forDuration($duration);
+        } catch (ValidationException) {
+            return $event;
+        }
     }
 }

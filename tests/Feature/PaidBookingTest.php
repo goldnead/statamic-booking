@@ -318,9 +318,10 @@ class PaidBookingTest extends TestCase
         Mail::assertQueued(BookingCancelledMail::class, fn ($mail) => $mail->hasTo('host@example.com') && ! $mail->refundDue);
     }
 
-    public function test_paid_rescheduling_is_rejected_by_service_without_a_checkout(): void
+    public function test_paid_rescheduling_without_a_snapshot_keeps_legacy_behavior(): void
     {
         $booking = $this->reserve();
+        $booking->update(['type_snapshot' => null]);
         $this->paymentEvent('PaymentPaid', $this->payment($booking));
         $url = $this->checkout->arguments[2];
         $start = '2026-12-08T11:00:00Z';
@@ -328,6 +329,52 @@ class PaidBookingTest extends TestCase
         $this->assertDatabaseCount(Booking::tableName(), 1);
         $this->expectException(CancelNotAllowedException::class);
         app(BookingService::class)->reschedule($booking, CarbonImmutable::parse($start));
+    }
+
+    public function test_duration_checkout_and_move_keep_the_selected_price_and_payment(): void
+    {
+        $this->type->update(['redirect_url' => 'https://example.test/thanks', 'durations' => [
+            ['minutes' => 30, 'price_cents' => 2500, 'label' => null],
+            ['minutes' => 60, 'price_cents' => 4500, 'label' => 'Extended'],
+        ]]);
+        $catalogue = (BookingCatalogue::$all)();
+        $this->assertSame(2500, $catalogue['booking.beratung']['amount_cent']);
+        $this->assertSame(2500, $catalogue['booking.beratung.30']['amount_cent']);
+        $this->assertSame(4500, $catalogue['booking.beratung.60']['amount_cent']);
+        $this->assertSame($catalogue['booking.beratung.60'], (BookingCatalogue::$resolve)('booking.beratung.60'));
+        $this->assertNull((BookingCatalogue::$resolve)('booking.beratung.90'));
+
+        $this->checkout->beforeResolve = function (): void {
+            $durations = $this->type->durations;
+            $durations[1]['price_cents'] = 4900;
+            $this->type->update(['durations' => $durations]);
+        };
+        $this->postJson(self::PREFIX.'beratung/book', self::GUEST + [
+            'start' => self::START, 'duration' => 60, 'price_cents' => 1,
+        ])->assertExactJson(['status' => 'held', 'checkout_url' => 'https://payments.example.com/checkout']);
+        $booking = Booking::query()->sole();
+        $this->assertSame('booking.beratung.60', $this->checkout->arguments[0]);
+        $this->assertSame(4500, $this->checkout->product['amount_cent']);
+        $this->assertSame(4900, (BookingCatalogue::$resolve)('booking.beratung.60')['amount_cent']);
+        $url = $this->checkout->arguments[2];
+        $this->assertSame(4500, $booking->type_snapshot['price_cents']);
+        $this->assertSame(60, $booking->duration_minutes);
+
+        $this->type->update(['duration_minutes' => 15, 'price_cents' => 9000, 'durations' => null, 'requires_confirmation' => true]);
+        $payment = $this->payment($booking);
+        $this->paymentEvent('PaymentPaid', $payment);
+        $this->assertSame('booked', $booking->refresh()->status);
+        $move = $this->postJson($url.'/reschedule', ['start' => '2026-12-08T11:00:00Z'])
+            ->assertOk()->assertJsonPath('status', 'booked')->json('manage_url');
+        $moved = Booking::query()->where('status', 'booked')->sole();
+        $this->assertSame($booking->type_snapshot, $moved->type_snapshot);
+        $this->assertSame(60, $moved->duration_minutes);
+        $this->assertSame($payment->getKey(), $moved->meta['payment_id']);
+        $this->postJson($move.'/cancel')->assertOk();
+        $this->assertTrue($moved->refresh()->meta['refund_due']);
+        $this->paymentEvent('PaymentRefunded', $payment, true);
+        $this->assertTrue($moved->refresh()->meta['refunded']);
+        $this->assertArrayNotHasKey('refund_due', $moved->meta);
     }
 
     public static function busySources(): array

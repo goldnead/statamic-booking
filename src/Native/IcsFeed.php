@@ -22,7 +22,7 @@ final class IcsFeed
         $body = implode("\r\n", array_map(Ics::fold(...), $header))."\r\n";
 
         Booking::query()
-            ->select(['id', 'endpoint', 'external_id', 'event_type_id', 'status', 'scheduled_at', 'duration_minutes', 'name', 'meeting_url', 'created_at', 'updated_at'])
+            ->select(['id', 'endpoint', 'external_id', 'event_type_id', 'status', 'scheduled_at', 'duration_minutes', 'name', 'meeting_url', 'created_at', 'updated_at', 'type_snapshot'])
             ->with('eventType:id,title,location_value')
             ->whereNull('cancelled_at')
             ->whereNotIn('status', [Booking::STATUS_CANCELLED, Booking::STATUS_REJECTED, Booking::STATUS_EXPIRED])
@@ -48,7 +48,7 @@ final class IcsFeed
         $start = $booking->scheduled_at;
         $stamp = $booking->updated_at ?? $booking->created_at ?? $start;
         $format = 'Ymd\THis\Z';
-        $type = $booking->eventType;
+        $type = $booking->snapshot();
         $endpointLabel = config('statamic-booking.endpoints.'.$booking->endpoint.'.label');
         $title = $type->title ?? ($endpointLabel ?: __('statamic-booking::native.subscription_appointment'));
         $name = preg_replace('/[\p{Cc}\p{Zl}\p{Zp}]/u', '', $booking->name ?? '') ?? '';

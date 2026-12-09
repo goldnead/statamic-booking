@@ -3,6 +3,7 @@
 namespace Goldnead\StatamicBooking\Http\Resources\Cp;
 
 use Goldnead\StatamicBooking\Models\Booking;
+use Goldnead\StatamicBooking\Native\TypeSnapshot;
 use Illuminate\Http\Resources\Json\JsonResource;
 use Statamic\Facades\Action;
 
@@ -18,10 +19,15 @@ class ListedBooking extends JsonResource
 {
     public function toArray($request)
     {
+        /** @var Booking $booking */
+        $booking = $this->resource;
+
         return [
             'id' => $this->id,
             'actions' => $this->resource->isNative() ? Action::for($this->resource) : [],
             'endpoint' => $this->endpoint,
+            'event_type' => $booking->snapshot()?->title,
+            'answers' => TypeSnapshot::answers($booking),
             'scheduled_at' => $this->scheduled_at?->toIso8601String(),
             'duration_minutes' => $this->duration_minutes,
             'status' => $this->status,

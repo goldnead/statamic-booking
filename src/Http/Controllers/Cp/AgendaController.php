@@ -9,6 +9,7 @@ use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Models\Override;
 use Goldnead\StatamicBooking\Models\Schedule;
+use Goldnead\StatamicBooking\Native\TypeSnapshot;
 use Goldnead\StatamicBooking\Support\Setup;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -126,12 +127,17 @@ class AgendaController extends CpController
 
         $record = Booking::query()->with('eventType')->findOrFail($booking);
         $answers = $record->meta['answers'] ?? [];
+        $type = $record->snapshot();
 
         return response()->json($this->event($record, Schedule::current()->timezone) + [
             'email' => $record->email,
             'timezone' => $record->timezone,
             'duration_minutes' => $record->duration_minutes,
             'answers' => is_array($answers) ? array_filter($answers, 'is_scalar') : [],
+            'labelled_answers' => TypeSnapshot::answers($record),
+            'location' => $record->meeting_url ?? $type?->location_value,
+            'price_cents' => $type?->price_cents,
+            'currency' => $type?->currency,
             'listing_url' => cp_route('utilities.bookings', ['search' => $record->external_id]),
         ])->header('Cache-Control', 'private, no-store');
     }
@@ -168,7 +174,7 @@ class AgendaController extends CpController
             'status' => $booking->status,
             'start' => $booking->scheduled_at?->setTimezone($zone)->toIso8601String(),
             'end' => $this->bookingEnd($booking)?->setTimezone($zone)->toIso8601String(),
-            'event_type' => $booking->eventType->title ?? $booking->meta['title'] ?? null,
+            'event_type' => $booking->snapshot()->title ?? $booking->meta['title'] ?? null,
             'endpoint' => $booking->endpoint,
             'meeting_url' => $booking->meeting_url,
         ];

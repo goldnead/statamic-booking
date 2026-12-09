@@ -30,9 +30,19 @@ class BookingCheckout
 
     public array $arguments = [];
 
+    public ?Closure $beforeResolve = null;
+
+    public ?array $product = null;
+
     public function start(string $product, array $buyer, ?string $returnUrl, mixed $discount, array $details): ?object
     {
         $this->arguments = func_get_args();
+
+        if ($this->beforeResolve !== null) {
+            ($this->beforeResolve)();
+        }
+        // Nur wenn die Bridge den Resolver registriert hat (nicht jeder Test bootet sie).
+        $this->product = isset(BookingCatalogue::$resolve) ? (BookingCatalogue::$resolve)($product) : null;
 
         if ($this->failure !== null) {
             throw $this->failure;

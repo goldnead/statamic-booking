@@ -16,6 +16,7 @@ class BookingReminderMail extends BookingMail
     {
         parent::__construct($booking, $type);
 
+        $type = $booking->snapshot($type) ?? $type;
         $this->meetingUrl = $booking->meeting_url ?? ($type->location_type === 'link' ? $type->location_value : null);
         $this->locationLabel = $type->location_type === 'link' ? null : $type->location_value;
     }

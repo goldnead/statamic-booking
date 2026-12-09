@@ -3,12 +3,15 @@
 namespace Goldnead\StatamicBooking\Http\Controllers\Cp;
 
 use Goldnead\StatamicBooking\Models\EventType;
+use Goldnead\StatamicBooking\Support\Setup;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
+use Inertia\Response;
 use Statamic\CP\PublishForm;
 use Statamic\Fields\Blueprint;
 
@@ -47,26 +50,34 @@ class EventTypesController extends SetupListingController
         ];
     }
 
-    public function create(): PublishForm
+    public function index(Request $request)
     {
-        return $this->form(new EventType, __('statamic-booking::cp.create_event-types'))
+        return $this->setup() ?? parent::index($request);
+    }
+
+    public function create(): PublishForm|Response
+    {
+        return $this->setup() ?? $this->form(new EventType, __('statamic-booking::cp.create_event-types'))
             ->submittingTo(cp_route('booking.event-types.store'), 'POST');
     }
 
-    public function edit(EventType $record): PublishForm
+    public function edit(EventType $record): PublishForm|Response
     {
-        return $this->form($record, $record->title)
+        return $this->setup() ?? $this->form($record, $record->title)
             ->submittingTo(cp_route('booking.event-types.update', $record->id));
     }
 
-    public function store(Request $request): array
+    public function store(Request $request): array|Response
     {
         return $this->update($request, new EventType);
     }
 
-    public function update(Request $request, EventType $record): array
+    public function update(Request $request, EventType $record): array|Response
     {
         $this->authorize('manage booking setup');
+        if ($setup = $this->setup()) {
+            return $setup;
+        }
 
         $blueprint = $this->blueprint($record);
         $values = PublishForm::make($blueprint)->submit($request->only($blueprint->fields()->all()->keys()->all()));
@@ -82,8 +93,44 @@ class EventTypesController extends SetupListingController
 
         $price = Arr::pull($values, 'price');
         $values['price_cents'] = $price === null || $price === '' ? null : (int) round((float) $price * 100);
+        $durations = array_values(Arr::pull($values, 'durations') ?? []);
+        if ($durations) {
+            $paid = filled($durations[0]['price'] ?? null);
+            $messages = [];
+            if (count($durations) < 2) {
+                $messages['durations'] = __('statamic-booking::cp.durations_minimum');
+            }
+            if (Arr::get($values, 'coaching_session_type_id', $record->coaching_session_type_id) !== null) {
+                $messages['durations'] = __('statamic-booking::cp.durations_coaching');
+            }
+            $minutes = [];
+            foreach ($durations as $index => $duration) {
+                $length = (int) $duration['minutes'];
+                if (isset($minutes[$length])) {
+                    $messages["durations.$index.minutes"] = __('statamic-booking::cp.durations_distinct');
+                }
+                $minutes[$length] = true;
+                $price = $duration['price'] ?? null;
+                $cents = filled($price) ? (int) round((float) $price * 100) : null;
+                if (($cents !== null) !== $paid || ($cents === null && $values['price_cents'] !== null)) {
+                    $messages["durations.$index.price"] = __('statamic-booking::cp.durations_pricing');
+                }
+                $durations[$index] = ['minutes' => $length, 'price_cents' => $cents, 'label' => $duration['label'] ?? null];
+            }
+            if ($messages !== []) {
+                throw ValidationException::withMessages($messages);
+            }
+            $values['duration_minutes'] = $durations[0]['minutes'];
+            $values['price_cents'] = $durations[0]['price_cents'];
+        }
+        $values['durations'] = $durations ?: null;
         if (isset($values['questions'])) {
             $values['questions'] = array_values(array_map(fn ($row) => Arr::only($row, ['handle', 'label', 'type', 'required', 'options']), $values['questions']));
+            Validator::make($values, [
+                'questions.*.handle' => ['distinct'],
+                'questions.*.options' => ['required_if:questions.*.type,select,radio', 'nullable', 'array'],
+                'questions.*.options.*' => ['required', 'string', 'max:255'],
+            ])->validate();
         }
 
         $record->fill($values)->save();
@@ -91,10 +138,20 @@ class EventTypesController extends SetupListingController
         return $this->saved();
     }
 
+    private function setup(): ?Response
+    {
+        return Setup::guardColumns(__('statamic-booking::cp.event-types'), $this->model()->getTable(), 'durations', 'redirect_url');
+    }
+
     private function form(EventType $record, string $title): PublishForm
     {
         $values = $record->attributesToArray();
         $values['price'] = $record->price_cents === null ? null : number_format($record->price_cents / 100, 2, '.', '');
+        $values['durations'] = array_map(fn (array $duration) => [
+            'minutes' => $duration['minutes'],
+            'price' => $duration['price_cents'] === null ? null : number_format($duration['price_cents'] / 100, 2, '.', ''),
+            'label' => $duration['label'],
+        ], $record->durations ?? []);
 
         return PublishForm::make($this->blueprint($record))->title($title)->icon(static::ICON)->values($values);
     }
@@ -120,6 +177,10 @@ class EventTypesController extends SetupListingController
             SetupBlueprint::field('description', 'textarea', ['validate' => ['nullable', 'string']]),
             SetupBlueprint::field('location_type', 'select', ['options' => $locations, 'validate' => ['required', (string) Rule::in(array_keys($locations))]]),
             SetupBlueprint::field('location_value', 'text', ['validate' => ['nullable', 'string', 'max:255']]),
+            SetupBlueprint::field('redirect_url', 'text', [
+                'instructions' => __('statamic-booking::cp.redirect_url_instructions'),
+                'validate' => ['nullable', 'string', 'max:2048', 'url:http,https'],
+            ]),
             SetupBlueprint::field('price', 'text', ['input_type' => 'number', 'validate' => ['nullable', 'numeric', 'min:0', 'max:42949672.95', 'decimal:0,2']]),
             SetupBlueprint::field('currency', 'text', ['validate' => ['required', 'regex:/^[A-Z]{3}$/D']]),
             SetupBlueprint::field('requires_confirmation', 'toggle', ['validate' => ['boolean']]),
@@ -159,11 +220,22 @@ class EventTypesController extends SetupListingController
         return SetupBlueprint::make([
             'details' => $details,
             'timing' => $timing,
+            'durations' => [
+                SetupBlueprint::field('durations', 'grid', [
+                    'max_rows' => 6,
+                    'instructions' => __('statamic-booking::cp.durations_instructions'),
+                    'fields' => [
+                        SetupBlueprint::field('minutes', 'integer', ['validate' => ['required', 'integer', 'min:1', 'max:1440', 'distinct']]),
+                        SetupBlueprint::field('price', 'text', ['input_type' => 'number', 'validate' => ['nullable', 'numeric', 'min:0', 'max:42949672.95', 'decimal:0,2']]),
+                        SetupBlueprint::field('label', 'text', ['validate' => ['nullable', 'string', 'max:255']]),
+                    ],
+                ]),
+            ],
             'questions' => [
-                SetupBlueprint::field('questions', 'grid', ['mode' => 'stacked', 'fields' => [
+                SetupBlueprint::field('questions', 'grid', ['mode' => 'stacked', 'max_rows' => 10, 'fields' => [
                     SetupBlueprint::field('handle', 'slug', ['from' => 'label', 'validate' => ['required', 'alpha_dash:ascii', 'distinct']]),
                     SetupBlueprint::field('label', 'text', ['validate' => ['required', 'string', 'max:255']]),
-                    SetupBlueprint::field('type', 'select', ['options' => SetupBlueprint::options(['text', 'textarea', 'email', 'select', 'checkbox']), 'validate' => ['required', 'in:text,textarea,email,select,checkbox']]),
+                    SetupBlueprint::field('type', 'select', ['options' => SetupBlueprint::options(['text', 'textarea', 'email', 'select', 'checkbox', 'phone', 'radio']), 'validate' => ['required', 'in:text,textarea,email,select,checkbox,phone,radio']]),
                     SetupBlueprint::field('required', 'toggle'),
                     SetupBlueprint::field('options', 'list'),
                 ]]),

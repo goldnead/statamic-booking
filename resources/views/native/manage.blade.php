@@ -1,26 +1,33 @@
+@php
+    $language = $booking->snapshotLanguage() ?? app()->getLocale();
+    $t = fn (string $key, array $replace = []) => __('statamic-booking::native.'.$key, $replace, $language);
+@endphp
 <!doctype html>
-<html lang="{{ str_replace('_', '-', app()->getLocale()) }}">
+<html lang="{{ str_replace('_', '-', $language) }}">
 <head>
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     @if ($booking->status === \Goldnead\StatamicBooking\Models\Booking::STATUS_HELD)
         <meta http-equiv="refresh" content="5">
     @endif
-    <title>{{ $type?->title ?? __('statamic-booking::native.manage') }}</title>
+    <title>{{ $type?->title ?? $t('manage') }}</title>
     <link rel="stylesheet" href="{{ $css }}">
 </head>
 <body class="booking-manage">
 <main>
     @php
-        $formatDate = fn ($date) => $date->copy()->setTimezone($timezone)->locale(app()->getLocale())->isoFormat(__('statamic-booking::native.manage_date')).' ('.$timezone.')';
+        $formatDate = fn ($date) => $date->copy()->setTimezone($timezone)->locale($language)->isoFormat($t('manage_date')).' ('.$timezone.')';
     @endphp
-    <h1>{{ $type?->title ?? __('statamic-booking::native.manage') }}</h1>
+    <h1>{{ $type?->title ?? $t('manage') }}</h1>
     @if ($booking->scheduled_at)
         <p><time datetime="{{ $booking->scheduled_at->toIso8601String() }}">{{ $formatDate($booking->scheduled_at) }}</time></p>
     @endif
-    <p><strong>{{ __('statamic-booking::native.status_label') }}</strong> {{ __('statamic-booking::native.status_'.($booking->isExpiredHold() ? 'expired' : $booking->status)) }}</p>
+    @if ($location = $booking->meeting_url ?? $type?->location_value)
+        <p>{{ $t('reminder_location', ['location' => $location]) }}</p>
+    @endif
+    <p><strong>{{ $t('status_label') }}</strong> {{ $t('status_'.($booking->isExpiredHold() ? 'expired' : $booking->status)) }}</p>
     @if ($booking->status === \Goldnead\StatamicBooking\Models\Booking::STATUS_CANCELLED)
-        <p>{{ __('statamic-booking::native.cancelled_guest') }}</p>
+        <p>{{ $t('cancelled_guest') }}</p>
     @endif
 
     @foreach ($errors->all() as $error)
@@ -28,35 +35,35 @@
     @endforeach
 
     @if ($booking->status === \Goldnead\StatamicBooking\Models\Booking::STATUS_HELD)
-        <p>{{ __('statamic-booking::native.payment_pending') }}</p>
+        <p>{{ $t('payment_pending') }}</p>
     @elseif ($booking->isExpiredHold())
-        <p>{{ __('statamic-booking::native.payment_unsuccessful') }}</p>
+        <p>{{ $t('payment_unsuccessful') }}</p>
     @elseif ($confirmingCancellation)
-        <h2>{{ __('statamic-booking::native.cancel_question') }}</h2>
+        <h2>{{ $t('cancel_question') }}</h2>
         @if ($coachingNoticeHours !== null)
-            <p>{{ __('statamic-booking::native.coaching_cancellation', ['hours' => $coachingNoticeHours]) }}</p>
+            <p>{{ $t('coaching_cancellation', ['hours' => $coachingNoticeHours]) }}</p>
         @endif
         <form method="post" action="{{ route('statamic-booking.native.cancel', ['token' => $token]) }}">
             @csrf
-            <button type="submit">{{ __('statamic-booking::native.cancel_confirm') }}</button>
+            <button type="submit">{{ $t('cancel_confirm') }}</button>
         </form>
-        <p><a href="{{ route('statamic-booking.native.manage', ['token' => $token]) }}">{{ __('statamic-booking::native.back_to_manage') }}</a></p>
+        <p><a href="{{ route('statamic-booking.native.manage', ['token' => $token]) }}">{{ $t('back_to_manage') }}</a></p>
     @elseif ($canCancel || $canManage)
         @if ($canCancel)
             @if ($coachingMoveClosed)
-                <p>{{ __('statamic-booking::native.'.($coachingCreditForfeited ? 'coaching_move_closed_forfeit' : 'coaching_move_closed')) }}</p>
+                <p>{{ $t($coachingCreditForfeited ? 'coaching_move_closed_forfeit' : 'coaching_move_closed') }}</p>
             @endif
             @if ($coachingNoticeHours !== null && ! $coachingCreditForfeited)
-                <p>{{ __('statamic-booking::native.coaching_cancellation', ['hours' => $coachingNoticeHours]) }}</p>
+                <p>{{ $t('coaching_cancellation', ['hours' => $coachingNoticeHours]) }}</p>
             @endif
-            <p><a href="{{ route('statamic-booking.native.confirm-cancellation', ['token' => $token]) }}">{{ __('statamic-booking::native.cancel') }}</a></p>
+            <p><a href="{{ route('statamic-booking.native.confirm-cancellation', ['token' => $token]) }}">{{ $t('cancel') }}</a></p>
         @endif
-        @if ($canManage && $type->active && $type->price_cents === null && ! isset($booking->meta['payment_id']))
-            <p><a href="{{ route('statamic-booking.native.manage', ['token' => $token, 'reschedule' => 1]) }}">{{ __('statamic-booking::native.reschedule') }}</a></p>
+        @if ($canReschedule)
+            <p><a href="{{ route('statamic-booking.native.manage', ['token' => $token, 'reschedule' => 1]) }}">{{ $t('reschedule') }}</a></p>
         @endif
         @if ($showSlots)
             @if ($slots === [])
-                <p>{{ __('statamic-booking::native.no_slots') }}</p>
+                <p>{{ $t('no_slots') }}</p>
             @else
                 <ul>
                     @foreach ($slots as $slot)
@@ -72,14 +79,14 @@
             @endif
         @endif
     @elseif ($cancellationHours !== null)
-        <p>{{ trans_choice('statamic-booking::native.cancel_deadline', $cancellationHours, ['hours' => $cancellationHours]) }}</p>
+        <p>{{ trans_choice('statamic-booking::native.cancel_deadline', $cancellationHours, ['hours' => $cancellationHours], $language) }}</p>
         @if ($contactEmail !== '')
-            <p>{{ __('statamic-booking::native.contact') }} <a href="mailto:{{ $contactEmail }}">{{ $contactEmail }}</a></p>
+            <p>{{ $t('contact') }} <a href="mailto:{{ $contactEmail }}">{{ $contactEmail }}</a></p>
         @else
-            <p>{{ __('statamic-booking::native.contact_direct') }}</p>
+            <p>{{ $t('contact_direct') }}</p>
         @endif
     @elseif ($booking->status !== \Goldnead\StatamicBooking\Models\Booking::STATUS_CANCELLED)
-        <p>{{ __('statamic-booking::native.closed') }}</p>
+        <p>{{ $t('closed') }}</p>
     @endif
 </main>
 </body>

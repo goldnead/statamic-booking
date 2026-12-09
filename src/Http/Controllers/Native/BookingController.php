@@ -31,7 +31,7 @@ class BookingController
     public function slots(Request $request, string $type): JsonResponse
     {
         $request->headers->set('Accept', 'application/json');
-        $event = $this->activeType($type);
+        $event = $this->activeType($type)->forDuration($request->query('duration'));
         $dates = $request->validate([
             'from' => ['required', 'date_format:Y-m-d'],
             'to' => ['required', 'date_format:Y-m-d', 'after_or_equal:from'],
@@ -61,7 +61,7 @@ class BookingController
     public function days(Request $request, string $type): JsonResponse
     {
         $request->headers->set('Accept', 'application/json');
-        $event = $this->activeType($type);
+        $event = $this->activeType($type)->forDuration($request->query('duration'));
         $month = $request->validate(['month' => ['required', 'date_format:Y-m']])['month'];
         $timezone = Schedule::current()->timezone;
         $first = CarbonImmutable::parse($month.'-01', $timezone);
@@ -90,7 +90,8 @@ class BookingController
                 : back();
         }
 
-        if ($event->price_cents !== null && ! PaymentsBridge::available()) {
+        $duration = $request->input('duration');
+        if ($event->forDuration($duration)->price_cents !== null && ! PaymentsBridge::available()) {
             throw ValidationException::withMessages(['start' => __('statamic-booking::native.paid')]);
         }
 
@@ -98,7 +99,8 @@ class BookingController
             $result = $this->bookings->book(
                 $event,
                 $this->start($request),
-                $request->only(['name', 'email', 'timezone', 'answers']),
+                $request->only(['name', 'email', 'timezone', 'answers', 'language']),
+                duration: $duration,
             );
         } catch (SlotTakenException) {
             return $this->conflict($request, FeedHealth::anyBlocking() ? 'picker_unavailable' : 'slot_taken');
@@ -137,7 +139,14 @@ class BookingController
                 : back()->with('statamic-booking.check_email', $event->handle);
         }
 
-        return $this->bookingResponse($request, $result['booking'], $result['token']);
+        $booking = $result['booking'];
+        if ($url = $this->successRedirect($booking)) {
+            return $request->expectsJson()
+                ? response()->json(['status' => $booking->status, 'redirect_url' => $url])->header('Cache-Control', 'no-store')
+                : redirect()->away($url, headers: ['Referrer-Policy' => 'no-referrer']);
+        }
+
+        return $this->bookingResponse($request, $booking, $result['token']);
     }
 
     public function booked(): Response
@@ -159,7 +168,8 @@ class BookingController
     private function managePage(Request $request, string $token, bool $confirmingCancellation): Response|RedirectResponse
     {
         $booking = $this->byToken($token);
-        $type = $booking->eventType;
+        $liveType = $booking->eventType;
+        $type = $booking->snapshot($liveType);
         $timezone = $booking->timezone ?? Schedule::current()->timezone;
         $canManage = $type !== null && $this->bookings->canManage($booking);
         $canCancel = $this->bookings->canCancel($booking);
@@ -175,7 +185,8 @@ class BookingController
         $coachingNoticeHours = $type === null ? null : CoachingBridge::noticeHours($type, $booking);
         $coachingMoveClosed = $canCancel && $this->bookings->missesCoachingMoveDeadline($booking);
         $coachingCreditForfeited = $this->coachingCreditForfeited($booking);
-        $showSlots = ! $confirmingCancellation && $canManage && $type->active && $type->price_cents === null && ! isset($booking->meta['payment_id']) && $request->boolean('reschedule');
+        $canReschedule = $canManage && $liveType?->active && $this->bookings->canMovePayment($booking);
+        $showSlots = ! $confirmingCancellation && $canReschedule && $request->boolean('reschedule');
         $slots = [];
 
         if ($showSlots) {
@@ -188,7 +199,7 @@ class BookingController
 
         return response()->view('statamic-booking::native.manage', compact(
             'booking', 'type', 'timezone', 'token', 'canManage', 'canCancel', 'coachingNoticeHours', 'coachingMoveClosed', 'coachingCreditForfeited', 'showSlots', 'slots',
-            'confirmingCancellation', 'cancellationHours', 'contactEmail', 'css',
+            'confirmingCancellation', 'cancellationHours', 'contactEmail', 'css', 'canReschedule',
         ))->header('Cache-Control', 'no-store')->header('Referrer-Policy', 'no-referrer');
     }
 
@@ -208,7 +219,7 @@ class BookingController
     public function reschedule(Request $request, string $token): JsonResponse|RedirectResponse
     {
         $booking = $this->byToken($token);
-        if ($booking->eventType?->price_cents !== null) {
+        if (! $this->bookings->canMovePayment($booking)) {
             throw ValidationException::withMessages(['start' => __('statamic-booking::native.paid')]);
         }
 
@@ -265,6 +276,30 @@ class BookingController
         return $request->expectsJson()
             ? response()->json(['status' => $booking->status, 'manage_url' => $url])->header('Cache-Control', 'no-store')
             : redirect()->to($url);
+    }
+
+    private function successRedirect(Booking $booking): ?string
+    {
+        $type = $booking->snapshot();
+        $url = $type?->redirect_url;
+        if ($type === null || $url === null || filter_var($url, FILTER_VALIDATE_URL) === false
+            || ! in_array(strtolower((string) parse_url($url, PHP_URL_SCHEME)), ['http', 'https'], true)) {
+            return null;
+        }
+
+        [$url, $fragment] = array_pad(explode('#', $url, 2), 2, null);
+        [$base, $query] = array_pad(explode('?', $url, 2), 2, '');
+        // Vorhandene Parameter behalten, reservierte Schlüssel durch Buchungsdaten ersetzen.
+        $parameters = [
+            'booking_status' => $booking->status,
+            'event_type' => $type->handle,
+            'start' => $booking->scheduled_at?->utc()->toIso8601ZuluString(),
+        ];
+        $pairs = array_filter(explode('&', $query), fn (string $pair) => $pair !== ''
+            && ! array_key_exists(urldecode(explode('=', $pair, 2)[0]), $parameters));
+
+        return $base.'?'.implode('&', [...$pairs, http_build_query($parameters, '', '&', PHP_QUERY_RFC3986)])
+            .($fragment === null ? '' : '#'.$fragment);
     }
 
     private function conflict(Request $request, string $key, ?string $token = null): JsonResponse|RedirectResponse

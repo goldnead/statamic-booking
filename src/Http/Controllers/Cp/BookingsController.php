@@ -4,9 +4,11 @@ namespace Goldnead\StatamicBooking\Http\Controllers\Cp;
 
 use Goldnead\StatamicBooking\Http\Resources\Cp\BookingsCollection;
 use Goldnead\StatamicBooking\Models\Booking;
+use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Support\Setup;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Schema;
 use Inertia\Inertia;
 use Statamic\Facades\Scope;
 use Statamic\Http\Controllers\CP\CpController;
@@ -57,6 +59,9 @@ class BookingsController extends CpController
     protected function json(FilteredRequest $request)
     {
         $query = Booking::query();
+        if (Schema::hasTable((new EventType)->getTable())) {
+            $query->with('eventType');
+        }
 
         if ($search = $this->search($request)) {
             $this->applySearch($query, $search);

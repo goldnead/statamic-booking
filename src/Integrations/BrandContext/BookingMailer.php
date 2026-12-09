@@ -24,7 +24,7 @@ class BookingMailer
         return $this->send(is_int($brandId) ? $brandId : null, $recipient, $mail, [
             'brand_id' => $brandId,
             'booking_external_id' => $booking->external_id,
-        ]);
+        ], $booking->snapshotLanguage());
     }
 
     /** A mail to the host that belongs to no booking, sent from the default brand's sender. Same return value as `queue`. */
@@ -34,7 +34,7 @@ class BookingMailer
     }
 
     /** @param array<string, mixed> $context */
-    private function send(?int $brandId, string $recipient, Mailable $mail, array $context): bool
+    private function send(?int $brandId, string $recipient, Mailable $mail, array $context, ?string $language = null): bool
     {
         $identity = $this->identities->resolve($brandId);
 
@@ -51,7 +51,7 @@ class BookingMailer
         }
 
         $pending = $identity->mailer === null ? Mail::to($recipient) : Mail::mailer($identity->mailer)->to($recipient);
-        $pending->locale($identity->locale ?? app()->getLocale())->queue($mail);
+        $pending->locale($identity->locale ?? $language ?? app()->getLocale())->queue($mail);
 
         return true;
     }

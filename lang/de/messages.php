@@ -16,6 +16,7 @@ return [
     'column_who' => 'Wer',
     'column_status' => 'Status',
     'column_duration' => 'Dauer',
+    'column_answers' => 'Gastantworten',
     'column_endpoint' => 'Endpunkt',
     'column_received' => 'Eingegangen',
     'status_booked' => 'Gebucht',

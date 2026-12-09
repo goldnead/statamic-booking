@@ -4,6 +4,7 @@ namespace Goldnead\StatamicBooking\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Validation\ValidationException;
 
 /**
  * @property int $id
@@ -27,6 +28,8 @@ use Illuminate\Database\Eloquent\Relations\HasMany;
  * @property int|null $coaching_session_type_id
  * @property string|null $coaching_mode
  * @property bool $requires_confirmation
+ * @property list<array{minutes: int, price_cents: int|null, label: string|null}>|null $durations
+ * @property string|null $redirect_url
  * @property list<array{handle: string, label: string, type: string, required?: bool, options?: list<string>}>|null $questions
  */
 class EventType extends Model
@@ -58,6 +61,9 @@ class EventType extends Model
     {
         return [
             'questions' => 'array',
+            'durations' => 'array',
+            'duration_minutes' => 'integer',
+            'price_cents' => 'integer',
             'coaching_session_type_id' => 'integer',
             'reminder_minutes_before' => 'integer',
             'active' => 'boolean',
@@ -69,5 +75,31 @@ class EventType extends Model
     public function bookings(): HasMany
     {
         return $this->hasMany(Booking::class, 'event_type_id');
+    }
+
+    public function forDuration(mixed $duration = null): self
+    {
+        $options = $this->durations ?: [
+            ['minutes' => $this->duration_minutes, 'price_cents' => $this->price_cents, 'label' => null],
+        ];
+
+        $validList = ! $this->durations
+            || ($this->coaching_session_type_id === null && count($options) >= 2 && count($options) <= 6);
+        $paid = $this->price_cents !== null;
+        $matchingPrices = count(array_filter($options, fn (array $option) => ($option['price_cents'] !== null) === $paid));
+        if ($validList && $matchingPrices === count($options)) {
+            foreach ($options as $option) {
+                if ($duration === null || $duration === $option['minutes'] || $duration === (string) $option['minutes']) {
+                    $type = clone $this;
+                    $type->slot_interval_minutes ??= $options[0]['minutes'];
+                    $type->duration_minutes = $option['minutes'];
+                    $type->price_cents = $option['price_cents'];
+
+                    return $type;
+                }
+            }
+        }
+
+        throw ValidationException::withMessages(['duration' => __('statamic-booking::native.picker_invalid_duration')]);
     }
 }

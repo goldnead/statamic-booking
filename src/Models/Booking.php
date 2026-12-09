@@ -4,6 +4,7 @@ namespace Goldnead\StatamicBooking\Models;
 
 use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Casts\UtcDateTime;
+use Goldnead\StatamicBooking\Native\TypeSnapshot;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -31,6 +32,7 @@ use Illuminate\Support\Carbon;
  * @property string|null $email
  * @property string|null $meeting_url
  * @property array<string, mixed>|null $meta
+ * @property array<string, mixed>|null $type_snapshot
  */
 class Booking extends Model
 {
@@ -109,6 +111,7 @@ class Booking extends Model
             'reminder_sent_at' => UtcDateTime::class,
             'event_type_id' => 'integer',
             'meta' => 'array',
+            'type_snapshot' => 'array',
             'duration_minutes' => 'integer',
         ];
     }
@@ -139,6 +142,18 @@ class Booking extends Model
     public function eventType(): BelongsTo
     {
         return $this->belongsTo(EventType::class);
+    }
+
+    public function snapshot(?EventType $fallback = null): ?EventType
+    {
+        return TypeSnapshot::type($this, $fallback);
+    }
+
+    public function snapshotLanguage(): ?string
+    {
+        $language = $this->type_snapshot['language'] ?? null;
+
+        return is_string($language) ? $language : null;
     }
 
     public function isExpiredHold(): bool

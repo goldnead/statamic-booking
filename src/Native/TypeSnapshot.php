@@ -1,0 +1,70 @@
+<?php
+
+namespace Goldnead\StatamicBooking\Native;
+
+use Goldnead\StatamicBooking\Models\Booking;
+use Goldnead\StatamicBooking\Models\EventType;
+
+final class TypeSnapshot
+{
+    private const FIELDS = [
+        'handle', 'title', 'description', 'duration_minutes', 'price_cents', 'currency',
+        'location_type', 'location_value', 'buffer_before_minutes', 'buffer_after_minutes',
+        'cancel_cutoff_hours', 'requires_confirmation', 'reminder_minutes_before', 'questions', 'redirect_url',
+    ];
+
+    /** @return array<string, mixed> */
+    public static function capture(EventType $type, string $language): array
+    {
+        return array_replace(array_fill_keys(self::FIELDS, null), $type->only(self::FIELDS), ['language' => $language]);
+    }
+
+    public static function type(Booking $booking, ?EventType $type = null): ?EventType
+    {
+        $type ??= $booking->eventType;
+        if ($booking->type_snapshot === null) {
+            return $type;
+        }
+
+        $settings = $type === null ? new EventType : clone $type;
+        $settings->slot_interval_minutes ??= $type->duration_minutes ?? $booking->duration_minutes;
+
+        return $settings->forceFill(array_intersect_key($booking->type_snapshot, array_flip(self::FIELDS)));
+    }
+
+    /** @return list<array{handle: string, label: string, value: string|int|float|bool}> */
+    public static function answers(Booking $booking): array
+    {
+        $questions = array_column($booking->snapshot()->questions ?? [], null, 'handle');
+        $answers = $booking->meta['answers'] ?? [];
+        $result = [];
+
+        foreach (is_array($answers) ? $answers : [] as $handle => $value) {
+            if (is_scalar($value)) {
+                $result[] = [
+                    'handle' => (string) $handle,
+                    'label' => $questions[$handle]['label'] ?? (string) $handle,
+                    'value' => ($questions[$handle]['type'] ?? null) === 'checkbox'
+                        ? in_array($value, [true, 1, '1', 'true', 'yes', 'on'], true)
+                        : $value,
+                ];
+            }
+        }
+
+        return $result;
+    }
+
+    public static function answerText(string|int|float|bool $value): string
+    {
+        return is_bool($value) ? __('statamic-booking::native.answer_'.($value ? 'yes' : 'no')) : (string) $value;
+    }
+
+    /** @return array<string, mixed> */
+    public static function payload(Booking $booking): array
+    {
+        return [
+            'type_snapshot' => $booking->type_snapshot,
+            'answers' => self::answers($booking),
+        ];
+    }
+}

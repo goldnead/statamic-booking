@@ -346,6 +346,27 @@ class GoogleCalendarTest extends TestCase
         $this->assertNull($this->account()->write_error);
     }
 
+    public function test_a_resynced_event_uses_the_snapshot_title_location_and_question_labels(): void
+    {
+        $this->type->update(['questions' => [['handle' => 'topic', 'label' => 'Consultation topic', 'type' => 'text']]]);
+        app(BookingService::class)->book($this->type, CarbonImmutable::parse('2026-12-08T10:00:00Z'), [
+            'name' => 'Maria', 'email' => 'guest@example.com', 'answers' => ['topic' => 'Introduction'],
+        ]);
+        $this->type->update(['title' => 'Edited title', 'location_value' => 'https://other.example.com', 'questions' => []]);
+        $this->connection();
+        Http::fake([
+            self::API.'/freeBusy' => Http::response($this->freeBusy()),
+            self::API.'/calendars/*' => Http::response(['id' => 'x']),
+        ]);
+
+        $this->artisan('statamic:booking:google')->assertSuccessful();
+
+        $body = $this->sentTo('POST', '/calendars/primary/events')->data();
+        $this->assertSame('Erstgespräch with Maria', $body['summary']);
+        $this->assertSame('https://meeting.example.com', $body['location']);
+        $this->assertStringContainsString('Consultation topic: Introduction', $body['description']);
+    }
+
     public function test_mark_busy_makes_the_event_block_time_in_google(): void
     {
         config(['statamic-booking.native.google.mark_busy' => true]);

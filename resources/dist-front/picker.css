@@ -11,6 +11,10 @@
     display: none;
 }
 
+.booking-picker[data-duration-form] {
+    margin-block-end: var(--booking-gap, 1rem);
+}
+
 .booking-picker p {
     margin: 0;
 }
@@ -97,7 +101,7 @@
     white-space: nowrap;
 }
 
-.booking-picker :is(input[type="text"], input[type="email"], textarea, select) {
+.booking-picker :is(input[type="text"], input[type="email"], input[type="tel"], textarea, select) {
     width: 100%;
     box-sizing: border-box;
     padding: .5em .75em;

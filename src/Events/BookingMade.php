@@ -3,6 +3,7 @@
 namespace Goldnead\StatamicBooking\Events;
 
 use Goldnead\StatamicBooking\Models\Booking;
+use Goldnead\StatamicBooking\Native\TypeSnapshot;
 use Illuminate\Contracts\Events\ShouldDispatchAfterCommit;
 use Illuminate\Foundation\Events\Dispatchable;
 
@@ -20,8 +21,12 @@ class BookingMade implements ShouldDispatchAfterCommit
 {
     use Dispatchable;
 
+    /** @var array<string, mixed> */
+    public readonly array $payload;
+
     /**
-     * @param  array<string, mixed>  $payload  The provider's booking object as delivered
+     * @param  array<string, mixed>  $payload  Native events include the event type snapshot and labelled answers.
+     *                                         For Cal.com, this is the provider's booking object as delivered
      *                                         (Cal.com: the `payload` key). The row keeps only what
      *                                         every site needs; whatever a site hangs its own
      *                                         consequences on — `metadata` from the booking link,
@@ -30,6 +35,8 @@ class BookingMade implements ShouldDispatchAfterCommit
      */
     public function __construct(
         public readonly Booking $booking,
-        public readonly array $payload = [],
-    ) {}
+        array $payload = [],
+    ) {
+        $this->payload = $booking->isNative() ? TypeSnapshot::payload($booking) + $payload : $payload;
+    }
 }
