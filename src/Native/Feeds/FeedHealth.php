@@ -5,7 +5,10 @@ namespace Goldnead\StatamicBooking\Native\Feeds;
 use Carbon\CarbonImmutable;
 use DateTimeInterface;
 use Goldnead\StatamicBooking\Contracts\BlockingBusySource;
+use Goldnead\StatamicBooking\Contracts\HostBlockingBusySource;
+use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Models\Feed;
+use Goldnead\StatamicBooking\Models\Host;
 
 /**
  * An active calendar is unhealthy when it never loaded or its last successful
@@ -47,22 +50,57 @@ class FeedHealth
         return config('statamic-booking.native.feeds.when_unhealthy', 'block') !== 'ignore';
     }
 
-    /** Whether an unhealthy active calendar (a feed or the Google connection) currently keeps every slot closed. */
-    public static function anyBlocking(?CarbonImmutable $now = null): bool
+    /**
+     * Whether an unhealthy active calendar (a feed or an account's calendar) currently keeps every slot closed.
+     *
+     * @param  Host|null  $host  Only the calendars of this host count (null: every host's). A source that does not say whose
+     *                           calendar it reads counts for every host.
+     */
+    public static function anyBlocking(?CarbonImmutable $now = null, ?Host $host = null): bool
     {
         if (! self::blocks()) {
             return false;
         }
 
-        foreach (Feed::query()->where('active', true)->cursor() as $feed) {
+        $feeds = Feed::query()->where('active', true);
+        if ($host !== null) {
+            $feeds->forHost($host);
+        }
+        foreach ($feeds->cursor() as $feed) {
             if (self::reason($feed, $now) !== null) {
                 return true;
             }
         }
 
-        // The other sources (Google, a CalDAV source later) judge themselves.
+        // The other sources (Google, Microsoft, CalDAV) judge themselves.
         foreach (app()->tagged('statamic-booking.busy-sources') as $source) {
-            if ($source instanceof BlockingBusySource && $source->blocking($now)) {
+            if (! $source instanceof BlockingBusySource) {
+                continue;
+            }
+
+            $blocking = $host !== null && $source instanceof HostBlockingBusySource
+                ? $source->blockingForHost($host, $now)
+                : $source->blocking($now);
+            if ($blocking) {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /**
+     * Whether the sources of the hosts that decide a type's slots close them: its host, or for a collective type every
+     * required host (an optional one only falls out of a booking when it is busy). A calendar of another host does not count.
+     */
+    public static function blockingFor(EventType $type, ?CarbonImmutable $now = null): bool
+    {
+        $hosts = $type->isCollective()
+            ? $type->hosts()->get()->filter(fn (Host $host) => $host->isRequired())
+            : collect([$type->resolveHost()]);
+
+        foreach ($hosts as $host) {
+            if (self::anyBlocking($now, $host)) {
                 return true;
             }
         }

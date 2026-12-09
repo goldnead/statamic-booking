@@ -3,8 +3,7 @@
 namespace Goldnead\StatamicBooking\Native\Google;
 
 use Carbon\CarbonImmutable;
-use Goldnead\StatamicBooking\Contracts\BlockingBusySource;
-use Goldnead\StatamicBooking\Contracts\HostBusySource;
+use Goldnead\StatamicBooking\Contracts\HostBlockingBusySource;
 use Goldnead\StatamicBooking\Contracts\RefreshesBusySource;
 use Goldnead\StatamicBooking\Models\GoogleCalendarEntry;
 use Goldnead\StatamicBooking\Models\Host;
@@ -18,7 +17,7 @@ use Throwable;
  * the calendar feeds. It reads the copy `GoogleSync` keeps in the database (a slot query must not
  * wait for Google) and applies the same health rule as the feeds.
  */
-class GoogleBusySource implements BlockingBusySource, HostBusySource, RefreshesBusySource
+class GoogleBusySource implements HostBlockingBusySource, RefreshesBusySource
 {
     public function busy(CarbonImmutable $from, CarbonImmutable $to): array
     {
@@ -87,5 +86,10 @@ class GoogleBusySource implements BlockingBusySource, HostBusySource, RefreshesB
     public function blocking(?CarbonImmutable $now = null): bool
     {
         return GoogleHealth::blocking($now);
+    }
+
+    public function blockingForHost(Host $host, ?CarbonImmutable $now = null): bool
+    {
+        return GoogleHealth::blocking($now, $host);
     }
 }

@@ -25,46 +25,53 @@ class MicrosoftAlert
 
     public function __construct(private readonly BookingMailer $mailer) {}
 
+    /** Each host is told about its own accounts, at its own address, and once: one host's problem is not another's. */
     public function check(?CarbonImmutable $now = null): void
     {
         $now ??= CarbonImmutable::now();
-        $problems = MicrosoftHealth::problems($now);
 
-        if ($problems === []) {
-            Cache::forget(self::KEY);
+        foreach (Host::query()->orderBy('id')->get() as $host) {
+            $key = self::KEY.'.'.$host->id;
+            $problems = MicrosoftHealth::problems($now, $host);
 
-            return;
-        }
+            if ($problems === []) {
+                Cache::forget($key);
 
-        // The `ignore` policy keeps offering slots, so nothing is closed and nobody needs to hear of it.
-        if (! FeedHealth::blocks() || Cache::has(self::KEY)) {
-            return;
-        }
-
-        Cache::lock(self::KEY.'-notify', 60)->get(function () use ($problems, $now): void {
-            if (! Cache::has(self::KEY) && $this->notify($problems, $now)) {
-                Cache::forever(self::KEY, $now->toIso8601String());
+                continue;
             }
-        });
+
+            // The `ignore` policy keeps offering slots, so nothing is closed and nobody needs to hear of it.
+            if (! FeedHealth::blocks() || Cache::has($key)) {
+                continue;
+            }
+
+            Cache::lock($key.'-notify', 60)->get(function () use ($key, $problems, $now, $host): void {
+                if (! Cache::has($key) && $this->notify($host, $problems, $now)) {
+                    Cache::forever($key, $now->toIso8601String());
+                }
+            });
+        }
     }
 
     /** @param  list<array{entry: MicrosoftCalendarEntry, reason: string}>  $problems */
-    private function notify(array $problems, CarbonImmutable $now): bool
+    private function notify(Host $host, array $problems, CarbonImmutable $now): bool
     {
-        $recipient = trim((string) config('statamic-booking.native.host_email'));
+        $recipient = $host->notificationEmail();
 
-        if ($recipient === '') {
-            Log::error('statamic-booking: native.host_email is empty, the host was not told that Microsoft 365 / Outlook blocks online booking.');
+        if ($recipient === null) {
+            Log::error('statamic-booking: the host has no email address and native.host_email is empty, the host was not told that Microsoft 365 / Outlook blocks online booking.', [
+                'host_id' => $host->id,
+            ]);
 
             return false;
         }
 
-        $since = MicrosoftHealth::since($now);
-        $timezone = Host::siteTimezone();
+        $since = MicrosoftHealth::since($now, $host);
+        $timezone = $host->scheduleRow()->timezone;
 
         try {
             return $this->mailer->queueForHost($recipient, new FeedBlockedMail(
-                'Microsoft 365 / Outlook',
+                'Microsoft 365 / Outlook'.(Host::query()->count() > 1 ? ' ('.$host->name.')' : ''),
                 $since?->setTimezone($timezone)->format('Y-m-d H:i T'),
                 in_array(MicrosoftHealth::REAUTH, array_column($problems, 'reason'), true)
                     ? __('statamic-booking::cp.microsoft_reauth_hint')

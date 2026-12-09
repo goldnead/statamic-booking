@@ -54,19 +54,22 @@ class FeedAlert
 
     private function notify(Feed $feed, CarbonImmutable $now): bool
     {
-        $recipient = trim((string) config('statamic-booking.native.host_email'));
+        // The host the feed belongs to is told, at its own address (the default host's is `native.host_email`).
+        $host = $feed->host ?? Host::default();
+        $recipient = $host->notificationEmail();
 
-        if ($recipient === '') {
+        if ($recipient === null) {
             // Never marked as told: once the address is set, the next run sends the mail.
-            Log::error('statamic-booking: native.host_email is empty, the host was not told that a calendar blocks online booking.', [
+            Log::error('statamic-booking: the host has no email address and native.host_email is empty, the host was not told that a calendar blocks online booking.', [
                 'feed_id' => $feed->id,
+                'host_id' => $host->id,
             ]);
 
             return false;
         }
 
         $since = FeedHealth::since($feed, $now);
-        $timezone = Host::siteTimezone();
+        $timezone = $host->scheduleRow()->timezone;
 
         try {
             return $this->mailer->queueForHost($recipient, new FeedBlockedMail(

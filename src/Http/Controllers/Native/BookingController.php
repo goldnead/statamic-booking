@@ -63,7 +63,7 @@ class BookingController
             'duration' => $event->duration_minutes,
             'slots' => $slots,
             // Closed because a calendar feed does not load, not because nothing is free.
-            'unavailable' => $slots === [] && FeedHealth::anyBlocking(),
+            'unavailable' => $slots === [] && FeedHealth::blockingFor($event),
         ])->header('Vary', 'Accept');
     }
 
@@ -88,7 +88,7 @@ class BookingController
             'timezone' => $timezone,
             'month' => $month,
             'days' => (object) $days,
-            'unavailable' => $days === [] && FeedHealth::anyBlocking(),
+            'unavailable' => $days === [] && FeedHealth::blockingFor($event),
         ])->header('Vary', 'Accept');
     }
 
@@ -140,7 +140,7 @@ class BookingController
         } catch (SingleLinkUnavailableException $e) {
             return $this->gone($request, $e);
         } catch (SlotTakenException) {
-            $key = FeedHealth::anyBlocking() ? 'picker_unavailable' : 'slot_taken';
+            $key = FeedHealth::blockingFor($event) ? 'picker_unavailable' : 'slot_taken';
             if ($once !== null && ! $request->expectsJson()) {
                 return $back()->withErrors(['start' => __('statamic-booking::native.'.$key)])->withInput();
             }
@@ -285,7 +285,7 @@ class BookingController
         try {
             $result = $this->bookings->reschedule($booking, $this->start($request));
         } catch (SlotTakenException) {
-            return $this->conflict($request, FeedHealth::anyBlocking() ? 'picker_unavailable' : 'slot_taken', $token);
+            return $this->conflict($request, $booking->eventType !== null && FeedHealth::blockingFor($booking->eventType) ? 'picker_unavailable' : 'slot_taken', $token);
         } catch (CancelNotAllowedException) {
             $booking->refresh();
             $key = 'closed';

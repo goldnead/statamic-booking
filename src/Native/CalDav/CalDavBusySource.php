@@ -3,8 +3,7 @@
 namespace Goldnead\StatamicBooking\Native\CalDav;
 
 use Carbon\CarbonImmutable;
-use Goldnead\StatamicBooking\Contracts\BlockingBusySource;
-use Goldnead\StatamicBooking\Contracts\HostBusySource;
+use Goldnead\StatamicBooking\Contracts\HostBlockingBusySource;
 use Goldnead\StatamicBooking\Contracts\RefreshesBusySource;
 use Goldnead\StatamicBooking\Models\CalDavCalendarEntry;
 use Goldnead\StatamicBooking\Models\Host;
@@ -18,7 +17,7 @@ use Throwable;
  * feeds. It reads the copy `CalDavSync` keeps in the database (a slot query must not wait for the server)
  * and applies the same health rule as the feeds.
  */
-class CalDavBusySource implements BlockingBusySource, HostBusySource, RefreshesBusySource
+class CalDavBusySource implements HostBlockingBusySource, RefreshesBusySource
 {
     public function busy(CarbonImmutable $from, CarbonImmutable $to): array
     {
@@ -87,5 +86,10 @@ class CalDavBusySource implements BlockingBusySource, HostBusySource, RefreshesB
     public function blocking(?CarbonImmutable $now = null): bool
     {
         return CalDavHealth::blocking($now);
+    }
+
+    public function blockingForHost(Host $host, ?CarbonImmutable $now = null): bool
+    {
+        return CalDavHealth::blocking($now, $host);
     }
 }

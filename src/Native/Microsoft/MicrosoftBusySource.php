@@ -3,8 +3,7 @@
 namespace Goldnead\StatamicBooking\Native\Microsoft;
 
 use Carbon\CarbonImmutable;
-use Goldnead\StatamicBooking\Contracts\BlockingBusySource;
-use Goldnead\StatamicBooking\Contracts\HostBusySource;
+use Goldnead\StatamicBooking\Contracts\HostBlockingBusySource;
 use Goldnead\StatamicBooking\Contracts\RefreshesBusySource;
 use Goldnead\StatamicBooking\Models\Host;
 use Goldnead\StatamicBooking\Models\MicrosoftCalendarEntry;
@@ -18,7 +17,7 @@ use Throwable;
  * the calendar feeds. It reads the copy `MicrosoftSync` keeps in the database (a slot query must not
  * wait for Microsoft) and applies the same health rule as the feeds.
  */
-class MicrosoftBusySource implements BlockingBusySource, HostBusySource, RefreshesBusySource
+class MicrosoftBusySource implements HostBlockingBusySource, RefreshesBusySource
 {
     public function busy(CarbonImmutable $from, CarbonImmutable $to): array
     {
@@ -87,5 +86,10 @@ class MicrosoftBusySource implements BlockingBusySource, HostBusySource, Refresh
     public function blocking(?CarbonImmutable $now = null): bool
     {
         return MicrosoftHealth::blocking($now);
+    }
+
+    public function blockingForHost(Host $host, ?CarbonImmutable $now = null): bool
+    {
+        return MicrosoftHealth::blocking($now, $host);
     }
 }

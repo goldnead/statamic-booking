@@ -5,6 +5,7 @@ namespace Goldnead\StatamicBooking\Native\Google;
 use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Models\GoogleCalendarEntry;
 use Goldnead\StatamicBooking\Models\GoogleConnection;
+use Goldnead\StatamicBooking\Models\Host;
 use Goldnead\StatamicBooking\Native\Feeds\FeedHealth;
 
 /**
@@ -44,12 +45,15 @@ class GoogleHealth
         return ($now ?? CarbonImmutable::now()) >= $entry->fetched_at->addMinutes(self::maxAgeMinutes()) ? self::STALE : null;
     }
 
-    /** @return list<array{entry: GoogleCalendarEntry, reason: string}> */
-    public static function problems(?CarbonImmutable $now = null): array
+    /**
+     * @param  Host|null  $host  Only the calendars of this host's accounts (null: every host's).
+     * @return list<array{entry: GoogleCalendarEntry, reason: string}>
+     */
+    public static function problems(?CarbonImmutable $now = null, ?Host $host = null): array
     {
         $problems = [];
 
-        foreach (GoogleCalendarEntry::reading() as $entry) {
+        foreach (GoogleCalendarEntry::reading($host) as $entry) {
             if (($reason = self::reason($entry, $now)) !== null) {
                 $problems[] = ['entry' => $entry, 'reason' => $reason];
             }
@@ -59,11 +63,11 @@ class GoogleHealth
     }
 
     /** The moment the first of the unhealthy calendars became unhealthy, or null while all are healthy. */
-    public static function since(?CarbonImmutable $now = null): ?CarbonImmutable
+    public static function since(?CarbonImmutable $now = null, ?Host $host = null): ?CarbonImmutable
     {
         $moments = [];
 
-        foreach (self::problems($now) as ['entry' => $entry, 'reason' => $reason]) {
+        foreach (self::problems($now, $host) as ['entry' => $entry, 'reason' => $reason]) {
             $moment = match ($reason) {
                 self::NEVER_FETCHED => $entry->account->connected_at ?? $entry->updated_at,
                 self::STALE => $entry->fetched_at?->addMinutes(self::maxAgeMinutes()),
@@ -79,9 +83,9 @@ class GoogleHealth
     }
 
     /** Whether an unhealthy calendar currently keeps every slot closed. */
-    public static function blocking(?CarbonImmutable $now = null): bool
+    public static function blocking(?CarbonImmutable $now = null, ?Host $host = null): bool
     {
-        return FeedHealth::blocks() && self::problems($now) !== [];
+        return FeedHealth::blocks() && self::problems($now, $host) !== [];
     }
 
     private static function maxAgeMinutes(): int

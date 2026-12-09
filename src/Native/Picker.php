@@ -46,7 +46,7 @@ class Picker
             }
         }
 
-        $unavailable = $slots === [] && FeedHealth::anyBlocking();
+        $unavailable = $slots === [] && FeedHealth::blockingFor($selection);
 
         return compact('event', 'selection', 'days', 'locale', 'language', 'timezone', 'today', 'first', 'last', 'limit', 'slots', 'unavailable') + [
             'css' => PickerAssetController::url('picker.css'),
@@ -104,7 +104,7 @@ class Picker
         ) + [
             'css' => PickerAssetController::url('calendar.css'),
             'js' => PickerAssetController::url('calendar.js'),
-            'unavailable' => $slots === [] && FeedHealth::anyBlocking(),
+            'unavailable' => $slots === [] && FeedHealth::blockingFor($selection),
         ];
     }
 

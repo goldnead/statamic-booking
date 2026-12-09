@@ -61,6 +61,19 @@ class Host extends Model
         ]);
     }
 
+    /**
+     * Where this host is told about its own bookings and calendars. The default host keeps using `native.host_email`
+     * as before; another host uses their own address and falls back to it.
+     */
+    public function notificationEmail(?int $defaultId = null): ?string
+    {
+        $configured = (string) self::configuredEmail();
+        $own = trim((string) $this->email);
+        $email = $this->id === ($defaultId ?? self::default()->id) ? ($configured !== '' ? $configured : $own) : ($own !== '' ? $own : $configured);
+
+        return $email === '' ? null : $email;
+    }
+
     public static function configuredEmail(): ?string
     {
         $email = trim((string) config('statamic-booking.native.host_email'));

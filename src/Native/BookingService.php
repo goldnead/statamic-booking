@@ -839,13 +839,11 @@ class BookingService
             $hosts = Host::query()->whereKey($booking->host_id)->get();
         }
 
-        $configured = trim((string) config('statamic-booking.native.host_email'));
         $defaultId = Host::default()->id;
         $emails = [];
         foreach ($hosts->sortBy(fn (Host $host) => $host->id === $booking->host_id ? 0 : 1) as $host) {
-            $own = trim((string) $host->email);
-            $email = $host->id === $defaultId ? ($configured !== '' ? $configured : $own) : ($own !== '' ? $own : $configured);
-            if ($email !== '') {
+            $email = $host->notificationEmail($defaultId);
+            if ($email !== null) {
                 $emails[mb_strtolower($email)] = $email;
             }
         }

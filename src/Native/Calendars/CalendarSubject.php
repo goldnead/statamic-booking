@@ -207,7 +207,7 @@ final class CalendarSubject
 
     private static function forSession(string $key, ?GroupSession $session): self
     {
-        return new self($key, self::SESSION, $session?->host ?? Host::default(), null, $session, $session !== null, hostKnown: $session?->host !== null);
+        return new self($key, self::SESSION, $session === null ? Host::default() : $session->host, null, $session, $session !== null, hostKnown: $session !== null);
     }
 
     private static function hostOf(Booking $booking): Host
