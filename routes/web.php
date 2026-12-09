@@ -44,6 +44,7 @@ Route::prefix('/!/statamic-booking/native')
     ->controller(BookingController::class)
     ->group(function (): void {
         Route::get('{type}/slots', 'slots')->name('slots');
+        Route::get('{type}/days', 'days')->name('days');
         Route::post('{type}/book', 'book')->middleware('throttle:statamic-booking-book')->name('book');
         Route::get('booked', 'booked')->name('booked');
         Route::get('manage/{token}', 'manage')->where('token', '[A-Za-z0-9]{40}')->name('manage');
@@ -53,7 +54,7 @@ Route::prefix('/!/statamic-booking/native')
     });
 
 Route::get('/!/statamic-booking/native/assets/{file}', PickerAssetController::class)
-    ->whereIn('file', ['picker.js', 'picker.css'])
+    ->whereIn('file', ['picker.js', 'picker.css', 'calendar.js', 'calendar.css'])
     ->name('statamic-booking.native.assets');
 
 Route::middleware('throttle:statamic-booking')->group(function (): void {

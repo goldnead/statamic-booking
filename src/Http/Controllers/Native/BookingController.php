@@ -58,6 +58,28 @@ class BookingController
         ]);
     }
 
+    public function days(Request $request, string $type): JsonResponse
+    {
+        $request->headers->set('Accept', 'application/json');
+        $event = $this->activeType($type);
+        $month = $request->validate(['month' => ['required', 'date_format:Y-m']])['month'];
+        $timezone = Schedule::current()->timezone;
+        $first = CarbonImmutable::parse($month.'-01', $timezone);
+        $days = [];
+
+        foreach ($this->slots->slots($event, $first, $first->endOfMonth()) as $slot) {
+            $date = $slot['start']->setTimezone($timezone)->toDateString();
+            $days[$date] = ($days[$date] ?? 0) + 1;
+        }
+
+        return response()->json([
+            'timezone' => $timezone,
+            'month' => $month,
+            'days' => (object) $days,
+            'unavailable' => $days === [] && FeedHealth::anyBlocking(),
+        ]);
+    }
+
     public function book(Request $request, string $type): JsonResponse|RedirectResponse
     {
         $event = $this->activeType($type);

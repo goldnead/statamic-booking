@@ -88,4 +88,10 @@ return [
     'google_event_fallback' => 'Termin',
     'google_event_guest' => 'Gast: :name (:email)',
     'booking_limit' => 'Für diese E-Mail-Adresse ist gerade keine weitere Buchung möglich. Bitte melde dich direkt bei uns.',
+    'calendar_previous' => 'Vorheriger Monat',
+    'calendar_next' => 'Nächster Monat',
+    'calendar_no_times' => 'Keine freien Zeiten',
+    'calendar_one_time' => ':count freie Zeit',
+    'calendar_many_times' => ':count freie Zeiten',
+    'calendar_choose_day' => 'Wähle einen Tag mit freien Zeiten.',
 ];

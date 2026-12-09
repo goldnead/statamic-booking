@@ -1,0 +1,223 @@
+const iso = date => date.toISOString().slice(0, 10);
+const shift = (date, days) => new Date(+date + days * 86400000);
+const monthDate = (month, step = 0) => {
+	const date = new Date(month + '-01');
+	date.setUTCMonth(date.getUTCMonth() + step);
+	return date;
+};
+function dateIn(timeZone) {
+	const format = new Intl.DateTimeFormat('sv-SE', {
+		timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+	});
+	return value => format.format(new Date(value));
+}
+const element = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
+
+for (const calendar of document.querySelectorAll('[data-booking-calendar]')) {
+	const data = calendar.dataset;
+	const find = selector => calendar.querySelector(selector);
+	const form = find('form'), grid = find('tbody');
+	const list = find('[data-slot-list]');
+	const status = find('[data-status]');
+	const submit = find('[type=submit]');
+	const errors = form.querySelectorAll('[data-field-error]');
+	const zone = Intl.DateTimeFormat().resolvedOptions().timeZone || form.elements.timezone.value;
+	const format = (options, timeZone = 'UTC') => new Intl.DateTimeFormat(calendar.lang, { ...options, timeZone }).format;
+	const dateLabel = format({ dateStyle: 'full' });
+	const monthLabel = format({ month: 'long', year: 'numeric' });
+	const time = format({ timeStyle: 'short' }, zone);
+	const datedTime = format({ dateStyle: 'medium', timeStyle: 'short' }, zone);
+	let { month, selected } = data;
+	let unavailable, groups, busy, booked;
+
+	function link(target, day) {
+		const url = new URL(location.href);
+		url.searchParams.set('booking_month', target);
+		url.searchParams.delete('booking_day');
+		if (day) url.searchParams.set('booking_day', day);
+		url.hash = calendar.id;
+		return url;
+	}
+	const inRange = target => target >= data.today.slice(0, 7) && target <= data.limit;
+	function navigation() {
+		for (const control of find('nav').children) {
+			const target = iso(monthDate(month, +control.dataset.step)).slice(0, 7);
+			control.dataset.target = target;
+			if (inRange(target)) control.href = link(target);
+			else control.removeAttribute('href');
+			control.ariaDisabled = String(!control.href);
+		}
+	}
+	const days = () => [...grid.querySelectorAll('[data-day]')];
+	function rove(day, focus = false) {
+		for (const cell of days()) cell.tabIndex = cell === day ? 0 : -1;
+		if (focus) day?.focus();
+	}
+	function selection() {
+		for (const day of days()) day.parentElement.ariaSelected = String(day.dataset.day === selected);
+	}
+	const guestDate = dateIn(zone);
+	const labelTime = start => (guestDate(start) === selected ? time : datedTime)(new Date(start));
+	function times() {
+		const starts = groups.get(selected);
+		if (!starts) return list.replaceChildren(element('p', unavailable ? data.unavailable : groups.size ? data.chooseDay : data.empty));
+		const fieldset = element('fieldset');
+		fieldset.append(element('legend', dateLabel(new Date(selected))));
+		for (const start of starts) {
+			const label = find('[data-time]').content.firstElementChild.cloneNode(true);
+			label.firstElementChild.value = start;
+			label.append(labelTime(start));
+			fieldset.append(label);
+		}
+		list.replaceChildren(fieldset);
+	}
+	function bounds(target) {
+		const first = monthDate(target);
+		const last = shift(monthDate(target, 1), -1);
+		return [shift(first, -((first.getUTCDay() - data.weekStart + 7) % 7)),
+			shift(last, (+data.weekStart + 13 - last.getUTCDay()) % 7)];
+	}
+	function render(first, last) {
+		find('caption').textContent = monthLabel(monthDate(month));
+		grid.replaceChildren();
+		for (let week = first; week <= last; week = shift(week, 7)) {
+			const row = grid.insertRow();
+			for (let column = 0; column < 7; column++) {
+				const date = shift(week, column);
+				const key = iso(date);
+				const cell = row.insertCell();
+				if (!key.startsWith(month)) continue;
+				const count = groups.get(key)?.length || 0;
+				const day = element(count ? 'a' : 'span', date.getUTCDate());
+				day.dataset.day = key;
+				if (count) {
+					day.href = link(month, key);
+					day.append(element('small', count));
+				} else {
+					day.role = 'link';
+					day.ariaDisabled = 'true';
+				}
+				if (key === data.today) day.ariaCurrent = 'date';
+				const label = count === 1 ? data.oneTime : count ? data.manyTimes : data.noTimes;
+				day.ariaLabel = dateLabel(date) + ', ' + label.replace(':count', count);
+				cell.append(day);
+			}
+		}
+	}
+	function controls(working) {
+		busy = working;
+		submit.disabled = busy || booked || !list.querySelector('input');
+	}
+	async function load(target, day, focus, message = '') {
+		const [first, last] = bounds(target);
+		controls(true);
+		status.textContent = message || data.loading;
+		try {
+			const redraw = !groups || month !== target || message;
+			if (redraw) {
+				const response = await fetch(`${data.slots}?from=${iso(first)}&to=${iso(last)}`, { cache: 'no-store' });
+				if (!response.ok) throw Error();
+				const { timezone, slots, unavailable: blocked } = await response.json();
+				const scheduleDay = dateIn(timezone);
+				groups = new Map();
+				for (const { start } of slots) {
+					const key = scheduleDay(start);
+					if (!key.startsWith(target)) continue;
+					groups.set(key, [...(groups.get(key) || []), start]);
+				}
+				unavailable = blocked;
+			}
+			month = target;
+			selected = groups.has(day) ? day : '';
+			if (!day && month === data.today.slice(0, 7)) selected = groups.keys().next().value || '';
+			if (redraw) render(first, last);
+			selection();
+			navigation();
+			times();
+			rove(days().find(cell => cell.dataset.day === (focus || selected)) || days()[0], !!focus);
+			history.replaceState(history.state, '', link(month, selected));
+			status.textContent = message || (unavailable ? data.unavailable : '');
+		} catch {
+			status.textContent = data.error;
+		} finally {
+			controls(false);
+		}
+	}
+
+	for (const input of list.querySelectorAll('input')) input.nextSibling.textContent = labelTime(input.value);
+	form.elements.timezone.value = zone;
+	find('[data-zone]').textContent = zone;
+	navigation();
+	rove(days().find(day => day.dataset.day === selected) || days()[0]);
+
+	calendar.addEventListener('click', event => {
+		const anchor = event.target.closest('a[data-day], a[data-step]');
+		if (!anchor || event.ctrlKey || event.metaKey || event.shiftKey) return;
+		event.preventDefault();
+		if (busy || booked || !anchor.href) return;
+		load(anchor.dataset.target || month, anchor.dataset.day, anchor.dataset.day);
+	});
+	grid.addEventListener('keydown', event => {
+		const cell = event.target;
+		if (!cell.dataset.day) return;
+		const cells = days();
+		const col = cell.parentElement.cellIndex;
+		const movement = { ArrowLeft: -1, ArrowRight: 1, ArrowUp: -7, ArrowDown: 7, Home: -col, End: 6 - col }[event.key];
+		if (movement !== undefined) {
+			event.preventDefault();
+			rove(cells[Math.max(0, Math.min(cells.length - 1, cells.indexOf(cell) + movement))], true);
+		}
+		if (['PageUp', 'PageDown'].includes(event.key)) {
+			event.preventDefault();
+			const next = monthDate(month, event.key === 'PageUp' ? -1 : 1);
+			const target = iso(next).slice(0, 7);
+			const day = Math.min(+cell.dataset.day.slice(8), shift(monthDate(target, 1), -1).getUTCDate());
+			if (!busy && !booked && inRange(target)) load(target, null, iso(shift(next, day - 1)));
+		}
+	});
+
+	form.addEventListener('submit', async event => {
+		event.preventDefault();
+		if (submit.disabled) return;
+		const body = { answers: {} };
+		for (const [key, value] of new FormData(form)) {
+			if (key.startsWith('answers[')) body.answers[key.slice(8, -1)] = value;
+			else body[key] = value;
+		}
+		controls(true);
+		for (const error of errors) error.hidden = true;
+		for (const field of form.querySelectorAll('[aria-invalid]')) field.ariaInvalid = null;
+		status.textContent = data.loading;
+		try {
+			const response = await fetch(form.action, {
+				method: 'POST', headers: { Accept: 'application/json', 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+			});
+			const result = await response.json();
+			if (response.status === 409) {
+				await load(month, selected, null, result.message || data.conflict);
+			} else if (response.status === 422) {
+				for (const error of errors) {
+					const message = result.errors?.[error.dataset.fieldError]?.[0];
+					if (!message) continue;
+					error.textContent = message;
+					error.hidden = false;
+					form.querySelector('[aria-describedby="' + error.id + '"]')?.setAttribute('aria-invalid', 'true');
+				}
+				status.textContent = data.validation;
+				form.querySelector('[aria-invalid]')?.focus();
+			} else if (!response.ok) {
+				status.textContent = result.message || data.error;
+			} else if (result.checkout_url || result.manage_url) {
+				location.assign(result.checkout_url || result.manage_url);
+			} else {
+				status.textContent = data.checkEmail;
+				booked = true;
+				for (const field of form.elements) field.disabled = true;
+			}
+		} catch {
+			status.textContent = data.error;
+		} finally {
+			controls(false);
+		}
+	});
+}

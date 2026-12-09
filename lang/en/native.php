@@ -88,4 +88,10 @@ return [
     'google_event_fallback' => 'Appointment',
     'google_event_guest' => 'Guest: :name (:email)',
     'booking_limit' => 'No further booking is possible for this email address right now. Please get in touch directly.',
+    'calendar_previous' => 'Previous month',
+    'calendar_next' => 'Next month',
+    'calendar_no_times' => 'No available times',
+    'calendar_one_time' => ':count available time',
+    'calendar_many_times' => ':count available times',
+    'calendar_choose_day' => 'Choose a day with available times.',
 ];
