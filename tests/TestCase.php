@@ -34,7 +34,7 @@ abstract class TestCase extends AddonTestCase
         parent::defineEnvironment($app);
 
         $app['config']->set('database.default', 'testing');
-        $app['config']->set('database.connections.testing', $this->testingConnection());
+        $app['config']->set('database.connections.testing', $this->databaseConnectionConfig());
         $app['config']->set('statamic.system.multisite', false);
     }
 
@@ -116,7 +116,7 @@ abstract class TestCase extends AddonTestCase
      *
      * @return array<string, mixed>
      */
-    protected function testing_connection(): array
+    protected function databaseConnectionConfig(): array
     {
         if (env('DB_DRIVER', 'sqlite') !== 'mysql') {
             return [
