@@ -26,6 +26,7 @@ use Goldnead\StatamicBooking\Native\Calendars\TargetCalendar;
 use Goldnead\StatamicBooking\Native\Feeds\HostResolver;
 use Goldnead\StatamicBooking\Native\Google\GoogleClient;
 use Goldnead\StatamicBooking\Native\Google\GoogleEventSync;
+use Goldnead\StatamicBooking\Native\Google\GoogleWriter;
 use Goldnead\StatamicBooking\Native\Google\SyncGoogleEvent;
 use Goldnead\StatamicBooking\Native\Microsoft\MicrosoftClient;
 use Goldnead\StatamicBooking\Native\Microsoft\SyncMicrosoftEvent;
@@ -815,6 +816,29 @@ class CalendarSubjectsTest extends TestCase
     }
 
     #[Test]
+    public function only_standing_guests_let_an_old_session_through_the_safety_belt(): void
+    {
+        $session = GroupSession::create(['event_type_id' => $this->group->id, 'host_id' => $this->anna->id, 'starts_at' => CarbonImmutable::parse('2026-12-08T09:00:00Z'), 'capacity' => 3]);
+        $guest = fn (string $id, string $status) => Booking::create([
+            'endpoint' => 'native:chorprobe', 'external_id' => $id, 'event_type_id' => $this->group->id, 'host_id' => $this->anna->id, 'session_id' => $session->id,
+            'scheduled_at' => CarbonImmutable::parse('2026-12-08T09:00:00Z'), 'duration_minutes' => 60, 'name' => 'Gast', 'email' => $id.'@example.com',
+            'status' => $status, 'cancelled_at' => $status === Booking::STATUS_CANCELLED ? now() : null,
+        ]);
+        $guest('b0000000-0000-4000-8000-000000000001', Booking::STATUS_BOOKED);
+        $this->travel(5)->minutes();
+        $connected = CarbonImmutable::now();
+        $this->travel(5)->minutes();
+        $subject = fn () => CalendarSubject::resolve(CalendarSubject::sessionKey($session->id));
+
+        $guest('b0000000-0000-4000-8000-000000000002', Booking::STATUS_CANCELLED);
+        $this->assertTrue(CalendarCatchUp::holdsBack($subject(), $connected, false), 'a new guest who has already cancelled is no reason to write the old session');
+
+        $guest('b0000000-0000-4000-8000-000000000003', Booking::STATUS_BOOKED);
+        $this->assertFalse(CalendarCatchUp::holdsBack($subject(), $connected, false), 'a new guest who stands is');
+        $this->assertFalse(CalendarCatchUp::holdsBack($subject(), $connected, true), 'an event that is there keeps following the session');
+    }
+
+    #[Test]
     public function the_catch_up_scope_also_holds_back_the_events_of_the_previous_provider(): void
     {
         // Anna's bookings are in her CalDAV calendar; she then connects Google and makes it her target.
@@ -829,6 +853,9 @@ class CalendarSubjectsTest extends TestCase
         $dav->update(['is_target' => false]);
         $this->google($this->anna, 'anna-google');
 
+        // An old event of a booking that is gone: nothing to write, and not something that waits for the host either.
+        CalDavEvent::create(['booking_external_id' => 'gone-key', 'caldav_id' => $dav->caldav_id, 'calendar_url' => $dav->url, 'uid' => 'gone', 'href' => $dav->url.'gone.ics', 'etag' => '"1"', 'state_hash' => 'x']);
+
         $keys = function (?\Closure $scope): array {
             $dispatched = [];
             CalendarCatchUp::run('google', $this->anna, collect(), fn () => false, function (string $key) use (&$dispatched): void {
@@ -840,9 +867,13 @@ class CalendarSubjectsTest extends TestCase
         };
 
         $this->assertSame([$new->external_id], $keys(CalendarCatchUp::since($connected)), 'the booking from before the connection waits, also the one that is still in the old provider');
-        $everything = [$old->external_id, $new->external_id];
+        $everything = [$old->external_id, $new->external_id, 'gone-key'];
         sort($everything);
-        $this->assertSame($everything, $keys(null), 'without a marker both move on');
+        $this->assertSame($everything, $keys(null), 'without a marker everything moves on');
+
+        $google = GoogleCalendarEntry::query()->firstOrFail();
+        $google->account->forceFill(['catch_up_since' => $connected])->save();
+        $this->assertSame(1, CalendarCatchUp::waiting(app(GoogleWriter::class), [$google->load('account')]), 'only the old booking waits for the host');
     }
 
     /** Ben's pruned booking comes back as a cancelled one that now belongs to Anna: the host changed, the event is still in Ben's account. */
@@ -867,6 +898,20 @@ class CalendarSubjectsTest extends TestCase
 
         $this->assertSame('an old problem of Anna', $anna->fresh()->write_error, 'Anna\'s account only is the target now, it did not fail');
         $this->assertNotNull($ben->fresh()->write_error, 'the account that holds the event and could not give it up is told');
+    }
+
+    #[Test]
+    public function an_old_google_mapping_without_an_account_is_taken_out_of_and_blamed_on_the_same_account(): void
+    {
+        [$anna, $ben, $key] = $this->bensEventWithAGoneBooking('google');
+        GoogleEvent::query()->update(['google_id' => null]);
+        $this->handedToAnnaAndCancelled($key);
+        $this->refuseDelete = true;
+
+        $this->runJob('google', $key);
+
+        $this->assertNotSame('an old problem of Anna', $anna->fresh()->write_error, 'the delete went out through the current target, so that account carries the error');
+        $this->assertNull($ben->fresh()->write_error);
     }
 
     #[Test]

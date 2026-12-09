@@ -95,8 +95,8 @@ class SyncCalDavEvent implements ShouldQueue
     private function account(): ?CalDavConnection
     {
         $holder = CalDavEvent::query()->where('booking_external_id', $this->externalId)->value('caldav_id');
-        if ($holder !== null) {
-            return CalDavConnection::query()->find($holder);
+        if ($holder !== null && ($account = CalDavConnection::query()->find($holder)) !== null) {
+            return $account;
         }
 
         $subject = CalendarSubject::resolve($this->externalId);

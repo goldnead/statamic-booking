@@ -91,8 +91,8 @@ class SyncMicrosoftEvent implements ShouldQueue
     private function account(): ?MicrosoftConnection
     {
         $holder = MicrosoftEvent::query()->where('booking_external_id', $this->externalId)->value('microsoft_id');
-        if ($holder !== null) {
-            return MicrosoftConnection::query()->find($holder);
+        if ($holder !== null && ($account = MicrosoftConnection::query()->find($holder)) !== null) {
+            return $account;
         }
 
         $subject = CalendarSubject::resolve($this->externalId);

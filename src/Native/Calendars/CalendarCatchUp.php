@@ -106,16 +106,18 @@ final class CalendarCatchUp
 
     /**
      * Whether the scope lets the event of a key through: a booking (or a participant of a collective one) passes when the
-     * scope accepts its row, a group session when it accepts one of its guests. A key without a booking behind it is not
-     * held back (there is nothing to write, only an old event to take out).
+     * scope accepts its row, a group session when it accepts one of the guests that still stand (a guest who cancelled
+     * does not put the session into the calendar). A key with nothing behind it passes nothing: there is no booking to write.
      *
      * @param  Closure(Builder<Booking>): mixed  $scope
      */
     private static function inScope(CalendarSubject $subject, Closure $scope): bool
     {
-        $ids = $subject->booking !== null ? [$subject->booking->id] : ($subject->session?->bookings()->pluck('id')->all() ?? []);
+        $ids = $subject->booking !== null ? [$subject->booking->id] : ($subject->session?->bookings()
+            ->whereIn('status', [Booking::STATUS_BOOKED, Booking::STATUS_RESCHEDULED, Booking::STATUS_REQUESTED])->whereNull('cancelled_at')
+            ->pluck('id')->all() ?? []);
         if ($ids === []) {
-            return true;
+            return false;
         }
 
         $query = Booking::query()->whereKey($ids);

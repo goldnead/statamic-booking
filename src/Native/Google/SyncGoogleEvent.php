@@ -97,14 +97,16 @@ class SyncGoogleEvent implements ShouldQueue
     private function account(): ?GoogleConnection
     {
         $mapping = GoogleEvent::query()->where('booking_external_id', $this->externalId)->first();
-        if ($mapping !== null) {
-            // Old mappings without an account id belong to the connection that was the only one.
-            return $mapping->google_id === null ? GoogleConnection::accounts()->first() : GoogleConnection::query()->find($mapping->google_id);
+        if ($mapping?->google_id !== null && ($holder = GoogleConnection::query()->find($mapping->google_id)) !== null) {
+            return $holder;
         }
 
         $subject = CalendarSubject::resolve($this->externalId);
+        $target = $subject->hostKnown ? GoogleCalendarEntry::target($subject->host)?->account : null;
 
-        return $subject->hostKnown ? GoogleCalendarEntry::target($subject->host)?->account : null;
+        // An old mapping without an account id belongs to the account the sync takes it from: the host's target
+        // ({@see GoogleEventSync::remove()}), and for a key without a host the connection that was the only one.
+        return $mapping !== null && $mapping->google_id === null ? $target ?? GoogleConnection::accounts()->first() : $target;
     }
 
     private function record(string $message): void
