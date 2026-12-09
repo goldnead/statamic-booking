@@ -834,8 +834,11 @@ class MicrosoftCalendarTest extends TestCase
 
     public function test_connecting_and_resyncing_work_before_the_catch_up_column_is_migrated(): void
     {
-        $this->signIn('manage booking setup');
+        // The DDL first: on MySQL it commits, the next test starts from a fresh schema again.
         Schema::table((new MicrosoftConnection)->getTable(), fn (Blueprint $table) => $table->dropColumn('catch_up_since'));
+        $this->restartTransaction();
+        $this->schemaWasChanged();
+        $this->signIn('manage booking setup');
         Http::fake([
             self::TOKEN => Http::response(['access_token' => 'personal', 'refresh_token' => 'refresh-1', 'scope' => MicrosoftClient::SCOPES]),
             self::API.'/me?*' => Http::response(['id' => 'identity-1', 'mail' => 'personal@outlook.com']),

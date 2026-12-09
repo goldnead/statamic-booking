@@ -1382,8 +1382,11 @@ class CalDavCalendarTest extends TestCase
 
     public function test_connecting_and_resyncing_work_before_the_catch_up_column_is_migrated(): void
     {
-        $this->signIn('manage booking setup');
+        // The DDL first: on MySQL it commits, the next test starts from a fresh schema again.
         Schema::table((new CalDavConnection)->getTable(), fn (Blueprint $table) => $table->dropColumn('catch_up_since'));
+        $this->restartTransaction();
+        $this->schemaWasChanged();
+        $this->signIn('manage booking setup');
         $this->server();
 
         $this->post('/cp/booking/caldav', [
