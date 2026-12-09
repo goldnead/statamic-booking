@@ -223,6 +223,7 @@ return [
     'group_no_durations' => 'A group appointment has one duration. Remove the duration options.',
     'account_host' => 'Host',
     'account_host_saved' => 'Host saved.',
+    'host_gone' => 'This host has been deleted in the meantime.',
     'confirm_booking' => 'Confirm',
     'confirm_booking_confirm' => 'Confirm this appointment and email the guest?',
     'reject_booking' => 'Decline',

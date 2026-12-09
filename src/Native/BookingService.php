@@ -696,6 +696,11 @@ class BookingService
                 $query->toBase()->update(['id' => DB::raw('id')]);
             }
             $locked = $query->lockForUpdate()->firstOrFail();
+            // Cancelled meanwhile by someone else (a double click): nothing is left to do, and nobody is told twice.
+            if ($locked->status !== GroupSession::STATUS_OPEN) {
+                return 0;
+            }
+
             $locked->update(['status' => GroupSession::STATUS_CANCELLED]);
 
             $now = CarbonImmutable::now();

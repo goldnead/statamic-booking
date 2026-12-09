@@ -223,6 +223,7 @@ return [
     'group_no_durations' => 'Ein Gruppentermin hat eine Dauer. Entferne die Dauer-Optionen.',
     'account_host' => 'Gastgeber',
     'account_host_saved' => 'Gastgeber gespeichert.',
+    'host_gone' => 'Dieser Gastgeber wurde inzwischen gelöscht.',
     'confirm_booking' => 'Bestätigen',
     'confirm_booking_confirm' => 'Diesen Termin bestätigen und den Gast per E-Mail informieren?',
     'reject_booking' => 'Ablehnen',

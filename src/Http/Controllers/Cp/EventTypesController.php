@@ -6,6 +6,7 @@ use Goldnead\StatamicBooking\Http\Controllers\Native\PickerAssetController;
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Models\Host;
+use Goldnead\StatamicBooking\Models\Schedule;
 use Goldnead\StatamicBooking\Native\Conference\Conference;
 use Goldnead\StatamicBooking\Support\Language;
 use Goldnead\StatamicBooking\Support\Setup;
@@ -159,7 +160,15 @@ class EventTypesController extends SetupListingController
             ])->validate();
         }
 
+        Schedule::ensureLockRow();
         DB::transaction(function () use ($record, $values, $participants): void {
+            // The lock deleting a host takes: a host cannot go between the check above and this save.
+            Schedule::lockCurrent();
+            $named = array_filter([$values['host_id'] ?? null, ...array_keys($participants)]);
+            if ($named !== [] && Host::query()->whereIn('id', array_unique($named))->count() !== count(array_unique($named))) {
+                throw ValidationException::withMessages(['host_id' => __('statamic-booking::cp.host_gone')]);
+            }
+
             $record->fill($values)->save();
             // Only a collective type has participants; any other kind drops the rows it may have kept.
             $record->hosts()->sync($participants);

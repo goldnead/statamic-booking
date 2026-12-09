@@ -6,9 +6,12 @@ use Goldnead\StatamicBooking\Models\CalDavConnection;
 use Goldnead\StatamicBooking\Models\GoogleConnection;
 use Goldnead\StatamicBooking\Models\Host;
 use Goldnead\StatamicBooking\Models\MicrosoftConnection;
+use Goldnead\StatamicBooking\Models\Schedule;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\Rule;
+use Illuminate\Validation\ValidationException;
 use Statamic\Http\Controllers\CP\CpController;
 
 /**
@@ -32,7 +35,18 @@ class AccountHostController extends CpController
             'host_id' => ['required', 'integer', Rule::exists((new Host)->getTable(), 'id')],
         ]);
 
-        self::MODELS[$provider]::query()->findOrFail($account)->forceFill(['host_id' => (int) $values['host_id']])->save();
+        $connection = self::MODELS[$provider]::query()->findOrFail($account);
+
+        Schedule::ensureLockRow();
+        DB::transaction(function () use ($connection, $values): void {
+            // The lock deleting a host takes, and the host is looked at again under it.
+            Schedule::lockCurrent();
+            if (! Host::query()->whereKey((int) $values['host_id'])->exists()) {
+                throw ValidationException::withMessages(['host_id' => __('statamic-booking::cp.host_gone')]);
+            }
+
+            $connection->forceFill(['host_id' => (int) $values['host_id']])->save();
+        });
 
         return back()->with('success', __('statamic-booking::cp.account_host_saved'));
     }
