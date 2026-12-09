@@ -1,7 +1,7 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
 import { Alert, Badge, Button, Card, Panel, PanelHeader, Skeleton, Stack, Text } from '@statamic/cms/ui';
-import { agendaKey, fetchJson, formatInstant, statusColor, statusKey } from './helpers';
+import { agendaKey, fetchJson, formatInstant, statusClasses, statusColor, statusKey, statusSymbol } from './helpers';
 
 const props = defineProps(['bookingId', 'bookingUrl', 'timezone', 'locale']);
 const emit = defineEmits(['close']);
@@ -54,7 +54,10 @@ function displayTime(instant, zone) {
                     <Skeleton class="h-24 w-full rounded-lg" />
                 </div>
                 <template v-else>
-                    <Badge pill :color="statusColor(detail.status)" :text="__(statusKey(detail.status))" />
+                    <Badge pill :color="statusColor(detail.status)" :class="statusClasses(detail.status)">
+                        <span aria-hidden="true">{{ statusSymbol(detail.status) }}</span>
+                        <span>{{ __(statusKey(detail.status)) }}</span>
+                    </Badge>
                     <dl class="my-4 space-y-3 break-words text-sm">
                         <div v-if="detail.email">
                             <dt class="font-medium">{{ __(agendaKey('email')) }}</dt>

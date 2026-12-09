@@ -5,7 +5,7 @@ import { Alert, Badge, Button, ButtonGroup, Card, CommandPaletteItem, Header, He
 import BookingStack from './BookingStack.vue';
 import MonthGrid from './MonthGrid.vue';
 import WeekGrid from './WeekGrid.vue';
-import { agendaKey, fetchJson, formatDay, hostDate, move, statusColor, statusKey, visibleDays } from './helpers';
+import { agendaKey, fetchJson, formatDay, hostDate, move, statusClasses, statusColor, statusKey, statusSymbol, visibleDays } from './helpers';
 
 const props = defineProps({
     agendaUrl: String,
@@ -47,10 +47,20 @@ watch([() => days.value[0], () => days.value.at(-1), () => props.cancelled, () =
     }
 }, { immediate: true });
 
+// The arguments of a click are worked out from the props of the moment. A second click before the
+// first visit has landed would step from the old date again (or one period too far once the props
+// arrive in between), so a visit in flight blocks further steps. onFinish also fires when a visit is
+// cancelled or fails, so the lock cannot stick.
+const navigating = ref(false);
+
 function navigate(view = props.view, date = props.date, cancelled = props.cancelled) {
+    if (navigating.value) return;
+    navigating.value = true;
+
     router.get(props.agendaUrl, { view, date, ...(cancelled ? { cancelled: '1' } : {}) }, {
         preserveState: true,
         preserveScroll: true,
+        onFinish: () => { navigating.value = false; },
     });
 }
 
@@ -66,7 +76,7 @@ const dayTitle = (day) => formatDay(day, props.locale, { day: 'numeric', month: 
 
         <CommandPaletteItem :text="[__('Utilities'), __(agendaKey('title'))]" :url="agendaUrl" icon="calendar" prioritize />
 
-        <Card class="space-y-4">
+        <Card class="space-y-4" :aria-busy="navigating">
             <div class="flex flex-wrap items-center justify-between gap-3">
                 <Heading :level="2" :text="view === 'month'
                     ? formatDay(date, locale, { month: 'long', year: 'numeric' })
@@ -109,7 +119,10 @@ const dayTitle = (day) => formatDay(day, props.locale, { day: 'numeric', month: 
                     :timezone="timezone" :locale="locale" @booking="selection = $event" />
 
                 <div class="flex flex-wrap items-center gap-2">
-                    <Badge v-for="status in statuses" :key="status" pill :color="statusColor(status)" :text="__(statusKey(status))" />
+                    <Badge v-for="status in statuses" :key="status" pill :color="statusColor(status)" :class="statusClasses(status)">
+                        <span aria-hidden="true">{{ statusSymbol(status) }}</span>
+                        <span>{{ __(statusKey(status)) }}</span>
+                    </Badge>
                     <Badge pill color="green" :text="__(agendaKey('available'))" />
                     <Badge pill :text="__(agendaKey('blocked'))" />
                     <Badge pill :text="__(agendaKey('closed'))" />

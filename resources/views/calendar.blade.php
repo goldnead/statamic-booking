@@ -30,9 +30,11 @@
             @php
                 $target = $first->addMonths($step)->format('Y-m');
             @endphp
-            <a data-step="{{ $step }}" role="link" tabindex="0" aria-label="{{ $c($direction) }}"
+            {{-- An available arrow is a plain link (focusable by itself). One past the booking horizon has no href,
+                 so it is no link and no tab stop; it is hidden from assistive technology rather than announced as a dead link. --}}
+            <a data-step="{{ $step }}" aria-label="{{ $c($direction) }}"
                 @if ($target >= $currentMonth && $target <= $lastMonth) href="{{ $link($target) }}"
-                @else aria-disabled="true" @endif>{{ $step < 0 ? '←' : '→' }}</a>
+                @else aria-disabled="true" aria-hidden="true" @endif>{{ $step < 0 ? '←' : '→' }}</a>
         @endforeach
     </nav>
     <table role="grid" aria-labelledby="{{ $id }}-month">
@@ -65,7 +67,9 @@
                                         {{ $day->day }} <small aria-hidden="true">{{ $count }}</small>
                                     </a>
                                 @else
-                                    <span role="link" data-day="{{ $date }}" aria-label="{{ $label }}" aria-disabled="true"
+                                    {{-- No times: not a link. A disabled button stays a focus stop of the grid (the script sets the
+                                         tabindex), is announced as unavailable and has nothing to activate. --}}
+                                    <span role="button" data-day="{{ $date }}" aria-label="{{ $label }}" aria-disabled="true"
                                         @if ($day->isSameDay($today)) aria-current="date" @endif>
                                         {{ $day->day }}
                                     </span>
@@ -87,7 +91,7 @@
         <input type="hidden" name="language" value="{{ $language }}">
         @if (count($event->durations ?? []) > 1)
             <input type="hidden" name="duration" value="{{ $selection->duration_minutes }}">
-            <p id="{{ $id }}-duration-error" data-field-error="duration" @if (!$formErrors->has('duration')) hidden @endif>{{ $formErrors->first('duration') }}</p>
+            <p id="{{ $id }}-duration-error" data-field-error="duration" role="alert" @if (!$formErrors->has('duration')) hidden @endif>{{ $formErrors->first('duration') }}</p>
         @endif
         <label class="booking-calendar__trap" aria-hidden="true">
             Website <input type="text" name="website" tabindex="-1" autocomplete="off">
@@ -118,7 +122,7 @@
                 <p>{{ $unavailable ? $t('unavailable') : ($slots ? $c('choose_day') : $t('empty_page')) }}</p>
             @endif
         </div>
-        <p id="{{ $id }}-start" data-field-error="start" @if (!$formErrors->has('start')) hidden @endif>{{ $formErrors->first('start') }}</p>
+        <p id="{{ $id }}-start" data-field-error="start" role="alert" @if (!$formErrors->has('start')) hidden @endif>{{ $formErrors->first('start') }}</p>
 
         {{-- Guest details and event-specific questions --}}
         @foreach (['name' => 'text', 'email' => 'email'] as $field => $inputType)
@@ -128,7 +132,7 @@
                     autocomplete="{{ $field }}" maxlength="200" required
                     aria-describedby="{{ $id }}-{{ $field }}-error"
                     value="{{ $previous && is_string(old($field)) ? old($field) : '' }}">
-                <p id="{{ $id }}-{{ $field }}-error" data-field-error="{{ $field }}"
+                <p id="{{ $id }}-{{ $field }}-error" data-field-error="{{ $field }}" role="alert"
                     @if (!$formErrors->has($field)) hidden @endif>{{ $formErrors->first($field) }}</p>
             </div>
         @endforeach

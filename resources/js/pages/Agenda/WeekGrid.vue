@@ -1,7 +1,7 @@
 <script setup>
 import { computed } from 'vue';
 import { Badge, Button } from '@statamic/cms/ui';
-import { agendaKey, bookingLabel, formatDay, formatTime, placeBookings, segments, statusColor, statusKey } from './helpers';
+import { agendaKey, bookingLabel, formatDay, formatTime, placeBookings, segments, statusClasses, statusColor, statusKey, statusSymbol } from './helpers';
 
 const props = defineProps(['days', 'today', 'now', 'data', 'timezone', 'locale']);
 defineEmits(['booking']);
@@ -86,7 +86,8 @@ const nowMinute = computed(() => {
                         :title="bookingLabel(item.event, locale, timezone, item.event.name || __(agendaKey('unnamed')), __(statusKey(item.event.status)))"
                         :aria-label="bookingLabel(item.event, locale, timezone, item.event.name || __(agendaKey('unnamed')), __(statusKey(item.event.status)))"
                         @click="$emit('booking', item.event.id)">
-                        <Badge pill :color="statusColor(item.event.status)" class="max-w-full">
+                        <Badge pill :color="statusColor(item.event.status)" :class="statusClasses(item.event.status)" class="max-w-full">
+                            <span aria-hidden="true">{{ statusSymbol(item.event.status) }}</span>
                             <span class="truncate">{{ formatTime(item.event.start, locale, timezone) }} {{ item.event.name || __(agendaKey('unnamed')) }}</span>
                         </Badge>
                     </Button>

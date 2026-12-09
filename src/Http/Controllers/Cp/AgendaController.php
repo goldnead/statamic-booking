@@ -135,6 +135,8 @@ class AgendaController extends CpController
             'duration_minutes' => $record->duration_minutes,
             'answers' => is_array($answers) ? array_filter($answers, 'is_scalar') : [],
             'labelled_answers' => TypeSnapshot::answers($record),
+            // The join link belongs to the single booking only, never to the list (`event()` is shared by both).
+            'meeting_url' => $record->meeting_url,
             'location' => $record->meeting_url ?? $type?->location_value,
             'price_cents' => $type?->price_cents,
             'currency' => $type?->currency,
@@ -176,7 +178,6 @@ class AgendaController extends CpController
             'end' => $this->bookingEnd($booking)?->setTimezone($zone)->toIso8601String(),
             'event_type' => $booking->snapshot()->title ?? $booking->meta['title'] ?? null,
             'endpoint' => $booking->endpoint,
-            'meeting_url' => $booking->meeting_url,
         ];
     }
 }

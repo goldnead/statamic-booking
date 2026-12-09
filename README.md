@@ -38,7 +38,7 @@ types, different secrets, usually different consequences.
 'endpoints' => [
     'beratung' => [
         'secret' => env('BOOKING_SECRET_BERATUNG'),
-        'label' => 'Kostenloses Erstgespräch',
+        'label' => 'Free introductory call',
     ],
 ],
 ```
@@ -116,7 +116,7 @@ original too.
 ```antlers
 {{ bookings endpoint="beratung" limit="3" }}
     {{ if no_results }}
-        <li>Zurzeit sind keine Termine eingetragen.</li>
+        <li>There are no appointments at the moment.</li>
     {{ else }}
         <li>{{ scheduled_at format="d.m.Y H:i" }} — {{ duration_minutes }} min</li>
     {{ /if }}
@@ -191,55 +191,53 @@ Each one switches on only when the named addon is installed:
 - **statamic-webhook-manager:** `booking.made`, `booking.requested`, `booking.rescheduled` and `booking.cancelled` become webhook triggers.
 - **statamic-email-templates:** the confirmation, request, host and cancellation mails can be customized.
 
-### Kalender zum Selbstbuchen
+### Self-booking calendar
 
 ```antlers
 {{ booking:calendar type="erstgespraech" locale="de-DE" class="calendar-dark" month="2027-01" first_weekday="1" }}
 ```
 
-| Parameter | Bedeutung |
+| Parameter | Meaning |
 | --- | --- |
-| `type` | Handle einer aktiven Terminart, erforderlich |
-| `locale` | Sprache für Datum und Beschriftung, standardmäßig die Sprache der Statamic-Site |
-| `class` | Zusätzliche CSS-Klasse am Kalender |
-| `month` | Optionaler Startmonat als `YYYY-MM`, standardmäßig der aktuelle Monat |
-| `first_weekday` | `1` für Montag (Standard), `7` für Sonntag |
+| `type` | Handle of an active event type, required |
+| `locale` | Language for dates and labels, defaults to the language of the Statamic site |
+| `class` | Additional CSS class on the calendar |
+| `month` | Optional start month as `YYYY-MM`, defaults to the current month |
+| `first_weekday` | `1` for Monday (default), `7` for Sunday |
 
-Der Kalender zeigt freie Tage im Monatsraster. Die Monatsnavigation reicht vom aktuellen Monat
-bis zum letzten Monat des Buchungshorizonts der Terminart (`max_days_ahead`). Der Monat und
-der gewählte Tag stehen in `booking_month=YYYY-MM` und `booking_day=YYYY-MM-DD`. Im aktuellen
-Monat ist ohne gültige Tagesauswahl der erste Tag mit freien Zeiten vorausgewählt.
-Monat und Tag gelten für die ganze Seite: Setze deshalb nur einen Kalender auf eine Seite
-(zwei Terminarten bekommen sonst denselben Monat und Tag).
+The calendar shows free days in a month grid. The month navigation runs from the current month
+to the last month of the event type's booking horizon (`max_days_ahead`). The month and the
+chosen day are kept in `booking_month=YYYY-MM` and `booking_day=YYYY-MM-DD`. In the current
+month, the first day with free times is preselected when there is no valid day selection.
+Month and day apply to the whole page, so put only one calendar on a page
+(two event types would otherwise share the same month and day).
 
-Monats- und Tageslinks, Uhrzeiten und das Formular funktionieren ohne JavaScript. Das Raster
-folgt der Zeitzone des Terminplans. Mit JavaScript erscheinen die Uhrzeiten in der Zeitzone des
-Gasts und zeigen bei einem Datumswechsel auch das Gastdatum an. Die Pfeiltasten bewegen
-den Fokus im Raster, Pos1 und Ende springen innerhalb der Woche, Bild auf und Bild ab
-wechseln den Monat. Freie Zeiten und der ausgewählte Tag sind auch ohne Farberkennung
-erkennbar. Statusmeldungen werden vorgelesen.
+Month and day links, times and the form work without JavaScript. The grid follows the time zone
+of the schedule. With JavaScript, the times appear in the guest's time zone and also show the
+guest's date when the date changes. The arrow keys move the focus within the grid, Home and End
+jump within the week, Page Up and Page Down change the month. Free times and the selected day
+are recognizable without colour vision. Status messages are read aloud.
 
-Wie beim Picker sollten Seiten mit dem Kalender vom statischen Seiten-Cache von Statamic
-ausgenommen werden. Falls eine Seite nach Query-Parametern gecacht wird, dürfen weder der
-sitzungsgebundene CSRF-Token noch verfügbare Zeiten und Formularfehler als statischer Inhalt
-ausgeliefert werden. Der Cache muss dazu nach `booking_month` und `booking_day` unterscheiden und
-den Kalender einschließlich Formular pro Anfrage rendern.
+As with the picker, pages with the calendar should be excluded from Statamic's static page cache.
+If a page is cached by query parameters, neither the session-bound CSRF token nor available times
+and form errors may be served as static content. The cache must therefore distinguish by
+`booking_month` and `booking_day` and render the calendar, including its form, on every request.
 
-#### 1. CSS-Variablen
+#### 1. CSS variables
 
-Setze die Variablen auf `.booking-calendar` oder einem Vorfahren.
+Set the variables on `.booking-calendar` or on an ancestor.
 
-| Variable | Verwendung |
+| Variable | Used for |
 | --- | --- |
-| `--booking-accent`, `--booking-accent-text` | Fläche und Schrift für Auswahl und Buchungsschaltfläche |
-| `--booking-bg`, `--booking-text` | Hintergrund und Schrift |
-| `--booking-muted`, `--booking-border` | Inaktive Elemente und Rahmen |
-| `--booking-radius`, `--booking-gap` | Ecken und Abstände |
-| `--booking-max-width`, `--booking-day-size` | Maximale Kalenderbreite und Mindesthöhe der Tageszellen |
-| `--booking-font` | Schriftfamilie, standardmäßig geerbt |
+| `--booking-accent`, `--booking-accent-text` | Fill and text for the selection and the booking button |
+| `--booking-bg`, `--booking-text` | Background and text |
+| `--booking-muted`, `--booking-border` | Inactive elements and borders |
+| `--booking-radius`, `--booking-gap` | Corners and spacing |
+| `--booking-max-width`, `--booking-day-size` | Maximum calendar width and minimum height of the day cells |
+| `--booking-font` | Font family, inherited by default |
 
 ```css
-/* class="calendar-dark" auf dunkler Bühne */
+/* class="calendar-dark" on a dark background */
 .booking-calendar.calendar-dark {
     --booking-bg: #171d29;
     --booking-text: #f0f3f9;
@@ -249,7 +247,7 @@ Setze die Variablen auf `.booking-calendar` oder einem Vorfahren.
     --booking-accent-text: #152546;
 }
 
-/* class="calendar-light" auf heller Fläche */
+/* class="calendar-light" on a light surface */
 .booking-calendar.calendar-light {
     --booking-bg: #fffaf1;
     --booking-text: #2e2a24;
@@ -263,50 +261,49 @@ Setze die Variablen auf `.booking-calendar` oder einem Vorfahren.
 }
 ```
 
-#### 2. Blade-Vorlage überschreiben
+#### 2. Override the Blade template
 
 ```bash
 php artisan vendor:publish --tag=statamic-booking-calendar
 ```
 
-Bearbeite anschließend `resources/views/vendor/statamic-booking/calendar.blade.php`.
-Die Vorlage markiert Raster, Uhrzeiten und Formular. Wenn du das mitgelieferte JavaScript
-weiterverwendest, behalte seine `data-*`-Attribute, das Formular und das Template für die
-Uhrzeit-Auswahl bei.
+Then edit `resources/views/vendor/statamic-booking/calendar.blade.php`.
+The template marks up the grid, the times and the form. If you keep using the bundled
+JavaScript, keep its `data-*` attributes, the form and the template for the time selection.
 
-#### 3. JSON-Schnittstelle für eigene Oberflächen
+#### 3. JSON interface for your own front end
 
-Basis ist `/!/statamic-booking/native/{type}` mit dem Handle einer aktiven Terminart.
-Sende `Accept: application/json`. Unbekannte oder inaktive Typen liefern HTTP 404.
+The base is `/!/statamic-booking/native/{type}` with the handle of an active event type.
+Send `Accept: application/json`. Unknown or inactive types return HTTP 404.
 
-**`GET /slots?from=2027-01-01&to=2027-01-31`** erwartet zwei inklusive Datumsgrenzen als
-`YYYY-MM-DD` in der Zeitzone des Terminplans. `to` darf höchstens 42 Tage nach `from` liegen.
-HTTP 200 liefert `timezone` (IANA-Zeitzone des Terminplans), `duration` (Minuten), eine Liste
-`slots` mit jeweils `start` als UTC-Zeit und `unavailable` (Boolean).
+**`GET /slots?from=2027-01-01&to=2027-01-31`** expects two inclusive date bounds as
+`YYYY-MM-DD` in the schedule's time zone. `to` may be at most 42 days after `from`.
+HTTP 200 returns `timezone` (IANA time zone of the schedule), `duration` (minutes), a list
+`slots` with `start` as a UTC time for each, and `unavailable` (boolean).
 
 ```json
 {"timezone":"Europe/Berlin","duration":30,"slots":[{"start":"2027-01-14T09:00:00Z"}],"unavailable":false}
 ```
 
-**`GET /days?month=2027-01`** erwartet `YYYY-MM`. HTTP 200 liefert `timezone`, den
-angefragten `month`, `days` als Objekt mit Datumswerten in der Terminplan-Zeitzone und der
-jeweiligen Zahl freier Zeiten sowie `unavailable`. Nur Tage mit freien Zeiten erscheinen
-in `days`. Eine leere Antwort enthält `"days":{}`.
+**`GET /days?month=2027-01`** expects `YYYY-MM`. HTTP 200 returns `timezone`, the
+requested `month`, `days` as an object with dates in the schedule's time zone and the
+number of free times for each, and `unavailable`. Only days with free times appear
+in `days`. An empty response contains `"days":{}`.
 
 ```json
 {"timezone":"Europe/Berlin","month":"2027-01","days":{"2027-01-14":3},"unavailable":false}
 ```
 
-Beide Antworten setzen `unavailable` auf `true`, wenn das Ergebnis leer ist und ein
-Kalenderfeed die Buchung blockiert. Formatiere die UTC-Zeiten zur Anzeige im Browser z. B.
-mit `Intl.DateTimeFormat` und sende den ursprünglichen UTC-Wert zur Buchung zurück.
+Both responses set `unavailable` to `true` when the result is empty and a calendar feed
+blocks booking. To display the UTC times in the browser, format them e.g.
+with `Intl.DateTimeFormat`, and send the original UTC value back when booking.
 
-`GET /slots`, `GET /days` und `POST /book` akzeptieren optional `duration` in Minuten.
-Ohne den Parameter gilt die Standarddauer. Eine Dauer außerhalb der Optionen liefert HTTP 422.
+`GET /slots`, `GET /days` and `POST /book` optionally accept `duration` in minutes.
+Without the parameter the default duration applies. A duration outside the options returns HTTP 422.
 
-**`POST /book`** akzeptiert JSON oder ein HTML-Formular. Bei JSON sende
-`Content-Type: application/json` sowie den CSRF-Token der aktuellen Sitzung im Header
-`X-CSRF-TOKEN` oder als Feld `_token`. Übermittle auch das Sitzungscookie.
+**`POST /book`** accepts JSON or an HTML form. For JSON, send
+`Content-Type: application/json` and the CSRF token of the current session in the header
+`X-CSRF-TOKEN` or as the field `_token`. Also send the session cookie.
 
 ```json
 {
@@ -315,34 +312,34 @@ Ohne den Parameter gilt die Standarddauer. Eine Dauer außerhalb der Optionen li
   "email": "maria@example.com",
   "timezone": "Europe/Berlin",
   "duration": 30,
-  "answers": {"topic": "Kennenlernen"},
+  "answers": {"topic": "Getting to know each other"},
   "website": ""
 }
 ```
 
-`start` ist Pflicht und erwartet einen ISO-8601-UTC-Zeitpunkt mit Sekunden, optional
-1 bis 6 Nachkommastellen und dem Suffix `Z` oder `+00:00`. `name` (bis 200 Zeichen)
-und `email` (bis 254 Zeichen) sind Pflicht. `timezone` ist optional und übernimmt
-standardmäßig die Terminplan-Zeitzone. `answers` enthält die Antworten nach Frage-Handle
-und ist erforderlich, soweit Pflichtfragen konfiguriert sind. HTML-Formulare verwenden
-`answers[handle]`. `website` ist ein Honeypot. Ein ausgefülltes Feld liefert eine
-scheinbar erfolgreiche Antwort mit `manage_url: null` und legt keine Buchung an.
+`start` is required and expects an ISO-8601 UTC timestamp with seconds, optionally
+1 to 6 fractional digits, and the suffix `Z` or `+00:00`. `name` (up to 200 characters)
+and `email` (up to 254 characters) are required. `timezone` is optional and defaults
+to the schedule's time zone. `answers` holds the answers by question handle
+and is required as far as required questions are configured. HTML forms use
+`answers[handle]`. `website` is a honeypot. A filled-in field returns an
+apparently successful response with `manage_url: null` and creates no booking.
 
-| HTTP | JSON-Antwort |
+| HTTP | JSON response |
 | --- | --- |
-| 200 | `{"status":"booked","manage_url":"…"}` oder `status: "requested"` bei Bestätigungspflicht |
-| 200 | `{"status":"booked","redirect_url":"…"}` bei konfigurierter Weiterleitung, auch mit `status: "requested"` möglich |
-| 200 | `{"status":"held","checkout_url":"…"}` für kostenpflichtige Termine |
-| 200 | `{"status":"booked","manage_url":null,"check_email":true}` bei Coaching, auch mit `status: "requested"` möglich |
-| 409 | `{"message":"…"}`, wenn der Termin nicht mehr verfügbar ist oder ein Feed die Buchung blockiert |
-| 419 | CSRF-Prüfung fehlgeschlagen |
-| 422 | `{"message":"…","errors":{"start":["…"]}}` bei ungültigen Eingaben oder fachlicher Validierung. Die Feldschlüssel variieren, z. B. `email` oder `answers.topic` |
-| 429 | `{"message":"…"}` und `Retry-After` bei zu vielen Anfragen. `slots` und `days` teilen das allgemeine Limit, `book` hat zusätzlich ein engeres Limit |
-| 502 | `{"message":"…"}`, wenn der Zahlungsdienst den Checkout technisch nicht erstellen konnte |
-| 503 | `{"message":"…"}`, wenn Coaching-Guthaben vorübergehend nicht geprüft werden kann |
+| 200 | `{"status":"booked","manage_url":"…"}` or `status: "requested"` when confirmation is required |
+| 200 | `{"status":"booked","redirect_url":"…"}` with a configured redirect, `status: "requested"` is possible as well |
+| 200 | `{"status":"held","checkout_url":"…"}` for paid appointments |
+| 200 | `{"status":"booked","manage_url":null,"check_email":true}` for coaching, `status: "requested"` is possible as well |
+| 409 | `{"message":"…"}` when the appointment is no longer available or a feed blocks the booking |
+| 419 | CSRF check failed |
+| 422 | `{"message":"…","errors":{"start":["…"]}}` for invalid input or business validation. The field keys vary, e.g. `email` or `answers.topic` |
+| 429 | `{"message":"…"}` and `Retry-After` when there are too many requests. `slots` and `days` share the general limit, `book` has a narrower one in addition |
+| 502 | `{"message":"…"}` when the payment service could not technically create the checkout |
+| 503 | `{"message":"…"}` when coaching credit cannot be checked for the time being |
 
-Bei `checkout_url`, `redirect_url` oder `manage_url` leite den Gast zur jeweiligen URL weiter. Bei
-`check_email: true` erhält der Gast den Link per E-Mail. Bei 409 frage die Verfügbarkeit erneut ab.
+For `checkout_url`, `redirect_url` or `manage_url`, send the guest on to that URL. For
+`check_email: true`, the guest receives the link by email. On 409, query the availability again.
 
 ## Embedding on other sites
 
@@ -472,9 +469,9 @@ guest email addresses, phone numbers and form answers.
 - Apple Calendar on Mac: choose **File → New Calendar Subscription** and paste the URL. [Apple Support](https://support.apple.com/guide/calendar/icl1022/mac)
 - Outlook on the web: choose **Add calendar → Subscribe from web** and paste the URL. [Microsoft Support](https://support.microsoft.com/en-us/outlook/import-or-subscribe-to-a-calendar-in-outlook-com-or-outlook-on-the-web)
 
-### Kalenderansicht im CP
+### Calendar view in the CP
 
-Unter **Buchungen → Kalenderansicht** zeigt die Wochen- oder Monatsansicht Buchungen, buchbare Zeitfenster und Sperren in der Gastgeber-Zeitzone. Ein Klick öffnet die Buchungsdetails mit einem Link zur Buchungsliste. Dort lassen sich Buchungen weiterhin bestätigen oder absagen. Die Ansicht benötigt das Recht `access bookings utility`.
+Under **Bookings → Calendar view**, the week or month view shows bookings, bookable time windows and blocks in the host's time zone. A click opens the booking details with a link to the booking list, where bookings can still be confirmed or cancelled. The view requires the permission `access bookings utility`.
 
 ## Google Calendar
 

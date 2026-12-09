@@ -120,7 +120,7 @@ class BookingFormTest extends TestCase
         $this->from($url)->post(self::PREFIX.'/book', self::GUEST + [
             '_booking_calendar' => 'booking-calendar-intro-1', '_booking_type' => 'intro',
             'duration' => 60, 'answers' => ['phone' => 'no number', 'method' => 'unknown'],
-        ])->assertRedirect($url)->assertSessionHasErrors(['answers.phone', 'answers.method']);
+        ])->assertRedirect($url.'#booking-calendar-intro-1')->assertSessionHasErrors(['answers.phone', 'answers.method']);
         $error = session('errors')->first('answers.phone');
         $this->get($url)->assertOk()->assertSee('data-field-error="answers.phone"', false)->assertSee($error)->assertSee('value="no number"', false);
 
