@@ -446,6 +446,50 @@ For another calendar provider, register a `Goldnead\StatamicBooking\Contracts\Ca
 `statamic-booking.calendar-writers`. The booking service queues the selected provider after commit. A busy source
 that needs a fresh cache at booking time can implement `RefreshesBusySource` alongside `BlockingBusySource`.
 
+## Apple / iCloud (CalDAV)
+
+Connect iCloud, Fastmail, Nextcloud or any other CalDAV server under **Bookings → Apple / iCloud (CalDAV)**. There is
+no browser sign-in and no app registration: you enter the server address, a user name and a password. Run
+`php artisan migrate` before the first account. If you have published the addon's config, add the `native.caldav`
+block from the package config to your copy.
+
+1. **iCloud:** the password of your Apple Account does not work here. Create an app-specific password at
+   [account.apple.com](https://account.apple.com/) (**Sign-In and Security → App-Specific Passwords**,
+   [Apple's description](https://support.apple.com/en-us/102654)). The user name is your Apple Account email address,
+   the server address is `https://caldav.icloud.com/`. Apple revokes app-specific passwords when you change your
+   Apple Account password, then the page asks for a new one.
+2. **Other servers:** Fastmail uses `https://caldav.fastmail.com/` with an app password from its settings; Nextcloud uses
+   `https://<your-host>/remote.php/dav/` with an app password from **Settings → Security**. Anything that speaks
+   CalDAV (RFC 4791) works: the address may be the server root, the principal or the calendar home. Check the
+   address and the app password with your provider's own documentation.
+3. **Add account** tests the login before anything is saved and lists the calendars that hold events (task and
+   reminder lists are left out). A calendar the server does not let you write to can be read but not chosen as the target.
+4. Tick the calendars to check for busy times and save. **Write bookings** picks the target calendar. The target is
+   shared across Google, Microsoft and CalDAV: there is exactly one for the site, and choosing a calendar here
+   replaces the one at another provider. The next sync moves existing booking events and retries the cleanup if the
+   previous calendar is temporarily unavailable.
+
+Busy times are read with a `calendar-query` REPORT for the next 90 days (`native.caldav.horizon_days`, at least as far
+as any appointment type can be booked). Recurring events are expanded by the addon, with the same code as for a
+calendar subscription: transparent and cancelled events do not block, all-day events do, time zones are honoured.
+When the server reports a collection tag, an unchanged calendar is not read again. The `statamic:booking:caldav` command
+runs every ten minutes, and on demand via **Sync now**; the booking path refreshes data older than one minute.
+`native.feeds.when_unhealthy` decides what a refused login or a stale copy does to the slots (under `block`, the host
+gets one mail per outage), the same as for feeds and the other providers.
+
+Events are written after the booking commits, as one calendar object resource per booking whose address and UID come
+from the booking (`booking-<id>.ics`, `booking-<id>@<host>`). A create is `PUT` with `If-None-Match: *`, a change
+`If-Match: <etag>`, so a retry never makes a second event. The event has no attendees; the guest gets the addon's
+booking mail with the ICS file. Pending bookings show as tentative; events are transparent by default and block time
+with `native.caldav.mark_busy`.
+
+**Security.** The password is stored encrypted and is never shown, logged or returned. The server address is checked
+like a calendar subscription URL: https only, no address in a private range unless `native.feeds.allow_private_hosts`
+is on (a Nextcloud in your own network), at most three redirects, every step checked again. The login is only sent to
+the server you entered, to hosts of the same site (iCloud answers with `pNN-caldav.icloud.com`) and to hosts listed in
+`native.caldav.allowed_hosts`. Disconnecting removes the saved login, the list and the event links, but leaves the
+events in the calendar; revoke the app-specific password with the provider as well.
+
 ## Configuration
 
 Every key lives in `config/statamic-booking.php`.

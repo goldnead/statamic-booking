@@ -1,0 +1,327 @@
+<?php
+
+namespace Goldnead\StatamicBooking\Native\CalDav;
+
+use Carbon\CarbonImmutable;
+use Goldnead\StatamicBooking\Models\Booking;
+use Goldnead\StatamicBooking\Models\CalDavCalendarEntry;
+use Goldnead\StatamicBooking\Models\CalDavConnection;
+use Goldnead\StatamicBooking\Models\CalDavEvent;
+use Goldnead\StatamicBooking\Native\Calendars\BookingEventDetails;
+use Goldnead\StatamicBooking\Native\Ics;
+use Illuminate\Http\Client\Response;
+use Throwable;
+
+/**
+ * Makes the host's CalDAV calendar show what the booking table says: one event per own booking that
+ * stands, none for one that is cancelled, declined, expired or still waiting for payment.
+ *
+ * Like the Google and Outlook writers it states the *wanted end result* and compares it with what was sent
+ * last (`state_hash`), so jobs may run late, twice or out of order and the calendar still ends up right.
+ * A retry after a half-finished attempt cannot create a second event: the address of the calendar object
+ * resource and its UID are derived from the booking, and a create is `PUT` with `If-None-Match: *`
+ * (RFC 4791 5.3.2, https://www.rfc-editor.org/rfc/rfc4791#section-5.3.2). When that answers 412 (RFC 7232 3.2,
+ * https://www.rfc-editor.org/rfc/rfc7232#section-3.2) the resource exists already: its state is read and
+ * brought to the wanted one with `If-Match`.
+ *
+ * The event has no attendees and no METHOD (RFC 4791 4.1 forbids METHOD in a calendar object resource):
+ * the guest gets the mail with the ICS from the addon.
+ */
+class CalDavEventSync
+{
+    public function __construct(private readonly CalDavClient $client) {}
+
+    public static function uid(string $externalId): string
+    {
+        $host = parse_url((string) config('app.url'), PHP_URL_HOST) ?: 'localhost';
+
+        return 'booking-'.$externalId.'@'.$host;
+    }
+
+    public function sync(string $externalId): void
+    {
+        $target = CalDavCalendarEntry::target();
+        if ($target === null) {
+            return;
+        }
+
+        $account = $target->account;
+        $booking = Booking::query()->where('external_id', $externalId)->first();
+        $payload = $booking === null ? null : $this->payload($booking);
+        $mapping = CalDavEvent::query()->where('booking_external_id', $externalId)->first();
+
+        if ($payload === null) {
+            if ($mapping !== null) {
+                $this->remove($mapping);
+            }
+            $this->clearError($account);
+
+            return;
+        }
+
+        if ($mapping !== null && ! $this->sameCalendar($mapping, $target)) {
+            $this->remove($mapping);
+            $mapping = null;
+        }
+
+        $hash = $this->hash($payload, $target);
+        if ($mapping !== null && $mapping->state_hash === $hash) {
+            $this->clearError($account);
+
+            return;
+        }
+
+        if ($mapping === null) {
+            $this->create($account, $target, $externalId, $payload, $hash);
+        } else {
+            $this->change($account, $mapping, $payload, $hash);
+        }
+
+        $this->clearError($account);
+    }
+
+    /** Whether the server already shows this booking the way it should (no job needed). */
+    public function isCurrent(Booking $booking, ?CalDavEvent $mapping, CalDavCalendarEntry $target): bool
+    {
+        $payload = $this->payload($booking);
+
+        if ($payload === null) {
+            return $mapping === null;
+        }
+
+        return $mapping !== null && $this->sameCalendar($mapping, $target) && $mapping->state_hash === $this->hash($payload, $target);
+    }
+
+    public function removePrevious(string $externalId): void
+    {
+        $mapping = CalDavEvent::query()->where('booking_external_id', $externalId)->first();
+        if ($mapping !== null) {
+            $this->remove($mapping);
+        }
+    }
+
+    /** @param  array<string, string|null>  $payload */
+    private function create(CalDavConnection $account, CalDavCalendarEntry $target, string $externalId, array $payload, string $hash): void
+    {
+        $href = $this->resourceUrl($target->url, $externalId);
+        $ics = $this->render($payload);
+        $response = $this->client->put($account, $href, $ics, null);
+
+        if (! $response->successful()) {
+            // 412: an earlier attempt got through. 403 no-uid-conflict: the UID is taken by another resource.
+            // 409: the calendar is gone or its parent is missing, which reading the resource shows.
+            // Anything else (403 on a calendar that may not be written to) is a refusal, not a state to adjust.
+            $conflict = $this->client->conflictHref($response, $href);
+            if ($conflict === null && ! in_array($response->status(), [409, 412], true)) {
+                throw $this->rejected($response);
+            }
+
+            $href = $conflict ?? $href;
+            $etag = $this->existing($account, $href);
+            $response = $this->client->put($account, $href, $ics, $etag);
+
+            if (! $response->successful()) {
+                throw $this->rejected($response);
+            }
+        }
+
+        CalDavEvent::query()->updateOrCreate(['booking_external_id' => $externalId], [
+            'caldav_id' => $account->id,
+            'calendar_url' => $target->url,
+            'uid' => $payload['uid'],
+            'href' => $href,
+            'etag' => $this->etagOf($account, $response, $href),
+            'state_hash' => $hash,
+            'synced_at' => CarbonImmutable::now(),
+        ]);
+    }
+
+    /** @param  array<string, string|null>  $payload */
+    private function change(CalDavConnection $account, CalDavEvent $mapping, array $payload, string $hash): void
+    {
+        $ics = $this->render($payload);
+
+        try {
+            $etag = $mapping->etag ?? $this->client->etag($account, $mapping->href);
+        } catch (CalDavException $e) {
+            if ($e->status === 404) {
+                // The host removed the event on the server on purpose: do not put it back on every change.
+                $mapping->update(['state_hash' => $hash, 'synced_at' => CarbonImmutable::now()]);
+
+                return;
+            }
+
+            throw $e;
+        }
+
+        $response = $this->client->put($account, $mapping->href, $ics, $etag);
+        if ($response->status() === 412) {
+            // Changed on the server since: the wanted state wins, on top of what is there now.
+            $response = $this->client->put($account, $mapping->href, $ics, $this->existing($account, $mapping->href));
+        }
+
+        if ($response->status() === 404) {
+            $mapping->update(['state_hash' => $hash, 'synced_at' => CarbonImmutable::now()]);
+
+            return;
+        }
+
+        if (! $response->successful()) {
+            throw $this->rejected($response);
+        }
+
+        $mapping->update(['etag' => $this->etagOf($account, $response, $mapping->href), 'state_hash' => $hash, 'synced_at' => CarbonImmutable::now()]);
+    }
+
+    private function remove(CalDavEvent $mapping): void
+    {
+        $account = CalDavConnection::query()->find($mapping->caldav_id);
+        if ($account !== null) {
+            try {
+                $response = $this->client->delete($account, $mapping->href, $mapping->etag);
+                if ($response->status() === 412) {
+                    // Changed on the server since: delete that version, the booking is gone.
+                    try {
+                        $response = $this->client->delete($account, $mapping->href, $this->existing($account, $mapping->href));
+                    } catch (CalDavException $gone) {
+                        if ($gone->status !== 404) {
+                            throw $gone;
+                        }
+                    }
+                }
+
+                if (! $response->successful() && ! in_array($response->status(), [404, 410], true)) {
+                    throw $this->rejected($response);
+                }
+            } catch (CalDavException $e) {
+                $this->recordError($account, $e->getMessage());
+
+                throw $e;
+            }
+            $this->clearError($account);
+        }
+
+        $mapping->delete();
+    }
+
+    /** The current ETag of a resource that is known to exist. */
+    private function existing(CalDavConnection $account, string $href): string
+    {
+        $etag = $this->client->etag($account, $href);
+
+        return $etag ?? throw new CalDavException(__('statamic-booking::cp.caldav_invalid_response'));
+    }
+
+    /** The ETag of a successful PUT: the header when there is one, else asked for (RFC 4791 5.3.4). */
+    private function etagOf(CalDavConnection $account, Response $response, string $href): ?string
+    {
+        $header = $response->header('ETag');
+        if ($header !== '') {
+            return $header;
+        }
+
+        try {
+            return $this->client->etag($account, $href);
+        } catch (Throwable) {
+            return null;
+        }
+    }
+
+    private function rejected(Response $response): CalDavException
+    {
+        $status = $response->status();
+        $message = $status === 403
+            ? __('statamic-booking::cp.caldav_forbidden')
+            : __('statamic-booking::cp.caldav_http_error', ['status' => $status]);
+
+        return new CalDavException($message, retryable: $status === 409 || $status === 412, status: $status);
+    }
+
+    /** @return array<string, string|null>|null */
+    private function payload(Booking $booking): ?array
+    {
+        $start = $booking->scheduled_at;
+        if ($start === null || ! $booking->isNative() || $booking->isCancelled()
+            || ! in_array($booking->status, [Booking::STATUS_BOOKED, Booking::STATUS_RESCHEDULED, Booking::STATUS_REQUESTED], true)) {
+            return null;
+        }
+
+        $requested = $booking->status === Booking::STATUS_REQUESTED;
+        $details = (new BookingEventDetails)->forBooking($booking, $requested);
+        $start = $start->utc();
+        $end = $start->addMinutes($booking->duration_minutes ?? 0);
+
+        return [
+            'uid' => self::uid((string) $booking->external_id),
+            'summary' => $details['summary'],
+            'description' => $details['description'],
+            'location' => $details['location'],
+            'start' => $start->format('Ymd\THis\Z'),
+            'end' => $end->format('Ymd\THis\Z'),
+            'status' => $requested ? 'TENTATIVE' : 'CONFIRMED',
+            'transp' => config('statamic-booking.native.caldav.mark_busy') ? 'OPAQUE' : 'TRANSPARENT',
+        ];
+    }
+
+    /**
+     * A calendar object resource (RFC 4791 4.1): one VEVENT, no METHOD, no attendees.
+     *
+     * @param  array<string, string|null>  $payload
+     */
+    private function render(array $payload): string
+    {
+        $lines = [
+            'BEGIN:VCALENDAR',
+            'VERSION:2.0',
+            'PRODID:-//Goldnead//Statamic Booking//EN',
+            'CALSCALE:GREGORIAN',
+            'BEGIN:VEVENT',
+            'UID:'.Ics::escape((string) $payload['uid']),
+            'DTSTAMP:'.CarbonImmutable::now()->utc()->format('Ymd\THis\Z'),
+            'DTSTART:'.$payload['start'],
+            'DTEND:'.$payload['end'],
+            'SUMMARY:'.Ics::escape((string) $payload['summary']),
+            'DESCRIPTION:'.Ics::escape((string) $payload['description']),
+        ];
+
+        if ($payload['location'] !== null) {
+            $lines[] = 'LOCATION:'.Ics::escape($payload['location']);
+        }
+
+        $lines[] = 'STATUS:'.$payload['status'];
+        $lines[] = 'TRANSP:'.$payload['transp'];
+        $lines[] = 'END:VEVENT';
+        $lines[] = 'END:VCALENDAR';
+
+        return implode("\r\n", array_map(Ics::fold(...), $lines))."\r\n";
+    }
+
+    /** The address of the calendar object resource: derived from the booking, so a retry meets the same one. */
+    private function resourceUrl(string $calendarUrl, string $externalId): string
+    {
+        return rtrim($calendarUrl, '/').'/'.rawurlencode('booking-'.$externalId).'.ics';
+    }
+
+    /** @param  array<string, string|null>  $payload */
+    private function hash(array $payload, CalDavCalendarEntry $target): string
+    {
+        return sha1((string) json_encode([$payload, $target->caldav_id, $target->url]));
+    }
+
+    private function sameCalendar(CalDavEvent $mapping, CalDavCalendarEntry $target): bool
+    {
+        return $mapping->caldav_id === $target->caldav_id && $mapping->calendar_url === $target->url;
+    }
+
+    public function recordError(CalDavConnection $account, string $message): void
+    {
+        $account->update(['write_error' => mb_substr($message, 0, 500), 'write_failed_at' => CarbonImmutable::now()]);
+    }
+
+    private function clearError(CalDavConnection $account): void
+    {
+        if ($account->write_error !== null) {
+            $account->update(['write_error' => null, 'write_failed_at' => null]);
+        }
+    }
+}

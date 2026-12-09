@@ -3,6 +3,7 @@
 use Goldnead\StatamicBooking\Http\Controllers\Cp\AgendaController;
 use Goldnead\StatamicBooking\Http\Controllers\Cp\AvailabilityController;
 use Goldnead\StatamicBooking\Http\Controllers\Cp\BookingActionController;
+use Goldnead\StatamicBooking\Http\Controllers\Cp\CalDavController;
 use Goldnead\StatamicBooking\Http\Controllers\Cp\CalendarsController;
 use Goldnead\StatamicBooking\Http\Controllers\Cp\EventTypesController;
 use Goldnead\StatamicBooking\Http\Controllers\Cp\GoogleController;
@@ -38,6 +39,16 @@ Route::prefix('booking')->name('booking.')->group(function () {
                 Route::delete('{account}', 'disconnect')->whereNumber('account')->name('disconnect');
             });
         }
+
+        // CalDAV has no browser sign-in: the account is added with a form (user name and app password).
+        Route::prefix('caldav')->name('caldav.')->controller(CalDavController::class)->group(function () {
+            Route::get('/', 'index')->name('index');
+            Route::post('/', 'store')->name('store');
+            Route::patch('/', 'update')->name('update');
+            Route::post('resync', 'resync')->name('resync');
+            Route::post('{account}/calendars/refresh', 'refreshCalendars')->whereNumber('account')->name('calendars.refresh');
+            Route::delete('{account}', 'disconnect')->whereNumber('account')->name('disconnect');
+        });
 
         foreach (['event-types' => EventTypesController::class, 'calendars' => CalendarsController::class] as $path => $controller) {
             Route::prefix($path)->name($path.'.')->group(function () use ($controller) {

@@ -4,6 +4,7 @@ namespace Goldnead\StatamicBooking;
 
 use Goldnead\BrandContext\Settings\SettingsRegistry;
 use Goldnead\StatamicBooking\Availability\SlotFinder;
+use Goldnead\StatamicBooking\Commands\CalDavSyncCommand;
 use Goldnead\StatamicBooking\Commands\GoogleSyncCommand;
 use Goldnead\StatamicBooking\Commands\MicrosoftSyncCommand;
 use Goldnead\StatamicBooking\Commands\RefreshFeedsCommand;
@@ -20,6 +21,8 @@ use Goldnead\StatamicBooking\Integrations\Insights\Scheduled;
 use Goldnead\StatamicBooking\Integrations\Leadhub\LeadhubBridge;
 use Goldnead\StatamicBooking\Integrations\Payments\PaymentsBridge;
 use Goldnead\StatamicBooking\Integrations\WebhookManager\WebhookManagerBridge;
+use Goldnead\StatamicBooking\Native\CalDav\CalDavBusySource;
+use Goldnead\StatamicBooking\Native\CalDav\CalDavWriter;
 use Goldnead\StatamicBooking\Native\Feeds\FeedBusySource;
 use Goldnead\StatamicBooking\Native\Google\GoogleBusySource;
 use Goldnead\StatamicBooking\Native\Google\GoogleWriter;
@@ -79,8 +82,8 @@ class ServiceProvider extends AddonServiceProvider
 
         $this->app->scoped(SignatureVerifier::class);
         $this->app->scoped(BookingRecorder::class);
-        $this->app->tag([FeedBusySource::class, GoogleBusySource::class, MicrosoftBusySource::class], 'statamic-booking.busy-sources');
-        $this->app->tag([GoogleWriter::class, MicrosoftWriter::class], 'statamic-booking.calendar-writers');
+        $this->app->tag([FeedBusySource::class, GoogleBusySource::class, MicrosoftBusySource::class, CalDavBusySource::class], 'statamic-booking.busy-sources');
+        $this->app->tag([GoogleWriter::class, MicrosoftWriter::class, CalDavWriter::class], 'statamic-booking.calendar-writers');
         $this->app->when(SlotFinder::class)
             ->needs('$busySources')
             ->giveTagged('statamic-booking.busy-sources');
@@ -105,8 +108,8 @@ class ServiceProvider extends AddonServiceProvider
     protected function bootCommands()
     {
         if (! $this->app->runningInConsole()) {
-            // Both Control Panel pages trigger catch-up through Artisan after saving a target.
-            $this->commands([GoogleSyncCommand::class, MicrosoftSyncCommand::class]);
+            // The Control Panel pages trigger catch-up through Artisan after saving a target.
+            $this->commands([GoogleSyncCommand::class, MicrosoftSyncCommand::class, CalDavSyncCommand::class]);
         }
 
         return parent::bootCommands();
@@ -118,6 +121,7 @@ class ServiceProvider extends AddonServiceProvider
         $schedule->command(RefreshFeedsCommand::class)->everyTenMinutes()->withoutOverlapping(15);
         $schedule->command(GoogleSyncCommand::class)->everyTenMinutes()->withoutOverlapping(15);
         $schedule->command(MicrosoftSyncCommand::class)->everyTenMinutes()->withoutOverlapping(15);
+        $schedule->command(CalDavSyncCommand::class)->everyTenMinutes()->withoutOverlapping(15);
         $schedule->command(SendRemindersCommand::class)->everyFiveMinutes()->withoutOverlapping(10);
     }
 
@@ -323,6 +327,7 @@ class ServiceProvider extends AddonServiceProvider
                     $nav->item(__('statamic-booking::cp.calendars'))->route('booking.calendars.index')->can('manage booking setup'),
                     $nav->item(__('statamic-booking::cp.google'))->route('booking.google.index')->can('manage booking setup'),
                     $nav->item(__('statamic-booking::cp.microsoft'))->route('booking.microsoft.index')->can('manage booking setup'),
+                    $nav->item(__('statamic-booking::cp.caldav'))->route('booking.caldav.index')->can('manage booking setup'),
                 ]);
         });
 
