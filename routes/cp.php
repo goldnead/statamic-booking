@@ -4,6 +4,7 @@ use Goldnead\StatamicBooking\Http\Controllers\Cp\AvailabilityController;
 use Goldnead\StatamicBooking\Http\Controllers\Cp\BookingActionController;
 use Goldnead\StatamicBooking\Http\Controllers\Cp\CalendarsController;
 use Goldnead\StatamicBooking\Http\Controllers\Cp\EventTypesController;
+use Goldnead\StatamicBooking\Http\Controllers\Cp\GoogleController;
 use Goldnead\StatamicBooking\Http\Controllers\Cp\SetupActionController;
 use Illuminate\Support\Facades\Route;
 
@@ -16,6 +17,16 @@ Route::prefix('booking')->name('booking.')->group(function () {
     Route::middleware('can:manage booking setup')->group(function () {
         Route::get('availability', [AvailabilityController::class, 'index'])->name('availability');
         Route::patch('availability', [AvailabilityController::class, 'update']);
+
+        Route::prefix('google')->name('google.')->controller(GoogleController::class)->group(function () {
+            Route::get('/', 'index')->name('index');
+            Route::get('connect', 'connect')->name('connect');
+            // The address registered with Google as redirect URI: <cp>/booking/google/callback.
+            Route::get('callback', 'callback')->name('callback');
+            Route::patch('/', 'update')->name('update');
+            Route::post('resync', 'resync')->name('resync');
+            Route::delete('/', 'disconnect')->name('disconnect');
+        });
 
         foreach (['event-types' => EventTypesController::class, 'calendars' => CalendarsController::class] as $path => $controller) {
             Route::prefix($path)->name($path.'.')->group(function () use ($controller) {

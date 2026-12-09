@@ -78,5 +78,9 @@ return [
     'reminders_summary' => ':due due, :sent sent, :failed failed',
     'holds_summary' => ':released released, :failed failed',
     'payment_conflict' => 'Double booked, please move one of the appointments. Payment arrived after the hold expired and the slot had been taken in the meantime.',
+    'google_event_summary' => ':title with :name',
+    'google_event_requested' => '(request)',
+    'google_event_fallback' => 'Appointment',
+    'google_event_guest' => 'Guest: :name (:email)',
     'booking_limit' => 'No further booking is possible for this email address right now. Please get in touch directly.',
 ];

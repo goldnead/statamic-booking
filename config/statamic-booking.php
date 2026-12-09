@@ -71,6 +71,27 @@ return [
             // bookings) until it is healthy again, `ignore` keeps using its last cached data.
             'when_unhealthy' => 'block',
         ],
+
+        // Google Calendar through OAuth (CP: Booking, Google calendar). Every site brings its own
+        // Google Cloud project: create an OAuth client of type "Web application", enable the Google
+        // Calendar API, and register the redirect address the CP page shows. Leave the consent screen
+        // on "In production" with you as the only user, otherwise Google ends the link after 7 days.
+        // The same `feeds.when_unhealthy` rule applies when Google cannot be read.
+        'google' => [
+            'client_id' => env('BOOKING_GOOGLE_CLIENT_ID'),
+            'client_secret' => env('BOOKING_GOOGLE_CLIENT_SECRET'),
+
+            // How far ahead the busy times are copied (at least as far as any appointment type can be booked).
+            'horizon_days' => 90,
+
+            // Whether the events written to Google block time there ("busy") or only show up ("free").
+            // Free is the default: the booking table is authoritative, and a busy event would block the
+            // guest's own old slot while rescheduling. Turn it on if other people or tools book against
+            // this calendar.
+            'mark_busy' => false,
+
+            'timeout_seconds' => 10,
+        ],
     ],
 
     /*

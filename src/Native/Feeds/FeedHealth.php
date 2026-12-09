@@ -5,6 +5,7 @@ namespace Goldnead\StatamicBooking\Native\Feeds;
 use Carbon\CarbonImmutable;
 use DateTimeInterface;
 use Goldnead\StatamicBooking\Models\Feed;
+use Goldnead\StatamicBooking\Native\Google\GoogleHealth;
 
 /**
  * An active calendar is unhealthy when it never loaded or its last successful
@@ -46,7 +47,7 @@ class FeedHealth
         return config('statamic-booking.native.feeds.when_unhealthy', 'block') !== 'ignore';
     }
 
-    /** Whether an unhealthy active calendar currently keeps every slot closed. */
+    /** Whether an unhealthy active calendar (a feed or the Google connection) currently keeps every slot closed. */
     public static function anyBlocking(?CarbonImmutable $now = null): bool
     {
         if (! self::blocks()) {
@@ -59,7 +60,7 @@ class FeedHealth
             }
         }
 
-        return false;
+        return GoogleHealth::blocking($now);
     }
 
     private static function createdAt(Feed $feed): ?CarbonImmutable
