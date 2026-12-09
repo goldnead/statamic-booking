@@ -379,7 +379,7 @@ class BookingController
     {
         foreach (['_booking_calendar', '_booking_picker'] as $field) {
             $anchor = $request->input($field);
-            if (is_string($anchor) && preg_match('/^booking-(calendar|picker)-[a-z0-9_-]+-\d+$/i', $anchor) === 1) {
+            if (is_string($anchor) && preg_match('/^booking-(calendar|picker)-[a-z0-9_-]+-\d+\z/i', $anchor) === 1) {
                 return $anchor;
             }
         }
