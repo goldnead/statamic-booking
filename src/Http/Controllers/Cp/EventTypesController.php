@@ -14,6 +14,9 @@ use Statamic\Fields\Blueprint;
 
 class EventTypesController extends SetupListingController
 {
+    /** @var list<string> */
+    public const RESERVED_HANDLES = ['embed', 'once', 'manage', 'booked', 'assets', 'feed', 'slots', 'days'];
+
     protected const PAGE = 'event-types';
 
     protected const LEAD = 'title';
@@ -70,6 +73,12 @@ class EventTypesController extends SetupListingController
 
         $blueprint = $this->blueprint($record);
         $values = PublishForm::make($blueprint)->submit($request->only($blueprint->fields()->all()->keys()->all()));
+        // Diese Handles kollidieren mit festen Pfaden unter /native/ (embed/<handle>, once, manage, ...).
+        Validator::make(
+            ['handle' => $values['handle'] ?? null],
+            ['handle' => ['not_in:'.implode(',', self::RESERVED_HANDLES)]],
+            ['handle.not_in' => __('statamic-booking::cp.handle_reserved', ['handles' => implode(', ', self::RESERVED_HANDLES)])],
+        )->validate();
         // Blueprint rules are plain strings and cannot depend on a sibling field, so the link check lives here.
         if (($values['location_type'] ?? null) === 'link' && filled($values['location_value'] ?? null)) {
             Validator::make(

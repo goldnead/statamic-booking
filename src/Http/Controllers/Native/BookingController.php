@@ -34,7 +34,7 @@ class BookingController
         // Die zwei überlappenden Pfade bedienen weiterhin die JSON-API
         // einer Terminart namens "embed" und die iframe-Ansicht für "slots"/"days".
         if ($type === 'embed' && ! $request->expectsJson() && ! $request->hasAny(['from', 'to'])) {
-            return app(BookingPageController::class)->embed($request, 'slots');
+            return app(BookingPageController::class)->embed($request, 'slots')->header('Vary', 'Accept');
         }
         $request->headers->set('Accept', 'application/json');
         $event = $this->activeType($type);
@@ -61,13 +61,13 @@ class BookingController
             'slots' => $slots,
             // Closed because a calendar feed does not load, not because nothing is free.
             'unavailable' => $slots === [] && FeedHealth::anyBlocking(),
-        ]);
+        ])->header('Vary', 'Accept');
     }
 
     public function days(Request $request, string $type): JsonResponse|Response
     {
         if ($type === 'embed' && ! $request->expectsJson() && ! $request->has('month')) {
-            return app(BookingPageController::class)->embed($request, 'days');
+            return app(BookingPageController::class)->embed($request, 'days')->header('Vary', 'Accept');
         }
         $request->headers->set('Accept', 'application/json');
         $event = $this->activeType($type);
@@ -86,7 +86,7 @@ class BookingController
             'month' => $month,
             'days' => (object) $days,
             'unavailable' => $days === [] && FeedHealth::anyBlocking(),
-        ]);
+        ])->header('Vary', 'Accept');
     }
 
     public function book(Request $request, string $type): JsonResponse|RedirectResponse|Response

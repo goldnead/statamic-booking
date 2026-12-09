@@ -34,6 +34,17 @@
     return frame;
   }
 
+  // Only http(s) targets reach the host page: javascript: and data: URLs are dropped.
+  function safeRedirect(value) {
+    if (typeof value !== 'string') return undefined;
+    try {
+      const url = new URL(value, location.href);
+      return ['http:', 'https:'].includes(url.protocol) ? value : undefined;
+    } catch {
+      return undefined;
+    }
+  }
+
   // https://html.spec.whatwg.org/multipage/web-messaging.html#security
   window.addEventListener('message', event => {
     for (const [frame, options] of frames) {
@@ -48,7 +59,8 @@
       if (message.type === 'dismiss') options.dialog?.close();
       if (message.type === 'booked' && ['booked', 'requested'].includes(message.status)) {
         const detail = { status: message.status };
-        if (typeof message.redirect === 'string') detail.redirect = message.redirect;
+        const redirect = safeRedirect(message.redirect);
+        if (redirect) detail.redirect = redirect;
         frame.dispatchEvent(new CustomEvent('statamic-booking:booked', { bubbles: true, detail }));
         if (options.closeOnBooked) options.dialog?.close();
       }

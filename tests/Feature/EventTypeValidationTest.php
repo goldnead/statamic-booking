@@ -31,6 +31,23 @@ class EventTypeValidationTest extends TestCase
         $this->assertSame(1440, EventType::query()->sole()->duration_minutes);
     }
 
+    public function test_reserved_route_words_cannot_be_event_type_handles(): void
+    {
+        foreach (['embed', 'once', 'manage', 'booked', 'assets', 'feed', 'slots', 'days'] as $handle) {
+            $this->postJson('/cp/booking/event-types', $this->data(['handle' => $handle]))
+                ->assertUnprocessable()->assertJsonValidationErrors('handle');
+        }
+        $this->assertSame(0, EventType::query()->count());
+
+        foreach (['en' => 'is reserved for booking routes', 'de' => 'für Buchungspfade reserviert'] as $locale => $text) {
+            app()->setLocale($locale);
+            $this->postJson('/cp/booking/event-types', $this->data(['handle' => 'embed']))
+                ->assertJsonPath('errors.handle.0', fn (string $message) => str_contains($message, $text));
+        }
+
+        $this->postJson('/cp/booking/event-types', $this->data(['handle' => 'embed-intro']))->assertOk();
+    }
+
     public static function addresses(): array
     {
         return [

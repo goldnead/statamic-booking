@@ -13,6 +13,7 @@ use Goldnead\StatamicBooking\Native\SlotTakenException;
 use Goldnead\StatamicBooking\Tests\TestCase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
+use LogicException;
 use Throwable;
 
 /**
@@ -44,6 +45,9 @@ class ConcurrentBookingTest extends TestCase
 
     private const B = 'booking_b';
 
+    /** Der einzige Test, der auch unter SQLite laeuft (zwei Verbindungen auf eine Memory-DB). */
+    private const SQLITE_TEST = 'test_two_connections_cannot_redeem_the_same_link_even_for_different_slots';
+
     private EventType $type;
 
     private BookingService $service;
@@ -53,7 +57,11 @@ class ConcurrentBookingTest extends TestCase
     protected function setUp(): void
     {
         if (env('DB_DRIVER', 'sqlite') !== 'mysql') {
-            if ($this->name() !== 'test_two_connections_cannot_redeem_the_same_link_even_for_different_slots') {
+            // Eine Umbenennung darf den Test nicht still ueberspringen lassen: laut fehlschlagen.
+            if (! method_exists($this, self::SQLITE_TEST)) {
+                throw new LogicException('SQLITE_TEST verweist auf keine Testmethode mehr: '.self::SQLITE_TEST);
+            }
+            if ($this->name() !== self::SQLITE_TEST) {
                 $this->markTestSkipped('Braucht echte Zeilensperren und zwei Verbindungen: laeuft nur gegen MySQL (DB_DRIVER=mysql, phpunit.mysql.xml). SQLite ignoriert FOR UPDATE.');
             }
             $this->sqlite = true;

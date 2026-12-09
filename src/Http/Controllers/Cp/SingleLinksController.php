@@ -78,9 +78,12 @@ class SingleLinksController extends CpController
 
     public function destroy(int $link): RedirectResponse
     {
-        SingleLink::query()->findOrFail($link)->delete();
+        $deleted = SingleLink::query()->findOrFail($link)->delete();
 
-        return redirect(cp_route('booking.single-links.index'));
+        return redirect(cp_route('booking.single-links.index'))->with(
+            $deleted ? 'success' : 'error',
+            __($deleted ? 'statamic-booking::cp.single_links.deleted' : 'statamic-booking::cp.single_links.delete_failed'),
+        );
     }
 
     private function url(SingleLink $link): ?string
