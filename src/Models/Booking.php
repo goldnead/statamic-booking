@@ -20,6 +20,7 @@ use Illuminate\Support\Carbon;
  * @property CarbonImmutable|null $hold_expires_at
  * @property CarbonImmutable|null $reminder_sent_at
  * @property Carbon|null $created_at
+ * @property Carbon|null $updated_at
  * @property int|null $id
  * @property string|null $token_hash
  * @property-read EventType|null $eventType

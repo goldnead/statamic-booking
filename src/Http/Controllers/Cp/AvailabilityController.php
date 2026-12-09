@@ -9,6 +9,8 @@ use Goldnead\StatamicBooking\Models\Block;
 use Goldnead\StatamicBooking\Models\Override;
 use Goldnead\StatamicBooking\Models\Schedule;
 use Goldnead\StatamicBooking\Support\Setup;
+use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Validation\ValidationException;
@@ -27,7 +29,7 @@ class AvailabilityController extends CpController
             return $setup;
         }
 
-        $schedule = Schedule::query()->find(1) ?? new Schedule;
+        $schedule = Schedule::current();
         $now = CarbonImmutable::now($schedule->timezone);
         $weekly = [];
         foreach (self::DAYS as $day) {
@@ -54,8 +56,22 @@ class AvailabilityController extends CpController
                 'note' => $block->getAttribute('note'),
             ])->all();
 
-        return PublishForm::make($this->blueprint())->asConfig()->title($title)->submittingTo(cp_route('booking.availability'))
+        $feedUrl = route('statamic-booking.feed', $schedule->ensureFeedToken());
+
+        return PublishForm::make($this->blueprint($feedUrl))->asConfig()->title($title)->submittingTo(cp_route('booking.availability'))
             ->values(['timezone' => $schedule->timezone] + compact('weekly', 'overrides', 'blocks'));
+    }
+
+    /** JSON for a script, a redirect back to the screen for the Inertia page (which then shows the new address). */
+    public function regenerateFeed(Request $request): JsonResponse|RedirectResponse
+    {
+        $this->authorize('manage booking setup');
+
+        $token = Schedule::current()->regenerateFeedToken();
+
+        return $request->expectsJson()
+            ? response()->json(['url' => route('statamic-booking.feed', $token)], 200, ['Cache-Control' => 'no-store'])
+            : back()->with('success', __('statamic-booking::cp.subscription_regenerated'));
     }
 
     public function update(Request $request): array
@@ -149,7 +165,7 @@ class AvailabilityController extends CpController
         return [$row['from'], $row['to']];
     }
 
-    private function blueprint(): Blueprint
+    private function blueprint(?string $feedUrl = null): Blueprint
     {
         $zones = DateTimeZone::listIdentifiers(DateTimeZone::ALL);
         $grid = ['mode' => 'table', 'width' => 100, 'full_width_setting' => true];
@@ -180,6 +196,11 @@ class AvailabilityController extends CpController
                     $note,
                 ]]),
             ],
-        ]);
+        ] + ($feedUrl === null ? [] : ['subscription_calendar' => [
+            SetupBlueprint::field('subscription_url', 'calendar_subscription', [
+                'url' => $feedUrl,
+                'regenerate_url' => cp_route('booking.feed.regenerate'),
+            ]),
+        ]]));
     }
 }

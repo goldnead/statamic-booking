@@ -1,6 +1,7 @@
 <?php
 
 use Goldnead\StatamicBooking\Http\Controllers\Native\BookingController;
+use Goldnead\StatamicBooking\Http\Controllers\Native\CalendarSubscriptionFeedController;
 use Goldnead\StatamicBooking\Http\Controllers\Native\PickerAssetController;
 use Goldnead\StatamicBooking\Http\Controllers\WebhookController;
 use Illuminate\Support\Facades\Route;
@@ -54,3 +55,9 @@ Route::prefix('/!/statamic-booking/native')
 Route::get('/!/statamic-booking/native/assets/{file}', PickerAssetController::class)
     ->whereIn('file', ['picker.js', 'picker.css'])
     ->name('statamic-booking.native.assets');
+
+Route::middleware('throttle:statamic-booking')->group(function (): void {
+    Route::get('/!/statamic-booking/feed/{token}.ics', CalendarSubscriptionFeedController::class)
+        ->where('token', '[A-Za-z0-9]{40}')
+        ->name('statamic-booking.feed');
+});

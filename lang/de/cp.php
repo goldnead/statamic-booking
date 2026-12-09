@@ -1,6 +1,12 @@
 <?php
 
 return [
+    'subscription_calendar' => 'Abo-Kalender',
+    'subscription_regenerated' => 'Neue Adresse erzeugt. Die alte funktioniert nicht mehr.',
+    'subscription_url' => 'Geheime Abo-Adresse',
+    'subscription_regenerate' => 'Neue Adresse erzeugen',
+    'subscription_confirm' => 'Die bisherige Adresse wird sofort ungültig. Verwende für bestehende Abos anschließend die neue Adresse.',
+    'subscription_failed' => 'Die neue Adresse konnte nicht geladen werden. Lade die Seite neu, um die aktuelle Adresse zu sehen.',
     'manage_setup' => 'Terminarten, Verfügbarkeit und Kalender verwalten',
     'manage_bookings' => 'Buchungen verwalten',
     'event-types' => 'Terminarten',

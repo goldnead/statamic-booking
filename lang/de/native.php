@@ -1,6 +1,11 @@
 <?php
 
 return [
+    'subscription_name' => 'Buchungen',
+    'subscription_appointment' => 'Termin',
+    'subscription_summary' => ':title mit :guest',
+    'subscription_requested' => ' (Anfrage)',
+    'subscription_held' => ' (reserviert)',
     'no_coaching_credit' => 'Für diesen Termin und diese E-Mail-Adresse ist kein Coaching-Guthaben verfügbar.',
     'coaching_cancellation' => 'Bei einer Absage weniger als :hours Stunden vor dem Termin verfällt eine dafür reservierte Coaching-Einheit.',
     'booking_unavailable' => 'Die Buchung ist gerade nicht möglich.',

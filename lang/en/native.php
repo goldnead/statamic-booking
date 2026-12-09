@@ -1,6 +1,11 @@
 <?php
 
 return [
+    'subscription_name' => 'Bookings',
+    'subscription_appointment' => 'Appointment',
+    'subscription_summary' => ':title with :guest',
+    'subscription_requested' => ' (Request)',
+    'subscription_held' => ' (reserved)',
     'no_coaching_credit' => 'There is no available coaching credit for this appointment and email address.',
     'coaching_cancellation' => 'If you cancel less than :hours hours before the appointment, any reserved coaching credit will be used.',
     'booking_unavailable' => 'Booking is currently unavailable.',

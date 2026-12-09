@@ -4,10 +4,12 @@ namespace Goldnead\StatamicBooking\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Str;
 
 /**
  * @property string $timezone
  * @property array<string, list<array{string, string}>> $weekly
+ * @property string|null $feed_token
  */
 class Schedule extends Model
 {
@@ -37,8 +39,25 @@ class Schedule extends Model
         return Booking::tableName().'_schedule';
     }
 
+    public function ensureFeedToken(): string
+    {
+        return $this->feed_token ?? DB::transaction(function (): string {
+            $schedule = self::lockCurrent();
+
+            return $schedule->feed_token ?? $schedule->regenerateFeedToken();
+        });
+    }
+
+    public function regenerateFeedToken(): string
+    {
+        $token = Str::random(40);
+        $this->update(['feed_token' => $token]);
+
+        return $token;
+    }
+
     protected function casts(): array
     {
-        return ['weekly' => 'array'];
+        return ['weekly' => 'array', 'feed_token' => 'encrypted'];
     }
 }

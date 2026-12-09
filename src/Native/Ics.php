@@ -13,7 +13,6 @@ class Ics
     {
         $start = $booking->scheduled_at?->toImmutable()->utc()
             ?? throw new LogicException('A calendar attachment needs a start date.');
-        $appHost = parse_url((string) config('app.url'), PHP_URL_HOST) ?: 'localhost';
         $format = 'Ymd\THis\Z';
 
         $lines = [
@@ -22,7 +21,7 @@ class Ics
             'PRODID:-//Goldnead//Statamic Booking//EN',
             'METHOD:'.($cancelled ? 'CANCEL' : 'REQUEST'),
             'BEGIN:VEVENT',
-            'UID:'.self::escape($booking->external_id.'@'.$appHost),
+            'UID:'.self::uid($booking),
             'SEQUENCE:'.($cancelled ? '1' : '0'),
             'DTSTAMP:'.($now ?? CarbonImmutable::now())->utc()->format($format),
             'DTSTART:'.$start->format($format),
@@ -50,7 +49,14 @@ class Ics
         return implode("\r\n", array_map(self::fold(...), $lines))."\r\n";
     }
 
-    private static function escape(string $value): string
+    public static function uid(Booking $booking): string
+    {
+        $appHost = parse_url((string) config('app.url'), PHP_URL_HOST) ?: 'localhost';
+
+        return self::escape($booking->external_id.'@'.$appHost);
+    }
+
+    public static function escape(string $value): string
     {
         $value = str_replace(["\r\n", "\r"], "\n", $value);
         $value = preg_replace('/[\x00-\x08\x0B-\x1F\x7F]/', '', $value) ?? $value;
@@ -63,7 +69,7 @@ class Ics
         return str_replace('%40', '@', rawurlencode($email));
     }
 
-    private static function fold(string $line): string
+    public static function fold(string $line): string
     {
         $folded = '';
         while (strlen($line) > 75) {

@@ -1,6 +1,12 @@
 <?php
 
 return [
+    'subscription_calendar' => 'Calendar subscription',
+    'subscription_regenerated' => 'New URL generated. The old one no longer works.',
+    'subscription_url' => 'Secret subscription URL',
+    'subscription_regenerate' => 'Generate new URL',
+    'subscription_confirm' => 'The current URL will stop working immediately. Update existing subscriptions with the new URL.',
+    'subscription_failed' => 'The new URL could not be loaded. Reload the page to see the current URL.',
     'manage_setup' => 'Manage booking setup',
     'manage_bookings' => 'Manage bookings',
     'event-types' => 'Event types',

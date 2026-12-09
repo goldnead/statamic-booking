@@ -16,6 +16,7 @@ Route::prefix('booking')->name('booking.')->group(function () {
     Route::middleware('can:manage booking setup')->group(function () {
         Route::get('availability', [AvailabilityController::class, 'index'])->name('availability');
         Route::patch('availability', [AvailabilityController::class, 'update']);
+        Route::post('feed/regenerate', [AvailabilityController::class, 'regenerateFeed'])->name('feed.regenerate');
 
         foreach (['event-types' => EventTypesController::class, 'calendars' => CalendarsController::class] as $path => $controller) {
             Route::prefix($path)->name($path.'.')->group(function () use ($controller) {

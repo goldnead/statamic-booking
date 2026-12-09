@@ -10,6 +10,7 @@ import SetupIndex from './pages/Setup/Index.vue';
 import SetupRequired from './pages/SetupRequired.vue';
 
 Statamic.booting(() => {
+    Statamic.$components.register('calendar_subscription-fieldtype', import.meta.glob('./CalendarSubscription.vue', { eager: true, import: 'default' })['./CalendarSubscription.vue']);
     Statamic.$inertia.register('statamic-booking::Setup/Index', SetupIndex);
     Statamic.$inertia.register('statamic-booking::Bookings/Index', BookingsIndex);
     Statamic.$inertia.register('statamic-booking::SetupRequired', SetupRequired);
