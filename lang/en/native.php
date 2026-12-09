@@ -124,7 +124,7 @@ return [
     'validation_name' => 'Please enter your name.',
     'validation_email' => 'Please enter a valid email address.',
     'validation_required' => 'Please fill in this field.',
-    'validation_accepted' => 'Please tick the box to continue.',
+    'validation_accepted' => 'Please agree so I can confirm your appointment.',
     'calendar_step_day' => 'Choose a day',
     'calendar_step_time' => 'Choose a time',
     'calendar_step_details' => 'Your details',

@@ -244,7 +244,8 @@ class CalendarTagTest extends TestCase
         // Empty submit marks every invalid field with its own message; a valid field loses mark and message at once.
         $this->assertStringContainsString('export function checkForm(form, messages)', $options);
         $this->assertStringContainsString("field.removeAttribute('aria-invalid')", $options);
-        $this->assertStringContainsString('Bitte setze den Haken, um fortzufahren.', html_entity_decode($html));
+        // The messages travel as JSON in `data-messages`, so the umlaut is escaped there.
+        $this->assertStringContainsString(trim(json_encode('Bitte stimm zu, damit ich dir den Termin bestätigen kann.'), '"'), html_entity_decode($html));
         $this->assertStringContainsString('Bitte gib deinen Namen an.', html_entity_decode($html));
         $this->assertStringContainsString('progress(calendar, form)', file_get_contents(__DIR__.'/../../resources/dist-front/calendar.js'));
     }

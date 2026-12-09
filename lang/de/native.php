@@ -124,7 +124,7 @@ return [
     'validation_name' => 'Bitte gib deinen Namen an.',
     'validation_email' => 'Bitte gib eine gültige E-Mail-Adresse an.',
     'validation_required' => 'Bitte fülle dieses Feld aus.',
-    'validation_accepted' => 'Bitte setze den Haken, um fortzufahren.',
+    'validation_accepted' => 'Bitte stimm zu, damit ich dir den Termin bestätigen kann.',
     'calendar_step_day' => 'Tag wählen',
     'calendar_step_time' => 'Uhrzeit wählen',
     'calendar_step_details' => 'Deine Angaben',
