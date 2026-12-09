@@ -21,7 +21,8 @@ const bounds = computed(() => {
     let start = 7;
     let end = 20;
     for (const column of columns.value) {
-        for (const item of [...column.windows, ...column.blocks, ...column.bookings]) {
+        // Blocks (a holiday can span days) do not stretch the grid; they are cut to it below.
+        for (const item of [...column.windows, ...column.bookings]) {
             start = Math.min(start, Math.floor(item.start / 60));
             end = Math.max(end, Math.ceil(item.end / 60));
         }
@@ -32,7 +33,8 @@ const bounds = computed(() => {
 const hourHeight = 64;
 const hours = computed(() => Array.from({ length: bounds.value.end - bounds.value.start }, (_, index) => bounds.value.start + index));
 const position = (minute) => (minute / 60 - bounds.value.start) * hourHeight;
-const intervalStyle = ({ start, end }) => ({ top: position(start) + 'px', height: (position(end) - position(start)) + 'px' });
+const clamp = (minute) => Math.min(Math.max(minute, bounds.value.start * 60), bounds.value.end * 60);
+const intervalStyle = ({ start, end }) => ({ top: position(clamp(start)) + 'px', height: (position(clamp(end)) - position(clamp(start))) + 'px' });
 const hourLabel = (hour) => formatTime(Date.UTC(2000, 0, 1, hour), props.locale, 'UTC');
 const nowMinute = computed(() => {
     const parts = new Intl.DateTimeFormat('en', { timeZone: props.timezone, hourCycle: 'h23', hour: 'numeric', minute: 'numeric' })
@@ -64,12 +66,18 @@ const nowMinute = computed(() => {
                     class="border-t border-content-border bg-content-bg dark:bg-gray-900"></div>
                 <div v-for="item in column.windows" :key="item.event.start"
                     :style="intervalStyle(item)" class="absolute inset-x-0 bg-success/15 dark:bg-success/20"
-                    :title="column.override?.note || __(agendaKey(column.override ? 'adjusted' : 'available'))"></div>
+                    :title="column.override?.note || __(agendaKey(column.override ? 'adjusted' : 'available'))">
+                    <span class="sr-only">{{ column.override?.note || __(agendaKey(column.override ? 'adjusted' : 'available')) }}</span>
+                </div>
                 <div v-if="column.override?.closed" class="agenda-block absolute inset-0 bg-gray-200/70 text-gray-400 dark:bg-gray-800/80 dark:text-gray-600"
-                    :title="column.override.note || __(agendaKey('closed'))"></div>
+                    :title="column.override.note || __(agendaKey('closed'))">
+                    <span class="sr-only">{{ column.override.note || __(agendaKey('closed')) }}</span>
+                </div>
                 <div v-for="item in column.blocks" :key="item.event.id"
                     :style="intervalStyle(item)" class="agenda-block absolute inset-x-0 bg-gray-200/70 text-gray-400 dark:bg-gray-800/80 dark:text-gray-600"
-                    :title="item.event.note || __(agendaKey('blocked'))"></div>
+                    :title="item.event.note || __(agendaKey('blocked'))">
+                    <span class="sr-only">{{ item.event.note || __(agendaKey('blocked')) }}</span>
+                </div>
 
                 <div v-for="item in column.bookings" :key="item.event.id" class="absolute py-px"
                     :style="{ ...intervalStyle(item), insetInlineStart: (100 * item.column / item.width) + '%', width: (100 / item.width) + '%' }">

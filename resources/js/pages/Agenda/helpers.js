@@ -74,7 +74,12 @@ export function segments(events, day) {
         const startDay = event.start.slice(0, 10);
         const endDay = event.end.slice(0, 10);
         const start = startDay < day ? 0 : clockMinute(event.start);
-        const end = endDay > day ? 1440 : clockMinute(event.end);
+        let end = endDay > day ? 1440 : clockMinute(event.end);
+        if (startDay === day && endDay === day) {
+            // Across a clock change the wall-clock difference lies; the real duration does not.
+            const real = (Date.parse(event.end) - Date.parse(event.start)) / 60000;
+            if (real > 0) end = Math.min(1440, start + real);
+        }
         if (startDay > day || endDay < day || (startDay < day && end === 0)) return [];
 
         // Keep short or zero-duration records reachable with the keyboard.

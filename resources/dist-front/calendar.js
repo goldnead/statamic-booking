@@ -136,9 +136,14 @@ for (const calendar of document.querySelectorAll('[data-booking-calendar]')) {
 			times();
 			rove(days().find(cell => cell.dataset.day === (focus || selected)) || days()[0], !!focus);
 			history.replaceState(history.state, '', link(month, selected));
-			status.textContent = message || (unavailable ? data.unavailable : '');
+			const count = groups.get(selected)?.length || 0;
+			// A live region that is only emptied says nothing: tell what the day offers.
+			status.textContent = message || (unavailable ? data.unavailable : selected
+				? dateLabel(new Date(selected)) + ', ' + (count === 1 ? data.oneTime : data.manyTimes).replace(':count', count) : '');
+			return true;
 		} catch {
 			status.textContent = data.error;
+			return false;
 		} finally {
 			controls(false);
 		}
@@ -155,7 +160,8 @@ for (const calendar of document.querySelectorAll('[data-booking-calendar]')) {
 		if (!anchor || event.ctrlKey || event.metaKey || event.shiftKey) return;
 		event.preventDefault();
 		if (busy || booked || !anchor.href) return;
-		load(anchor.dataset.target || month, anchor.dataset.day, anchor.dataset.day);
+		// If the data cannot be fetched, the link itself still works (that is what it is for).
+		load(anchor.dataset.target || month, anchor.dataset.day, anchor.dataset.day).then(ok => ok || location.assign(anchor.href));
 	});
 	grid.addEventListener('keydown', event => {
 		const cell = event.target;
@@ -208,6 +214,7 @@ for (const calendar of document.querySelectorAll('[data-booking-calendar]')) {
 			} else if (!response.ok) {
 				status.textContent = result.message || data.error;
 			} else if (result.checkout_url || result.manage_url) {
+				booked = true;
 				location.assign(result.checkout_url || result.manage_url);
 			} else {
 				status.textContent = data.checkEmail;

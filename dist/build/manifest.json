@@ -1,6 +1,6 @@
 {
   "resources/css/cp.css": {
-    "file": "assets/cp-DRYNXP3h.css",
+    "file": "assets/cp-BPQNyrz3.css",
     "name": "cp",
     "names": [
       "cp.css"
@@ -9,12 +9,12 @@
     "isEntry": true
   },
   "resources/js/cp.js": {
-    "file": "assets/cp-nUHDCYga.js",
+    "file": "assets/cp-kTwfKlG4.js",
     "name": "cp",
     "src": "resources/js/cp.js",
     "isEntry": true,
     "css": [
-      "assets/cp-DEqnXiE8.css"
+      "assets/cp-CCNoTUXf.css"
     ]
   }
 }

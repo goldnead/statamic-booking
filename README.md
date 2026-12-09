@@ -193,6 +193,8 @@ Der Kalender zeigt freie Tage im Monatsraster. Die Monatsnavigation reicht vom a
 bis zum letzten Monat des Buchungshorizonts der Terminart (`max_days_ahead`). Der Monat und
 der gewählte Tag stehen in `booking_month=YYYY-MM` und `booking_day=YYYY-MM-DD`. Im aktuellen
 Monat ist ohne gültige Tagesauswahl der erste Tag mit freien Zeiten vorausgewählt.
+Monat und Tag gelten für die ganze Seite: Setze deshalb nur einen Kalender auf eine Seite
+(zwei Terminarten bekommen sonst denselben Monat und Tag).
 
 Monats- und Tageslinks, Uhrzeiten und das Formular funktionieren ohne JavaScript. Das Raster
 folgt der Zeitzone des Terminplans. Mit JavaScript erscheinen die Uhrzeiten in der Zeitzone des

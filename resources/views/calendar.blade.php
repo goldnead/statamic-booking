@@ -119,7 +119,7 @@
             <div>
                 <label for="{{ $id }}-{{ $field }}">{{ $t($field) }}</label>
                 <input id="{{ $id }}-{{ $field }}" type="{{ $inputType }}" name="{{ $field }}"
-                    autocomplete="{{ $field }}" maxlength="255" required
+                    autocomplete="{{ $field }}" maxlength="200" required
                     aria-describedby="{{ $id }}-{{ $field }}-error"
                     value="{{ $previous && is_string(old($field)) ? old($field) : '' }}">
                 <p id="{{ $id }}-{{ $field }}-error" data-field-error="{{ $field }}"

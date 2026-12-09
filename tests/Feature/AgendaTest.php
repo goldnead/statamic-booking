@@ -98,7 +98,7 @@ class AgendaTest extends TestCase
 
         $url = self::PAGE.'/events?from=2027-03-28&to=2027-03-28';
         $this->getJson($url)->assertOk()
-            ->assertJsonCount(7, 'bookings')
+            ->assertJsonCount(4, 'bookings')
             ->assertJsonPath('bookings.1.start', '2027-03-28T00:00:00+01:00')
             ->assertJsonMissingPath('bookings.1.email')
             ->assertDontSee('guest@example.test')

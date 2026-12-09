@@ -137,6 +137,27 @@ class CalendarTagTest extends TestCase
         $this->assertSame('Introduction', Booking::firstOrFail()->meta['answers']['topic']);
     }
 
+    public function test_plain_form_conflict_returns_to_the_calendar_with_the_message_and_the_input(): void
+    {
+        Mail::fake();
+        $url = '/!/calendar-test?booking_month=2026-12&booking_day=2026-12-14';
+        $input = [
+            '_booking_calendar' => 'booking-calendar-intro-1',
+            'start' => '2026-12-14T09:00:00Z',
+            'name' => 'Maria',
+            'email' => 'maria@example.com',
+            'timezone' => 'Europe/Berlin',
+            'website' => '',
+            'answers' => ['topic' => 'Introduction'],
+        ];
+        $this->from($url)->post(self::PREFIX.'intro/book', $input)->assertRedirect();
+
+        $response = $this->from($url)->post(self::PREFIX.'intro/book', ['email' => 'other@example.com'] + $input);
+
+        $response->assertRedirect($url.'#booking-calendar-intro-1')->assertSessionHasErrors('start');
+        $this->get($url)->assertOk()->assertSee('value="Maria"', false)->assertSee(__('statamic-booking::native.slot_taken'));
+    }
+
     public function test_invalid_event_type_is_hidden_and_logged_once(): void
     {
         $this->event->update(['active' => false]);
@@ -151,7 +172,7 @@ class CalendarTagTest extends TestCase
             $this->get(self::PREFIX.'assets/'.$file)->assertOk()->assertHeader('Content-Type', $type.'; charset=UTF-8');
         }
 
-        foreach (['picker.js' => 6000, 'calendar.js' => 9000, 'calendar.css' => 5000] as $file => $limit) {
+        foreach (['picker.js' => 6000, 'calendar.js' => 10000, 'calendar.css' => 5000] as $file => $limit) {
             $this->assertLessThan($limit, filesize(__DIR__.'/../../resources/dist-front/'.$file));
         }
     }

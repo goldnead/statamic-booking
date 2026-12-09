@@ -67,7 +67,10 @@ class AgendaController extends CpController
 
         $query = Booking::query()->where('scheduled_at', '<', $to);
         if (! $request->boolean('cancelled')) {
-            $query->where('status', '!=', Booking::STATUS_CANCELLED);
+            // What the slot finder treats as free again stays out of the way as well.
+            $query->whereNotIn('status', [Booking::STATUS_CANCELLED, Booking::STATUS_REJECTED, Booking::STATUS_EXPIRED])
+                ->where(fn ($query) => $query->where('status', '!=', Booking::STATUS_HELD)
+                    ->orWhere('hold_expires_at', '>', UtcDateTime::format(CarbonImmutable::now('UTC'))));
         }
 
         // Bound the query even for bookings that started on an earlier day.

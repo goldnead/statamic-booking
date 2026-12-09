@@ -276,6 +276,14 @@ class BookingController
 
         $redirect = $token === null ? back() : redirect()->route('statamic-booking.native.manage', ['token' => $token]);
 
-        return $redirect->withErrors(['start' => $message]);
+        $redirect->withErrors(['start' => $message])->withInput();
+
+        // Back to the calendar the guest was using, not to the top of the page.
+        $anchor = (string) $request->input('_booking_calendar');
+        if (preg_match('/^booking-calendar-[a-z0-9_-]+-\d+$/i', $anchor) === 1) {
+            $redirect->withFragment($anchor);
+        }
+
+        return $redirect;
     }
 }
