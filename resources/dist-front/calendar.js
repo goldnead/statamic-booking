@@ -1,4 +1,4 @@
-import { clearFieldErrors, dayParts, durationChoice, nextUrl, progress, seatNote, seatsOf, showFieldErrors, slotsUrl, timezones } from './booking-options.js';
+import { checkForm, clearFieldErrors, dayParts, durationChoice, nextUrl, progress, seatNote, seatsOf, showFieldErrors, slotsUrl, timezones } from './booking-options.js';
 
 const iso = date => date.toISOString().slice(0, 10);
 const shift = (date, days) => new Date(+date + days * 86400000);
@@ -208,13 +208,18 @@ for (const calendar of document.querySelectorAll('[data-booking-calendar]')) {
 	form.addEventListener('submit', async event => {
 		event.preventDefault();
 		if (submit.disabled) return;
+		clearFieldErrors(form, errors, duration);
+		const invalid = checkForm(form, JSON.parse(data.messages));
+		if (invalid) {
+			status.textContent = data.validation;
+			return invalid.focus();
+		}
 		const body = { answers: {} };
 		for (const [key, value] of new FormData(form)) {
 			if (key.startsWith('answers[')) body.answers[key.slice(8, -1)] = value;
 			else body[key] = value;
 		}
 		controls(true);
-		clearFieldErrors(form, errors, duration);
 		status.textContent = data.loading;
 		try {
 			const response = await fetch(form.action, {

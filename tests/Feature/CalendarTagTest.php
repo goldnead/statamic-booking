@@ -241,6 +241,11 @@ class CalendarTagTest extends TestCase
         $this->assertStringContainsString("form.addEventListener('input', update)", $options);
         $this->assertStringContainsString("form.addEventListener('change', update)", $options);
         $this->assertStringContainsString('checkValidity()', $options);
+        // Empty submit marks every invalid field with its own message; a valid field loses mark and message at once.
+        $this->assertStringContainsString('export function checkForm(form, messages)', $options);
+        $this->assertStringContainsString("field.removeAttribute('aria-invalid')", $options);
+        $this->assertStringContainsString('Bitte setze den Haken, um fortzufahren.', html_entity_decode($html));
+        $this->assertStringContainsString('Bitte gib deinen Namen an.', html_entity_decode($html));
         $this->assertStringContainsString('progress(calendar, form)', file_get_contents(__DIR__.'/../../resources/dist-front/calendar.js'));
     }
 

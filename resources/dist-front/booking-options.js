@@ -104,13 +104,37 @@ export function progress(calendar, form) {
         time: () => form.querySelector('[name=start]:checked'),
         details: () => [...calendar.querySelectorAll('.booking-calendar__details :is(input, select, textarea)')].every(field => field.checkValidity()),
     };
-    const update = () => {
+    const update = event => {
         for (const step of calendar.querySelectorAll('[data-stage]')) step.toggleAttribute('data-done', !!done[step.dataset.stage]());
+        // A marked field that is valid again loses its mark and its message at once; the status line goes with the last one.
+        for (const field of form.querySelectorAll('[aria-invalid]')) {
+            if (event?.target.name && event.target.name !== field.name) continue;
+            if (field.name === 'start' ? !form.querySelector('[name=start]:checked') : !field.checkValidity()) continue;
+            field.removeAttribute('aria-invalid');
+            document.getElementById(field.getAttribute('aria-describedby')).hidden = true;
+        }
+        const status = calendar.querySelector('[data-status]');
+        if (status.textContent === calendar.dataset.validation && !form.querySelector('[aria-invalid]')) status.textContent = '';
     };
     form.addEventListener('input', update);
     form.addEventListener('change', update);
     update();
     return update;
+}
+
+// Marks every invalid required field with its own message (the first problem of each), the way the server does.
+export function checkForm(form, messages) {
+    let first;
+    for (const field of form.querySelectorAll(':invalid')) {
+        const error = document.getElementById(field.getAttribute('aria-describedby'));
+        if (!error?.hidden) continue;
+        const key = field.type === 'checkbox' ? 'accepted' : field.name === 'start' || field.name === 'name' || field.name === 'email' ? field.name : 'required';
+        error.textContent = messages[key];
+        error.hidden = false;
+        field.setAttribute('aria-invalid', 'true');
+        first ??= field;
+    }
+    return first;
 }
 
 export function nextUrl(result) {

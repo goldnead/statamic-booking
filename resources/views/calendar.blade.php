@@ -36,7 +36,7 @@
     data-empty="{{ $t('empty_page') }}" data-choose-day="{{ $c('choose_day') }}"
     data-no-times="{{ $c('no_times') }}" data-one-time="{{ $c('one_time') }}" data-many-times="{{ $c('many_times') }}"
     data-loading="{{ $t('loading') }}" data-error="{{ $t('error') }}"
-    data-conflict="{{ $t('conflict') }}" data-validation="{{ $t('validation') }}"
+    data-conflict="{{ $t('conflict') }}" data-validation="{{ $t('validation') }}" data-messages="{{ json_encode(array_map(fn ($key) => __('statamic-booking::native.validation_'.$key, [], $language), ['start' => 'start', 'name' => 'name', 'email' => 'email', 'accepted' => 'accepted', 'required' => 'required'])) }}"
     data-check-email="{{ $t('check_email') }}" data-unavailable="{{ $t('unavailable') }}"@if ($event->isGroup()) data-seats-one="{{ $seatsOne }}" data-seats-many="{{ $seatsMany }}"@endif>
 
     @if ($intro !== '')
