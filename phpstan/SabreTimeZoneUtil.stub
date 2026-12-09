@@ -1,0 +1,15 @@
+<?php
+
+namespace Sabre\VObject;
+
+use DateTimeZone;
+
+class TimeZoneUtil
+{
+    /**
+     * @param string $tzid
+     * @param object|null $vcalendar
+     * @param bool $failIfUncertain
+     */
+    public static function getTimeZone($tzid, $vcalendar = null, $failIfUncertain = false): DateTimeZone {}
+}

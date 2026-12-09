@@ -47,6 +47,7 @@ class BookingsCollection extends ResourceCollection
             // by default.
             Column::make('email')->label(__('statamic-booking::messages.column_email'))->sortable(true)->defaultOrder(6)->defaultVisibility(false)->visible(false),
             Column::make('created_at')->label(__('statamic-booking::messages.column_received'))->sortable(true)->defaultOrder(7)->defaultVisibility(false)->visible(false),
+            Column::make('answers')->label(__('statamic-booking::messages.column_answers'))->sortable(false)->defaultOrder(8),
         ]);
 
         if ($key = $this->columnPreferenceKey) {

@@ -9,6 +9,13 @@ use Goldnead\StatamicInsights\Support\Unit;
 /**
  * How many appointments fall into the period.
  *
+ * **One appointment is one session for a group, and one booking for a single
+ * or collective appointment.** A group of eight guests is eight booking rows
+ * and one appointment, so the figure counts the session once, however many
+ * guests sit in it: `count(*) - count(session_id) + count(distinct session_id)`.
+ * The same expression drives the series and the split, so their totals agree
+ * with this figure. {@see Guests} is the one that counts the rows.
+ *
  * **On `scheduled_at`, which is when the appointment happens — not when it was
  * booked.** Both are real questions and this one answers the calendar's: how
  * full was that fortnight. "How many bookings came in that fortnight" is the
@@ -16,7 +23,7 @@ use Goldnead\StatamicInsights\Support\Unit;
  * for September belongs to September here and to June there. A metric that
  * never had to choose would pick one of them silently, so this one says which.
  *
- * Every status counts, cancelled ones included: they were appointments in that
+ * Appointments other than payment holds count, cancelled ones included: they were appointments in that
  * week, and the `status` split below is what tells a reader how many of them
  * survived. Filtering them out here would make this figure disagree with its
  * own split and with the cancellation rate that divides by it.
@@ -29,6 +36,15 @@ use Goldnead\StatamicInsights\Support\Unit;
  */
 class Scheduled extends BookingMetric implements HasBreakdowns
 {
+    /**
+     * One per appointment: a booking row without a session, plus one per distinct session.
+     *
+     * Portable: `count(column)` skips nulls on SQLite and MySQL alike, and the
+     * expression sits in an aggregate, so it runs in the same places as the
+     * plain `count(*)` it replaces.
+     */
+    public const APPOINTMENTS = 'count(*) - count(session_id) + count(distinct session_id)';
+
     protected function timestamp(): string
     {
         return 'scheduled_at';
@@ -60,7 +76,7 @@ class Scheduled extends BookingMetric implements HasBreakdowns
             return null;
         }
 
-        return (int) $this->inPeriod($query)->count();
+        return (int) $this->inPeriod($query)->selectRaw(self::APPOINTMENTS.' as total')->value('total');
     }
 
     public function series(MetricQuery $query): array
@@ -71,7 +87,7 @@ class Scheduled extends BookingMetric implements HasBreakdowns
 
         return array_map(
             fn ($measured) => (int) $measured,
-            $this->bucketed($this->inPeriod($query), $query, 'count(*)'),
+            $this->bucketed($this->inPeriod($query), $query, self::APPOINTMENTS),
         );
     }
 
@@ -90,7 +106,7 @@ class Scheduled extends BookingMetric implements HasBreakdowns
         }
 
         return $this->labelled(
-            $this->splitByColumn($this->inPeriod($query), $query, $dimension, 'count(*)', $limit),
+            $this->splitByColumn($this->inPeriod($query), $query, $dimension, self::APPOINTMENTS, $limit),
             $dimension,
         );
     }

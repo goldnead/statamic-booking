@@ -60,4 +60,20 @@ class RouteMiddlewareTest extends TestCase
             'The webhook route lost its rate limit.'
         );
     }
+
+    #[Test]
+    public function native_write_routes_keep_csrf_and_the_named_rate_limit(): void
+    {
+        foreach (['book', 'cancel', 'reschedule'] as $action) {
+            $route = Route::getRoutes()->getByName('statamic-booking.native.'.$action);
+            $this->assertNotNull($route);
+            $middleware = app('router')->gatherRouteMiddleware($route);
+            $this->assertTrue(collect($middleware)->contains(
+                fn (string $entry): bool => preg_match('/csrf|PreventRequestForgery/i', $entry) === 1,
+            ));
+            $this->assertTrue(collect($middleware)->contains(
+                fn (string $entry): bool => str_ends_with($entry, ':statamic-booking'),
+            ));
+        }
+    }
 }

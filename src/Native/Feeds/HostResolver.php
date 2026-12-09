@@ -1,0 +1,23 @@
+<?php
+
+namespace Goldnead\StatamicBooking\Native\Feeds;
+
+class HostResolver
+{
+    /** @return list<string> */
+    public function resolve(string $host): array
+    {
+        $records = dns_get_record($host, DNS_A | DNS_AAAA);
+        $addresses = [];
+
+        foreach ($records ?: [] as $record) {
+            if (isset($record['ip'])) {
+                $addresses[] = $record['ip'];
+            } elseif (isset($record['ipv6'])) {
+                $addresses[] = $record['ipv6'];
+            }
+        }
+
+        return $addresses;
+    }
+}

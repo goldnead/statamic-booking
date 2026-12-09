@@ -8,9 +8,14 @@ parameters:
     paths:
         - src
 
-    # Corrects a wrong annotation in Statamic itself, see the stub for why.
+    bootstrapFiles:
+        - phpstan/bootstrap.php
+
     stubFiles:
+        # Corrects a wrong annotation in Statamic itself, see the stub for why.
         - phpstan/AddonServiceProvider.stub
+        # Sabre documents only the default false for its strict-mode flag.
+        - phpstan/SabreTimeZoneUtil.stub
 
     # The analytics addon is a `suggest`, not a `require`: the metrics under
     # src/Integrations/Insights extend its base class and implement its contract,
@@ -21,6 +26,7 @@ parameters:
     scanFiles:
         - tests/Fakes/insights-contracts.php
         - tests/Fakes/insights-table-metric.php
+        - tests/Fakes/coaching.php
 
     # A ratchet for new code. The baseline is empty because the findings from the
     # first run were fixed; keep it that way rather than appending to it.

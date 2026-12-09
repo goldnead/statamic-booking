@@ -3,6 +3,7 @@
 namespace Goldnead\StatamicBooking\Events;
 
 use Goldnead\StatamicBooking\Models\Booking;
+use Goldnead\StatamicBooking\Native\TypeSnapshot;
 use Illuminate\Contracts\Events\ShouldDispatchAfterCommit;
 use Illuminate\Foundation\Events\Dispatchable;
 
@@ -20,11 +21,17 @@ class BookingCancelled implements ShouldDispatchAfterCommit
 {
     use Dispatchable;
 
+    /** @var array<string, mixed> */
+    public readonly array $payload;
+
     /**
      * @param  array<string, mixed>  $payload  The provider's booking object as delivered. See {@see BookingMade}.
      */
     public function __construct(
         public readonly Booking $booking,
-        public readonly array $payload = [],
-    ) {}
+        array $payload = [],
+        public readonly bool $byGuest = false,
+    ) {
+        $this->payload = $booking->isNative() ? TypeSnapshot::payload($booking) + $payload : $payload;
+    }
 }

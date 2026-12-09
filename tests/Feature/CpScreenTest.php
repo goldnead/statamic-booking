@@ -155,6 +155,16 @@ class CpScreenTest extends TestCase
         // different and worrying statement.
         $erfunden = $this->filter(['booking_status' => ['status' => 'erfunden']]);
         $this->assertSame(2, $this->actingAs($user)->getJson('/cp/utilities/bookings?filters='.$erfunden)->json('meta.total'));
+
+        foreach ([Booking::STATUS_HELD, Booking::STATUS_EXPIRED] as $status) {
+            $this->booking(['status' => $status]);
+            $filter = $this->filter(['booking_status' => ['status' => $status]]);
+            $this->actingAs($user)->getJson('/cp/utilities/bookings?filters='.$filter)
+                ->assertOk()
+                ->assertJsonPath('meta.total', 1)
+                ->assertJsonPath('data.0.status', $status)
+                ->assertJsonPath('data.0.status_label', __('statamic-booking::messages.status_'.$status));
+        }
     }
 
     #[Test]
@@ -210,6 +220,21 @@ class CpScreenTest extends TestCase
         // And no injection either way: the value is bound, never concatenated.
         $this->assertSame(0, $this->actingAs($user)->getJson("/cp/utilities/bookings?search=' OR 1=1 --")->json('meta.total'));
         $this->assertSame(2, Booking::count());
+    }
+
+    #[Test]
+    public function the_escape_character_and_the_backslash_are_searched_literally(): void
+    {
+        // The search escapes with `!`; a term containing `!` or a backslash
+        // must still find its row, on SQLite and on MySQL alike.
+        $this->booking(['name' => 'Hallo! Welt']);
+        $this->booking(['name' => 'Pfad\\Name', 'external_id' => 'pfad']);
+        $this->booking(['name' => 'Maria Beispiel', 'external_id' => 'maria']);
+
+        $user = $this->user();
+
+        $this->assertSame(1, $this->actingAs($user)->getJson('/cp/utilities/bookings?search='.urlencode('Hallo!'))->json('meta.total'));
+        $this->assertSame(1, $this->actingAs($user)->getJson('/cp/utilities/bookings?search='.urlencode('Pfad\\'))->json('meta.total'));
     }
 
     #[Test]

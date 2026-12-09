@@ -2,6 +2,7 @@ vendor
 .DS_Store
 .phpunit.result.cache
 .phpunit.cache
+.phpunit.mysql.cache
 node_modules
 # package-lock.json is NOT ignored: CI runs `npm ci`, which needs it, and the
 # committed bundle is only reproducible if the tree that built it is pinned.

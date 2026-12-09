@@ -3,16 +3,40 @@
 namespace Goldnead\StatamicBooking;
 
 use Goldnead\BrandContext\Settings\SettingsRegistry;
+use Goldnead\StatamicBooking\Availability\SlotFinder;
+use Goldnead\StatamicBooking\Commands\CalDavSyncCommand;
+use Goldnead\StatamicBooking\Commands\ConferencesCommand;
+use Goldnead\StatamicBooking\Commands\GoogleSyncCommand;
+use Goldnead\StatamicBooking\Commands\MicrosoftSyncCommand;
+use Goldnead\StatamicBooking\Commands\RefreshFeedsCommand;
+use Goldnead\StatamicBooking\Commands\ReleaseHoldsCommand;
+use Goldnead\StatamicBooking\Commands\SendRemindersCommand;
+use Goldnead\StatamicBooking\Fieldtypes\CalendarSubscription;
 use Goldnead\StatamicBooking\Http\Controllers\Cp\BookingsController;
+use Goldnead\StatamicBooking\Integrations\Coaching\CoachingBridge;
+use Goldnead\StatamicBooking\Integrations\EmailTemplates\BookingTemplates;
 use Goldnead\StatamicBooking\Integrations\Insights\CancellationRate;
 use Goldnead\StatamicBooking\Integrations\Insights\Cancelled;
+use Goldnead\StatamicBooking\Integrations\Insights\Guests;
 use Goldnead\StatamicBooking\Integrations\Insights\HoursBooked;
 use Goldnead\StatamicBooking\Integrations\Insights\Scheduled;
+use Goldnead\StatamicBooking\Integrations\Leadhub\LeadhubBridge;
+use Goldnead\StatamicBooking\Integrations\Payments\PaymentsBridge;
+use Goldnead\StatamicBooking\Integrations\WebhookManager\WebhookManagerBridge;
+use Goldnead\StatamicBooking\Native\CalDav\CalDavBusySource;
+use Goldnead\StatamicBooking\Native\CalDav\CalDavWriter;
+use Goldnead\StatamicBooking\Native\Feeds\FeedBusySource;
+use Goldnead\StatamicBooking\Native\Google\GoogleBusySource;
+use Goldnead\StatamicBooking\Native\Google\GoogleWriter;
+use Goldnead\StatamicBooking\Native\Microsoft\MicrosoftBusySource;
+use Goldnead\StatamicBooking\Native\Microsoft\MicrosoftWriter;
 use Goldnead\StatamicBooking\Support\BookingRecorder;
 use Goldnead\StatamicBooking\Support\Settings;
 use Goldnead\StatamicBooking\Support\SignatureVerifier;
 use Goldnead\StatamicPayments\Cp\SuiteNav;
 use Illuminate\Cache\RateLimiting\Limit;
+use Illuminate\Console\Scheduling\Schedule;
+use Illuminate\Support\Facades\Gate;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\RateLimiter;
 use Statamic\Facades\CP\Nav;
@@ -25,7 +49,10 @@ class ServiceProvider extends AddonServiceProvider
 {
     protected $viewNamespace = 'statamic-booking';
 
+    protected $fieldtypes = [CalendarSubscription::class];
+
     protected $routes = [
+        'cp' => __DIR__.'/../routes/cp.php',
         'web' => __DIR__.'/../routes/web.php',
     ];
 
@@ -57,6 +84,11 @@ class ServiceProvider extends AddonServiceProvider
 
         $this->app->scoped(SignatureVerifier::class);
         $this->app->scoped(BookingRecorder::class);
+        $this->app->tag([FeedBusySource::class, GoogleBusySource::class, MicrosoftBusySource::class, CalDavBusySource::class], 'statamic-booking.busy-sources');
+        $this->app->tag([GoogleWriter::class, MicrosoftWriter::class, CalDavWriter::class], 'statamic-booking.calendar-writers');
+        $this->app->when(SlotFinder::class)
+            ->needs('$busySources')
+            ->giveTagged('statamic-booking.busy-sources');
     }
 
     /**
@@ -75,6 +107,27 @@ class ServiceProvider extends AddonServiceProvider
         $this->app->make(SettingsRegistry::class)->register(Settings::class);
     }
 
+    protected function bootCommands()
+    {
+        if (! $this->app->runningInConsole()) {
+            // The Control Panel pages trigger catch-up through Artisan after saving a target.
+            $this->commands([GoogleSyncCommand::class, MicrosoftSyncCommand::class, CalDavSyncCommand::class]);
+        }
+
+        return parent::bootCommands();
+    }
+
+    protected function schedule(Schedule $schedule): void
+    {
+        $schedule->command(ReleaseHoldsCommand::class)->everyMinute()->withoutOverlapping(5);
+        $schedule->command(RefreshFeedsCommand::class)->everyTenMinutes()->withoutOverlapping(15);
+        $schedule->command(GoogleSyncCommand::class)->everyTenMinutes()->withoutOverlapping(15);
+        $schedule->command(MicrosoftSyncCommand::class)->everyTenMinutes()->withoutOverlapping(15);
+        $schedule->command(CalDavSyncCommand::class)->everyTenMinutes()->withoutOverlapping(15);
+        $schedule->command(ConferencesCommand::class)->everyTenMinutes()->withoutOverlapping(15);
+        $schedule->command(SendRemindersCommand::class)->everyFiveMinutes()->withoutOverlapping(10);
+    }
+
     public function bootAddon()
     {
         $this->loadTranslationsFrom(__DIR__.'/../lang', 'statamic-booking');
@@ -82,10 +135,24 @@ class ServiceProvider extends AddonServiceProvider
         $this->bootUtility();
         $this->bootPermissions();
         $this->registerInsightsMetrics();
+        CoachingBridge::register();
+        PaymentsBridge::register();
+        LeadhubBridge::register();
+        $this->app->booted(function (): void {
+            WebhookManagerBridge::register();
+            BookingTemplates::register();
+        });
 
         // Resolved per request rather than baked into a cached route file.
         RateLimiter::for('statamic-booking', fn ($request) => Limit::perMinute(
             (int) config('statamic-booking.rate_limit', 60)
+        )->by($request->ip()));
+
+        // Writing endpoints of the public form get a tighter bucket of their own,
+        // so a script that hammers book or reschedule is stopped long before the
+        // general limit above, and browsing slots never eats into it.
+        RateLimiter::for('statamic-booking-book', fn ($request) => Limit::perMinute(
+            max(1, (int) config('statamic-booking.native.throttle.book_per_minute', 10))
         )->by($request->ip()));
 
         // Unlike an optional feature, the table is the addon. There is nothing
@@ -96,6 +163,14 @@ class ServiceProvider extends AddonServiceProvider
         $this->publishes([
             __DIR__.'/../config/statamic-booking.php' => config_path('statamic-booking.php'),
         ], 'statamic-booking-config');
+
+        $this->publishes([
+            __DIR__.'/../resources/views' => resource_path('views/vendor/statamic-booking'),
+        ], 'statamic-booking-views');
+
+        $this->publishes([
+            __DIR__.'/../resources/views/calendar.blade.php' => resource_path('views/vendor/statamic-booking/calendar.blade.php'),
+        ], 'statamic-booking-calendar');
 
         $this->publishes([
             __DIR__.'/../database/migrations' => database_path('migrations'),
@@ -121,6 +196,7 @@ class ServiceProvider extends AddonServiceProvider
         Cancelled::class => 'booking.cancelled',
         CancellationRate::class => 'booking.cancellation_rate',
         HoursBooked::class => 'booking.hours_booked',
+        Guests::class => 'booking.guests',
     ];
 
     /**
@@ -187,6 +263,8 @@ class ServiceProvider extends AddonServiceProvider
     {
         Permission::extend(function (): void {
             Permission::group('statamic-booking', __('statamic-booking::settings.permission_group'), function (): void {
+                Permission::register('manage booking setup')->label(__('statamic-booking::cp.manage_setup'));
+                Permission::register('manage bookings')->label(__('statamic-booking::cp.manage_bookings'));
                 Permission::register('manage booking settings')
                     ->label(__('statamic-booking::settings.permission_manage'));
             });
@@ -235,11 +313,28 @@ class ServiceProvider extends AddonServiceProvider
                 ? SuiteNav::section()
                 : __('statamic-booking::messages.utility_nav');
 
+            $canViewBookings = Gate::allows('access bookings utility');
+            $canManageSetup = Gate::allows('manage booking setup');
+            if (! $canViewBookings && ! $canManageSetup) {
+                return;
+            }
+
             $nav->create(__('statamic-booking::messages.utility_nav'))
                 ->section($section)
                 ->icon('calendar')
-                ->route('utilities.bookings')
-                ->can('access bookings utility');
+                ->route($canViewBookings ? 'utilities.bookings' : 'booking.event-types.index')
+                ->children([
+                    $nav->item(__('statamic-booking::messages.utility_title'))->route('utilities.bookings')->can('access bookings utility'),
+                    $nav->item(__('statamic-booking::cp.agenda.title'))->route('booking.agenda')->icon('calendar')->can('access bookings utility'),
+                    $nav->item(__('statamic-booking::cp.event-types'))->route('booking.event-types.index')->can('manage booking setup'),
+                    $nav->item(__('statamic-booking::cp.single_links.title'))->route('booking.single-links.index')->can('manage booking setup'),
+                    $nav->item(__('statamic-booking::cp.hosts'))->route('booking.hosts.index')->can('manage booking setup'),
+                    $nav->item(__('statamic-booking::cp.availability'))->route('booking.availability')->can('manage booking setup'),
+                    $nav->item(__('statamic-booking::cp.calendars'))->route('booking.calendars.index')->can('manage booking setup'),
+                    $nav->item(__('statamic-booking::cp.google'))->route('booking.google.index')->can('manage booking setup'),
+                    $nav->item(__('statamic-booking::cp.microsoft'))->route('booking.microsoft.index')->can('manage booking setup'),
+                    $nav->item(__('statamic-booking::cp.caldav'))->route('booking.caldav.index')->can('manage booking setup'),
+                ]);
         });
 
         return $this;

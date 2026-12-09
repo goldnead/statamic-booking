@@ -2,6 +2,7 @@
 
 namespace Goldnead\StatamicBooking\Scopes;
 
+use Goldnead\StatamicBooking\Casts\UtcDateTime;
 use Statamic\Query\Scopes\Filter;
 
 /**
@@ -43,11 +44,11 @@ class BookingWhen extends Filter
             // compare, and it is deliberately kept. It belongs with "upcoming":
             // it is unresolved, and the point of this filter is what still needs
             // attention.
-            $query->where(fn ($q) => $q->where('scheduled_at', '>=', now())->orWhereNull('scheduled_at'));
+            $query->where(fn ($q) => $q->where('scheduled_at', '>=', UtcDateTime::format(now()))->orWhereNull('scheduled_at'));
         }
 
         if ($when === 'past') {
-            $query->where('scheduled_at', '<', now());
+            $query->where('scheduled_at', '<', UtcDateTime::format(now()));
         }
     }
 

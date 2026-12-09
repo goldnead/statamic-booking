@@ -4,9 +4,11 @@ namespace Goldnead\StatamicBooking\Http\Controllers\Cp;
 
 use Goldnead\StatamicBooking\Http\Resources\Cp\BookingsCollection;
 use Goldnead\StatamicBooking\Models\Booking;
+use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Support\Setup;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Support\Facades\Gate;
+use Illuminate\Support\Facades\Schema;
 use Inertia\Inertia;
 use Statamic\Facades\Scope;
 use Statamic\Http\Controllers\CP\CpController;
@@ -14,17 +16,6 @@ use Statamic\Http\Requests\FilteredRequest;
 use Statamic\Query\Scopes\Filters\Concerns\QueriesFilters;
 use Statamic\Statamic;
 
-/**
- * The bookings screen in the Control Panel.
- *
- * Read-only on purpose. Cal.com owns these appointments; a cancel button here
- * would put the site and the calendar out of step, with the site being the one
- * that is wrong.
- *
- * The Inertia response deliberately carries no rows. The Listing fetches them
- * itself, so handing them over as well would mean every page load queries the
- * same list twice — and it is what core's own listings do.
- */
 class BookingsController extends CpController
 {
     use QueriesFilters;
@@ -52,6 +43,7 @@ class BookingsController extends CpController
 
         return Inertia::render('statamic-booking::Bookings/Index', [
             'listingUrl' => cp_route('utilities.bookings'),
+            'actionUrl' => Gate::allows('manage bookings') ? cp_route('booking.bookings.actions') : null,
             'filters' => Scope::filters(self::SCOPE),
             'sortColumn' => 'scheduled_at',
             'sortDirection' => 'asc',
@@ -67,6 +59,9 @@ class BookingsController extends CpController
     protected function json(FilteredRequest $request)
     {
         $query = Booking::query();
+        if (Schema::hasTable((new EventType)->getTable())) {
+            $query->with('eventType');
+        }
 
         if ($search = $this->search($request)) {
             $this->applySearch($query, $search);
@@ -111,13 +106,19 @@ class BookingsController extends CpController
         // The `ESCAPE` clause has to be spelled out: MySQL and Postgres treat a
         // backslash as an escape by default, **SQLite does not**, so without it
         // the escaping silently stops working on exactly the database a small
-        // client site is most likely to run. Raw SQL only for the clause; the
-        // column names come from the list below and the value stays bound.
-        $escaped = addcslashes($term, '%_\\');
+        // client site is most likely to run.
+        //
+        // The escape character is `!`, not a backslash: `ESCAPE '\'` is a
+        // syntax error on MySQL (the backslash escapes the closing quote, the
+        // literal never ends), found by running the suite against MySQL.
+        // `!` means the same thing on every engine. Raw SQL only for the
+        // clause; the column names come from the list below and the value
+        // stays bound.
+        $escaped = str_replace(['!', '%', '_'], ['!!', '!%', '!_'], $term);
 
         $query->where(function (Builder $q) use ($escaped) {
             foreach (['name', 'email', 'endpoint', 'external_id'] as $column) {
-                $q->orWhereRaw($column." LIKE ? ESCAPE '\\'", ['%'.$escaped.'%']);
+                $q->orWhereRaw($column." LIKE ? ESCAPE '!'", ['%'.$escaped.'%']);
             }
         });
     }

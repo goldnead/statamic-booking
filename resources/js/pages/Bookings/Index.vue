@@ -15,6 +15,7 @@ import { Header, Badge, Listing, EmptyStateMenu, EmptyStateItem, DocsCallout, Co
  */
 defineProps({
     listingUrl: { type: String, required: true },
+    actionUrl: { type: String, default: null },
     filters: { type: Array, default: () => [] },
     sortColumn: { type: String, default: 'scheduled_at' },
     sortDirection: { type: String, default: 'asc' },
@@ -39,9 +40,6 @@ const statusColor = (status) => ({
 
         <Header :title="__('statamic-booking::messages.utility_title')" icon="calendar" />
 
-        <!-- Reachable from ⌘K like every core screen. There is no primary
-             action to register here — the screen only reads — so what the
-             palette gets is the screen itself. -->
         <CommandPaletteItem
             :text="[__('Utilities'), __('statamic-booking::messages.utility_title')]"
             :url="listingUrl"
@@ -60,6 +58,8 @@ const statusColor = (status) => ({
         <Listing
             v-else
             :url="listingUrl"
+            :action-url="actionUrl"
+            :allow-bulk-actions="false"
             :filters="filters"
             :sort-column="sortColumn"
             :sort-direction="sortDirection"
@@ -82,7 +82,10 @@ const statusColor = (status) => ({
             </template>
 
             <template #cell-status="{ row }">
-                <Badge :color="statusColor(row.status)" :text="row.status_label" />
+                <div class="flex flex-wrap items-center gap-1">
+                    <Badge pill :color="statusColor(row.status)" :text="row.status_label" />
+                    <Badge v-if="row.conflict_label" pill color="red" :text="row.conflict_label" />
+                </div>
             </template>
 
             <template #cell-duration_minutes="{ row }">
@@ -92,7 +95,18 @@ const statusColor = (status) => ({
             </template>
 
             <template #cell-endpoint="{ row }">
+                <span v-if="row.event_type" class="block">{{ row.event_type }}</span>
                 <span class="font-mono text-xs">{{ row.endpoint }}</span>
+            </template>
+
+            <template #cell-answers="{ row }">
+                <dl v-if="row.answers?.length" class="space-y-2 break-words text-sm">
+                    <div v-for="{ handle, label, value } in row.answers" :key="handle">
+                        <dt class="font-medium">{{ label }}</dt>
+                        <dd class="whitespace-pre-wrap">{{ typeof value === 'boolean' ? __('statamic-booking::cp.answer_' + (value ? 'yes' : 'no')) : value }}</dd>
+                    </div>
+                </dl>
+                <span v-else>—</span>
             </template>
 
             <template #cell-created_at="{ row }">

@@ -48,6 +48,7 @@
   "require": {
     "php": "^8.2",
     "goldnead/statamic-brand-context": "^1.13",
+    "sabre/vobject": "^4.5",
     "statamic/cms": "^6.0"
   },
   "require-dev": {
@@ -57,7 +58,12 @@
     "phpunit/phpunit": "^11.0|^12.0"
   },
   "suggest": {
-    "goldnead/statamic-insights": "Show appointments, cancellations, the cancellation rate and the hours booked on the Insights dashboard, split by status and endpoint"
+    "goldnead/statamic-coaching": "Track native appointments as coaching sessions or book them with coaching credit",
+    "goldnead/statamic-email-templates": "Customize the native booking emails",
+    "goldnead/statamic-insights": "Show appointments, cancellations, the cancellation rate and the hours booked on the Insights dashboard, split by status and endpoint",
+    "goldnead/statamic-leadhub": "Record native booking guests and appointments in LeadHub",
+    "goldnead/statamic-payments": "Accept payments for priced appointment types",
+    "goldnead/statamic-webhook-manager": "Use booking lifecycle events as webhook triggers"
   },
   "config": {
     "optimize-autoloader": true,

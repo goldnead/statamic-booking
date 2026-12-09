@@ -4,9 +4,13 @@ namespace Goldnead\StatamicBooking\Tests\Feature;
 
 use Goldnead\StatamicBooking\Integrations\Insights\CancellationRate;
 use Goldnead\StatamicBooking\Integrations\Insights\Cancelled;
+use Goldnead\StatamicBooking\Integrations\Insights\Guests;
 use Goldnead\StatamicBooking\Integrations\Insights\HoursBooked;
 use Goldnead\StatamicBooking\Integrations\Insights\Scheduled;
 use Goldnead\StatamicBooking\Models\Booking;
+use Goldnead\StatamicBooking\Models\EventType;
+use Goldnead\StatamicBooking\Models\GroupSession;
+use Goldnead\StatamicBooking\Models\Host;
 use Goldnead\StatamicBooking\Tests\TestCase;
 use Goldnead\StatamicInsights\Contracts\Metric;
 use Goldnead\StatamicInsights\Facades\Insights as InsightsStandIn;
@@ -50,6 +54,69 @@ class InsightsMetricsTest extends TestCase
 
     /** Collects what the service provider registers. */
     protected object $insights;
+
+    #[Test]
+    public function scheduled_metrics_use_utc_bounds_for_a_local_period(): void
+    {
+        $period = Period::between(
+            Carbon::parse('2026-09-10 00:00:00', 'Europe/Berlin'),
+            Carbon::parse('2026-09-10 23:59:59', 'Europe/Berlin'),
+        );
+        DB::table(Booking::tableName())->insert([
+            ['endpoint' => 'cal', 'external_id' => 'inside', 'scheduled_at' => '2026-09-09 22:00:00'],
+            ['endpoint' => 'cal', 'external_id' => 'at-end', 'scheduled_at' => '2026-09-10 22:00:00'],
+        ]);
+
+        $query = new MetricQuery($period);
+        $metric = new Scheduled;
+        $this->assertSame(1, $metric->value($query));
+        $this->assertSame(['2026-09-09' => 1], $metric->series($query));
+    }
+
+    #[Test]
+    public function payment_holds_do_not_count_as_scheduled_appointments_or_booked_time(): void
+    {
+        $query = new MetricQuery(Period::between(Carbon::parse('2026-09-10'), Carbon::parse('2026-09-11')));
+        $this->booking(['external_id' => 'held', 'status' => Booking::STATUS_HELD, 'scheduled_at' => '2026-09-10 10:00:00', 'duration_minutes' => 90]);
+        $this->booking(['external_id' => 'booked', 'scheduled_at' => '2026-09-10 11:00:00', 'duration_minutes' => 30]);
+
+        $this->booking(['external_id' => 'expired', 'status' => Booking::STATUS_EXPIRED, 'scheduled_at' => '2026-09-10 12:00:00', 'duration_minutes' => 90]);
+        $this->assertSame(0, (new Cancelled)->value($query));
+        $this->assertSame(0.0, (new CancellationRate)->value($query));
+
+        $scheduled = new Scheduled;
+        $hours = new HoursBooked;
+        $this->assertSame(1, $scheduled->value($query));
+        $this->assertSame(['2026-09-10' => 1], $scheduled->series($query));
+        $this->assertSame(['booked'], array_column($scheduled->breakdown($query, 'status'), 'key'));
+        $this->assertSame(1800, $hours->value($query));
+        $this->assertSame(['2026-09-10' => 1800], $hours->series($query));
+    }
+
+    #[Test]
+    public function released_holds_from_older_versions_are_migrated_out_of_insights(): void
+    {
+        $booking = $this->booking([
+            'external_id' => 'legacy-hold',
+            'endpoint' => 'native:consultation',
+            'event_type_id' => EventType::create([
+                'handle' => 'consultation', 'title' => 'Consultation', 'duration_minutes' => 30,
+            ])->id,
+            'status' => Booking::STATUS_CANCELLED,
+            'scheduled_at' => '2026-09-10 13:00:00',
+            'cancelled_at' => '2026-09-10 08:00:00',
+            'meta' => ['reason' => 'hold_expired', 'checkout_manage_token' => 'encrypted'],
+        ]);
+
+        (require __DIR__.'/../../database/migrations/2026_12_09_000200_expire_released_booking_holds.php')->up();
+
+        $this->assertSame(Booking::STATUS_EXPIRED, $booking->refresh()->status);
+        $this->assertNull($booking->cancelled_at);
+        $this->assertSame(['reason' => 'hold_expired'], $booking->meta);
+        $query = new MetricQuery(Period::between(Carbon::parse('2026-09-10'), Carbon::parse('2026-09-11')));
+        $this->assertSame(0, (new Scheduled)->value($query));
+        $this->assertSame(0, (new Cancelled)->value($query));
+    }
 
     protected function setUp(): void
     {
@@ -709,6 +776,115 @@ class InsightsMetricsTest extends TestCase
         }
     }
 
+    // -- Group sessions -----------------------------------------------------
+
+    /**
+     * Three guests in one session: one appointment, three guests, one hour.
+     *
+     * The session is the appointment. Its guests are booking rows, so the
+     * guest figure sees three of them, and the time is the session's, once.
+     */
+    #[Test]
+    public function a_group_session_is_one_appointment_and_one_hour_but_three_guests(): void
+    {
+        $session = $this->groupSession();
+        $this->guest($session, 'a@example.com');
+        $this->guest($session, 'b@example.com');
+        $this->guest($session, 'c@example.com');
+        $frage = $this->frage();
+
+        $this->assertSame(1, (new Scheduled)->value($frage), 'one session, however many guests');
+        $this->assertSame(3, (new Guests)->value($frage), 'three booking rows');
+        $this->assertSame(3600, (new HoursBooked)->value($frage), 'one hour of the host’s diary, not three');
+
+        $this->assertSame(['2026-08-12' => 1], (new Scheduled)->series($frage));
+        $this->assertSame(['2026-08-12' => 3], (new Guests)->series($frage));
+        $this->assertSame(['2026-08-12' => 3600], (new HoursBooked)->series($frage));
+
+        $this->assertSame(['chorprobe' => 1], $this->keyed((new Scheduled)->breakdown($frage, 'endpoint')), 'the split agrees with the total');
+        $this->assertSame(['chorprobe' => 3], $this->keyed((new Guests)->breakdown($frage, 'endpoint')));
+    }
+
+    /**
+     * A guest who calls off is one cancellation, and the session still happens.
+     *
+     * The rate divides booking rows by booking rows: one cancelled out of three
+     * is a third, not one appointment out of one session.
+     */
+    #[Test]
+    public function a_cancelled_guest_is_a_cancellation_but_the_session_still_happens(): void
+    {
+        $session = $this->groupSession();
+        $this->guest($session, 'a@example.com');
+        $this->guest($session, 'b@example.com');
+        $this->guest($session, 'c@example.com', [
+            'status' => Booking::STATUS_CANCELLED,
+            'cancelled_at' => '2026-08-13 08:00:00',
+        ]);
+        $frage = $this->frage();
+
+        $this->assertSame(1, (new Scheduled)->value($frage));
+        $this->assertSame(2, (new Guests)->value($frage), 'the cancelled guest is no longer coming');
+        $this->assertSame(1, (new Cancelled)->value($frage));
+        $this->assertSame(33.3, (new CancellationRate)->value($frage), 'one of three booking rows, per booking');
+        $this->assertSame(3600, (new HoursBooked)->value($frage), 'the session still takes its hour');
+    }
+
+    /**
+     * A single appointment next to a group session: the two kinds add up.
+     *
+     * The mixed case is what would break a `count(distinct session_id)` that
+     * forgot the nulls: the single booking has no session and must still be one.
+     * The two appointments fall on different days so the series is checked too.
+     */
+    #[Test]
+    public function a_single_booking_and_a_group_session_count_as_two_appointments(): void
+    {
+        $session = $this->groupSession();
+        $this->guest($session, 'a@example.com');
+        $this->guest($session, 'b@example.com');
+        $this->booking(['scheduled_at' => '2026-08-13 10:00:00', 'duration_minutes' => 60]);
+        $frage = $this->frage();
+
+        $this->assertSame(2, (new Scheduled)->value($frage));
+        $this->assertSame(3, (new Guests)->value($frage));
+        $this->assertSame(7200, (new HoursBooked)->value($frage));
+
+        $this->assertSame(['2026-08-12' => 1, '2026-08-13' => 1], (new Scheduled)->series($frage));
+        $this->assertSame(['2026-08-12' => 3600, '2026-08-13' => 3600], (new HoursBooked)->series($frage));
+        $this->assertSame(['beratung' => 1, 'chorprobe' => 1], $this->sortiert($this->keyed((new Scheduled)->breakdown($frage, 'endpoint'))));
+    }
+
+    /** A session in the fixture's window, with the type it was booked under. */
+    protected function groupSession(): GroupSession
+    {
+        $type = EventType::create([
+            'handle' => 'chorprobe', 'title' => 'Chorprobe', 'kind' => EventType::KIND_GROUP, 'capacity' => 3,
+            'duration_minutes' => 60, 'slot_interval_minutes' => 60,
+        ]);
+
+        return GroupSession::create([
+            'event_type_id' => $type->id,
+            'host_id' => Host::default()->id,
+            'starts_at' => '2026-08-12 10:00:00',
+            'capacity' => 3,
+        ]);
+    }
+
+    /** @param array<string, mixed> $overrides */
+    protected function guest(GroupSession $session, string $email, array $overrides = []): Booking
+    {
+        return $this->booking(array_merge([
+            'endpoint' => 'chorprobe',
+            'event_type_id' => $session->event_type_id,
+            'host_id' => $session->host_id,
+            'session_id' => $session->id,
+            'email' => $email,
+            'scheduled_at' => '2026-08-12 10:00:00',
+            'duration_minutes' => 60,
+        ], $overrides));
+    }
+
     // -- The wiring ---------------------------------------------------------
 
     /**
@@ -725,6 +901,7 @@ class InsightsMetricsTest extends TestCase
             'booking.cancelled' => Cancelled::class,
             'booking.cancellation_rate' => CancellationRate::class,
             'booking.hours_booked' => HoursBooked::class,
+            'booking.guests' => Guests::class,
         ], $this->insights->registered);
     }
 }
