@@ -109,6 +109,31 @@ abstract class TestCase extends AddonTestCase
     }
 
     /**
+     * Nach DDL mitten im Test: unter MySQL hat sie die aeussere Transaktion von
+     * RefreshDatabase committet, Laravel zaehlt sie aber weiter als offen. Der
+     * naechste Savepoint scheitert dann mit "SAVEPOINT trans2 does not exist",
+     * und alles, was der Test danach schreibt, bliebe stehen. Neu beginnen, damit
+     * der Rest des Tests wieder zurueckgerollt wird. Was vor der DDL geschrieben
+     * wurde, ist committet: die DDL deshalb an den Anfang des Tests legen.
+     */
+    protected function restartTransaction(): void
+    {
+        $connection = $this->app['db']->connection();
+
+        // SQLite committet bei DDL nichts: die Transaktion laeuft noch, und ein
+        // Zurueckrollen wuerde die frisch angelegten Tabellen wieder wegnehmen.
+        if ($connection->getPdo()->inTransaction()) {
+            return;
+        }
+
+        while ($connection->transactionLevel() > 0) {
+            $connection->rollBack();
+        }
+
+        $connection->beginTransaction();
+    }
+
+    /**
      * SQLite im Arbeitsspeicher als Vorgabe, damit die Suite ohne Aufbau
      * laeuft. Mit `DB_DRIVER=mysql` (phpunit.mysql.xml) dieselbe Suite gegen
      * einen echten MySQL-Server: Sperren (`lockForUpdate`), Transaktionen und

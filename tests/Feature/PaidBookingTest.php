@@ -59,6 +59,7 @@ class PaidBookingTest extends TestCase
             $table->timestamp('paid_at')->nullable();
             $table->timestamps();
         });
+        $this->restartTransaction();
 
         $this->travelTo(CarbonImmutable::parse('2026-12-07T08:00:00Z'));
         config(['statamic-booking.native.host_email' => 'host@example.com', 'mail.default' => 'array']);

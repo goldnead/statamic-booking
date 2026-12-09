@@ -60,6 +60,11 @@ class CoachingBookingTest extends TestCase
 
         parent::setUp();
 
+        if (interface_exists(SessionCommands::class)) {
+            $this->createCoachingTables();
+            $this->restartTransaction();
+        }
+
         $this->travelTo(CarbonImmutable::parse('2026-12-07T08:00:00Z'));
         config(['statamic-booking.native.host_email' => 'host@example.com', 'coaching.min_cancellation_notice_hours' => 24]);
         Schedule::current()->update(['weekly' => [
@@ -81,7 +86,11 @@ class CoachingBookingTest extends TestCase
         }
     }
 
-    private function setUpCoaching(): void
+    /**
+     * DDL committet unter MySQL die Test-Transaktion; deshalb ganz am Anfang,
+     * vor allem, was der Test schreibt.
+     */
+    private function createCoachingTables(): void
     {
         Schema::create('coaching_students', function (Blueprint $table): void {
             $table->id();
@@ -116,7 +125,10 @@ class CoachingBookingTest extends TestCase
             $table->timestamp('expires_at')->nullable();
             $table->timestamp('ended_at')->nullable();
         });
+    }
 
+    private function setUpCoaching(): void
+    {
         $this->coaching = new class implements SessionCommands
         {
             /** @var array<string, ScheduleSession> */
@@ -788,7 +800,17 @@ class CoachingBookingTest extends TestCase
     #[RunInSeparateProcess]
     public function test_failed_credit_check_reports_unavailability(): void
     {
+        // DDL committet, was setUp() schon geschrieben hat; der Rest des Tests
+        // laeuft wieder in einer Transaktion, und das Aufraeumen unten holt
+        // das Committete zurueck, weil dieser Test in einem eigenen Prozess
+        // laeuft und die Datenbank sonst den naechsten Tests im Hauptprozess
+        // hinterlassen wuerde.
         Schema::drop('coaching_students');
+        $this->restartTransaction();
+        $this->beforeApplicationDestroyed(function (): void {
+            DB::table((new EventType)->getTable())->delete();
+            DB::table((new Schedule)->getTable())->delete();
+        });
         Log::spy();
 
         $this->book()->assertStatus(503)->assertJsonPath('message', 'Booking is currently unavailable.');
