@@ -190,7 +190,10 @@ final class CalendarSubject
         }
 
         // Held guests do not count, like a single appointment that is still waiting for payment.
-        $guests = $session->bookings()->whereIn('status', self::STANDING)->whereNull('cancelled_at')->orderBy('id')->get();
+        // A list of subjects (the catch-up run) loads the guests of all its sessions at once; the filter is the same either way.
+        $guests = $session->relationLoaded('bookings')
+            ? $session->bookings->filter(fn (Booking $guest) => in_array($guest->status, self::STANDING, true) && $guest->cancelled_at === null)->sortBy('id')->values()
+            : $session->bookings()->whereIn('status', self::STANDING)->whereNull('cancelled_at')->orderBy('id')->get();
         if ($guests->isEmpty()) {
             return null;
         }

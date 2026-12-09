@@ -217,6 +217,8 @@ class AgendaController extends CpController
     private function entries(Collection $bookings, string $zone): SupportCollection
     {
         $sessions = GroupSession::query()->whereIn('id', $bookings->pluck('session_id')->filter()->unique()->all())->get()->keyBy('id');
+        // One query for the seats of every session in view, not one for each.
+        $seats = GroupSession::seatCounts($sessions->keys());
         $events = $bookings->filter(fn (Booking $booking) => ! $sessions->has($booking->session_id))
             ->map(fn (Booking $booking) => $this->event($booking, $zone));
 
@@ -224,7 +226,7 @@ class AgendaController extends CpController
             $session = $sessions->get($id);
             $first = $guests->first();
             $title = $first->snapshot()->title ?? $first->meta['title'] ?? $first->eventType?->title;
-            $taken = $session->seatsTaken();
+            $taken = $seats[$session->id] ?? 0;
             $status = $session->status === GroupSession::STATUS_CANCELLED ? Booking::STATUS_CANCELLED
                 : collect(Booking::statuses())->first(fn (string $status) => $guests->contains('status', $status), $first->status);
             $events->push([

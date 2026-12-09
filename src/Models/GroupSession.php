@@ -68,4 +68,27 @@ class GroupSession extends Model
     {
         return $this->bookings()->occupying($now ?? CarbonImmutable::now())->count();
     }
+
+    /**
+     * The seats in use of many sessions in one query, for a list: `[session id => seats]` (a session nobody sits in has 0).
+     *
+     * @param  iterable<int|string>  $ids
+     * @return array<int, int>
+     */
+    public static function seatCounts(iterable $ids, ?CarbonInterface $now = null): array
+    {
+        $ids = collect($ids)->map(fn ($id) => (int) $id)->unique()->values();
+        $counts = array_fill_keys($ids->all(), 0);
+        if ($ids->isEmpty()) {
+            return $counts;
+        }
+
+        $rows = Booking::query()->whereIn('session_id', $ids->all())->occupying($now ?? CarbonImmutable::now())
+            ->selectRaw('session_id, count(*) as seats')->groupBy('session_id')->pluck('seats', 'session_id');
+        foreach ($rows as $id => $seats) {
+            $counts[(int) $id] = (int) $seats;
+        }
+
+        return $counts;
+    }
 }

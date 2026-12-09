@@ -15,6 +15,7 @@ use Goldnead\StatamicBooking\Models\Host;
 use Goldnead\StatamicBooking\Models\Override;
 use Goldnead\StatamicBooking\Models\Schedule;
 use Goldnead\StatamicBooking\Tests\TestCase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Testing\TestResponse;
 use Statamic\Facades\Role;
@@ -338,6 +339,29 @@ class HostCpTest extends TestCase
         }
 
         return $session;
+    }
+
+    public function test_the_agenda_does_not_ask_the_database_again_for_every_session(): void
+    {
+        $this->signIn('access bookings utility', 'manage bookings');
+        $start = CarbonImmutable::now('UTC')->addDay()->setTime(8, 0);
+        $range = ['from' => $start->subDay()->toDateString(), 'to' => $start->addDays(2)->toDateString()];
+        $queries = function () use ($range): int {
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            $this->getJson('/cp/booking/agenda/events?'.http_build_query($range))->assertOk();
+            DB::disableQueryLog();
+
+            return count(DB::getQueryLog());
+        };
+
+        $this->openSession($start, 2);
+        $one = $queries();
+        foreach (range(1, 4) as $hour) {
+            $this->openSession($start->addHours($hour), 2);
+        }
+
+        $this->assertSame($one, $queries(), 'five sessions cost the same number of queries as one');
     }
 
     public function test_a_group_session_is_one_entry_in_the_agenda(): void

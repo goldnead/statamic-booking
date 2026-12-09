@@ -35,6 +35,9 @@ final class CalendarCatchUp
         $query = Booking::query()->where('endpoint', 'like', 'native:%')->whereNotNull('event_type_id')
             ->whereIn('status', [Booking::STATUS_BOOKED, Booking::STATUS_RESCHEDULED, Booking::STATUS_REQUESTED])
             ->whereNull('cancelled_at')
+            // What `CalendarSubject` reads of every booking (its host and type, the other hosts of a collective booking, the
+            // session of a group guest with its host, type and guests). Loaded together, not one query each.
+            ->with(['host', 'hosts', 'eventType', 'session.host', 'session.eventType', 'session.bookings.eventType'])
             ->where('scheduled_at', '>=', UtcDateTime::format(CarbonImmutable::now()->subDay()));
 
         foreach ($query->lazyById() as $booking) {

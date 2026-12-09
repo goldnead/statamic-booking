@@ -19,11 +19,13 @@ use Goldnead\StatamicBooking\Models\MicrosoftEvent;
 use Goldnead\StatamicBooking\Models\Schedule;
 use Goldnead\StatamicBooking\Native\BookingService;
 use Goldnead\StatamicBooking\Native\CalDav\SyncCalDavEvent;
+use Goldnead\StatamicBooking\Native\Calendars\CalendarCatchUp;
 use Goldnead\StatamicBooking\Native\Calendars\CalendarSubject;
 use Goldnead\StatamicBooking\Native\Calendars\ExternalCalendars;
 use Goldnead\StatamicBooking\Native\Calendars\TargetCalendar;
 use Goldnead\StatamicBooking\Native\Feeds\HostResolver;
 use Goldnead\StatamicBooking\Native\Google\GoogleClient;
+use Goldnead\StatamicBooking\Native\Google\GoogleEventSync;
 use Goldnead\StatamicBooking\Native\Google\SyncGoogleEvent;
 use Goldnead\StatamicBooking\Native\Microsoft\MicrosoftClient;
 use Goldnead\StatamicBooking\Native\Microsoft\SyncMicrosoftEvent;
@@ -601,6 +603,43 @@ class CalendarSubjectsTest extends TestCase
 
         $this->assertSame(0, Booking::query()->count());
         $this->assertSame(0, GoogleEvent::query()->count());
+    }
+
+    #[Test]
+    public function the_catch_up_does_not_ask_the_database_again_for_every_booking(): void
+    {
+        $target = $this->google($this->anna, 'anna-cal');
+        $events = app(GoogleEventSync::class);
+        $queries = function () use ($target, $events): int {
+            DB::flushQueryLog();
+            DB::enableQueryLog();
+            // The way `statamic:booking:google` asks: whether Google shows the event as it should.
+            CalendarCatchUp::run('google', $this->anna, collect(), fn (CalendarSubject $subject, ?GoogleEvent $mapping) => $events->isCurrent($subject, $mapping, $target), fn () => null, 50);
+            DB::disableQueryLog();
+
+            return count(DB::getQueryLog());
+        };
+        $add = function (int $number): void {
+            $at = CarbonImmutable::parse('2026-12-08T09:00:00Z')->addHours($number);
+            $single = Booking::create([
+                'endpoint' => 'native:anna', 'external_id' => 'a0000000-0000-4000-8000-0000000000'.str_pad((string) $number, 2, '0', STR_PAD_LEFT), 'event_type_id' => $this->annaType->id,
+                'host_id' => $this->anna->id, 'scheduled_at' => $at, 'duration_minutes' => 60, 'name' => 'Maria', 'email' => 'maria@example.com', 'status' => Booking::STATUS_BOOKED,
+            ]);
+            $single->hosts()->attach([$this->anna->id, $this->ben->id]);
+            $session = GroupSession::create(['event_type_id' => $this->group->id, 'host_id' => $this->anna->id, 'starts_at' => $at, 'capacity' => 3]);
+            Booking::create([
+                'endpoint' => 'native:chorprobe', 'external_id' => 'b0000000-0000-4000-8000-0000000000'.str_pad((string) $number, 2, '0', STR_PAD_LEFT), 'event_type_id' => $this->group->id,
+                'host_id' => $this->anna->id, 'session_id' => $session->id, 'scheduled_at' => $at, 'duration_minutes' => 60, 'name' => 'Gast', 'email' => 'gast'.$number.'@example.com', 'status' => Booking::STATUS_BOOKED,
+            ]);
+        };
+
+        $add(1);
+        $one = $queries();
+        foreach ([2, 3, 4, 5] as $number) {
+            $add($number);
+        }
+
+        $this->assertSame($one, $queries(), 'five bookings of each kind cost the same number of queries as one');
     }
 
     // Keys whose booking is gone fall back to the default host: what the job reports must not land on that host's account
