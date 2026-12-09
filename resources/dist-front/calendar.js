@@ -1,4 +1,4 @@
-import { clearFieldErrors, dayParts, durationChoice, nextUrl, seatNote, seatsOf, showFieldErrors, slotsUrl, timezones } from './booking-options.js';
+import { clearFieldErrors, dayParts, durationChoice, nextUrl, progress, seatNote, seatsOf, showFieldErrors, slotsUrl, timezones } from './booking-options.js';
 
 const iso = date => date.toISOString().slice(0, 10);
 const shift = (date, days) => new Date(+date + days * 86400000);
@@ -157,11 +157,11 @@ for (const calendar of document.querySelectorAll('[data-booking-calendar]')) {
 			selection();
 			navigation();
 			times();
+			steps();
 			rove(days().find(cell => cell.dataset.day === (focus || selected)) || days()[0], !!focus);
 			history.replaceState(history.state, '', link(month, selected));
-			const count = groups.get(selected)?.length || 0;
-			status.textContent = message || (unavailable ? data.unavailable : selected
-				? dateLabel(new Date(selected)) + ', ' + (count === 1 ? data.oneTime : data.manyTimes).replace(':count', count) : '');
+			// What the guest sees (date, times) is announced by the times list itself (aria-live); no count here.
+			status.textContent = message || (unavailable ? data.unavailable : '');
 			return true;
 		} catch {
 			status.textContent = data.error;
@@ -171,6 +171,7 @@ for (const calendar of document.querySelectorAll('[data-booking-calendar]')) {
 		}
 	}
 
+	const steps = progress(calendar, form);
 	const zone = timezones(form, showLocalTimes);
 	const duration = durationChoice(calendar.id, form, () => load(month, selected, null, '', true));
 	showLocalTimes();
@@ -182,7 +183,6 @@ for (const calendar of document.querySelectorAll('[data-booking-calendar]')) {
 		if (!anchor || event.ctrlKey || event.metaKey || event.shiftKey) return;
 		event.preventDefault();
 		if (busy || booked || !anchor.href) return;
-		if (anchor.dataset.day) calendar.dataset.picked = '';
 		load(anchor.dataset.target || month, anchor.dataset.day, anchor.dataset.day).then(ok => ok || location.assign(anchor.href));
 	});
 	grid.addEventListener('keydown', event => {

@@ -36,7 +36,7 @@
 .booking-calendar__steps li + li::before { content: ""; flex: 1; min-width: 0; border-top: 1.5px solid var(--_b); }
 .booking-calendar__steps svg { flex: none; width: 1.1em; height: .9em; fill: none; stroke: currentColor; stroke-width: 6; stroke-linecap: round; stroke-linejoin: round; }
 .booking-calendar__steps path { stroke-dasharray: 1; stroke-dashoffset: 1; }
-[data-picked] [data-stage=day] path, :has([name=start]:checked) [data-stage=time] path, :has([name=name]:valid):has([name=email]:valid) [data-stage=details] path { stroke-dashoffset: 0; }
+[data-done] path { stroke-dashoffset: 0; }
 [data-guest-zone] summary { cursor: pointer; font-size: .9em; color: var(--_m); }
 .booking-calendar__flow { container-type: inline-size; }
 @container (min-width: 40rem) {

@@ -217,11 +217,31 @@ class CalendarTagTest extends TestCase
         $html = $this->render('{{ booking:calendar type="intro" locale="de-DE" steps="true" counts="false" intro="<h1>Such dir einen Termin.</h1>" }}');
 
         foreach (['day' => 'Tag wählen', 'time' => 'Uhrzeit wählen', 'details' => 'Deine Angaben'] as $stage => $label) {
-            $this->assertMatchesRegularExpression('/<li data-stage="'.$stage.'">'.preg_quote($label, '/').'<svg/', $html);
+            $this->assertMatchesRegularExpression('/<li data-stage="'.$stage.'"[^>]*>'.preg_quote($label, '/').'<svg/', $html);
         }
         $this->assertStringContainsString('<div class="booking-calendar__intro"><h1>Such dir einen Termin.</h1></div>', $html);
         $this->assertStringContainsString('booking-calendar--split', $html);
         $this->assertStringContainsString('booking-calendar--no-counts', $html);
+    }
+
+    public function test_step_ticks_follow_the_form_state(): void
+    {
+        $html = $this->render('{{ booking:calendar type="intro" locale="de-DE" steps="true" }}');
+
+        // Server render: only the day step can be done (a selected day), time and details never.
+        $this->assertDoesNotMatchRegularExpression('/data-stage="(time|details)"[^>]*data-done/', $html);
+        $this->assertSame(
+            str_contains($html, 'aria-selected="true"'),
+            (bool) preg_match('/data-stage="day"\s+data-done/', $html),
+        );
+
+        // The script derives the ticks from the form on every change instead of setting them per click.
+        $options = file_get_contents(__DIR__.'/../../resources/dist-front/booking-options.js');
+        $this->assertStringContainsString('export function progress(calendar, form)', $options);
+        $this->assertStringContainsString("form.addEventListener('input', update)", $options);
+        $this->assertStringContainsString("form.addEventListener('change', update)", $options);
+        $this->assertStringContainsString('checkValidity()', $options);
+        $this->assertStringContainsString('progress(calendar, form)', file_get_contents(__DIR__.'/../../resources/dist-front/calendar.js'));
     }
 
     public function test_times_are_grouped_by_part_of_the_day_without_javascript(): void

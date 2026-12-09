@@ -207,7 +207,7 @@ Each one switches on only when the named addon is installed:
 | `class` | Additional CSS class on the calendar |
 | `month` | Optional start month as `YYYY-MM`, defaults to the current month |
 | `first_weekday` | `1` for Monday (default), `7` for Sunday |
-| `steps` | `true` shows the labels "Choose a day", "Choose a time" and "Your details" as one row above the flow, joined by a line. Each step gets a drawn tick once it is done (the guest clicked a day, a time is chosen, name and email are filled); a day the server preselects does not tick. Default `false` |
+| `steps` | `true` shows the labels "Choose a day", "Choose a time" and "Your details" as one row above the flow, joined by a line. A step shows a drawn tick (`data-done`) while the form really is in that state: a day is selected (a preselected one counts), a time is chosen, every details field is valid (name, email, required questions and consent). The script derives this from the form on every change, so a tick goes away again when its input turns invalid. Default `false` |
 | `intro` | Trusted HTML from your template, shown beside the booking flow (from 64rem viewport width; stacked above it on narrow screens, sticky on wide ones). Adds the class `booking-calendar--split`. Default: none |
 | `counts` | `false` hides the number of free times under each day (the day's accessible name still carries it). Default `true` |
 

@@ -96,6 +96,23 @@ export function dayParts(list, names, zone) {
     }
 }
 
+// The step row (`steps`): each step is ticked (`data-done`) while the form really is in that state, so a tick goes
+// away again when its input turns invalid. Day: a day is selected. Time: a time is chosen. Details: every field valid.
+export function progress(calendar, form) {
+    const done = {
+        day: () => calendar.querySelector('[aria-selected=true]'),
+        time: () => form.querySelector('[name=start]:checked'),
+        details: () => [...calendar.querySelectorAll('.booking-calendar__details :is(input, select, textarea)')].every(field => field.checkValidity()),
+    };
+    const update = () => {
+        for (const step of calendar.querySelectorAll('[data-stage]')) step.toggleAttribute('data-done', !!done[step.dataset.stage]());
+    };
+    form.addEventListener('input', update);
+    form.addEventListener('change', update);
+    update();
+    return update;
+}
+
 export function nextUrl(result) {
     return result.checkout_url || result.redirect_url || result.manage_url;
 }

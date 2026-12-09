@@ -25,12 +25,10 @@
     // Times grouped by part of the day, in the schedule's zone (the script regroups them in the guest's zone).
     $partNames = [$c('part_morning'), $c('part_afternoon'), $c('part_evening')];
     $partOf = fn (string $start) => ($hour = \Carbon\CarbonImmutable::parse($start)->setTimezone($timezone)->hour) < 12 ? 0 : ($hour < 18 ? 1 : 2);
-    // A preselected day does not tick the first step: only a day the guest chose (booking_day in the address) does.
-    $picked = request()->query('booking_day') !== null;
 @endphp
 {!! empty($standalone) ? '<link rel="stylesheet" href="'.e($css).'">' : '' !!}
 <script type="module" src="{{ $js }}"></script>
-<section id="{{ $id }}" class="booking-calendar {{ $class }}@if ($intro !== '') booking-calendar--split @endif @if (!$counts) booking-calendar--no-counts @endif" lang="{{ $locale }}" data-booking-calendar @if ($picked) data-picked @endif
+<section id="{{ $id }}" class="booking-calendar {{ $class }}@if ($intro !== '') booking-calendar--split @endif @if (!$counts) booking-calendar--no-counts @endif" lang="{{ $locale }}" data-booking-calendar
     data-parts="{{ implode('|', $partNames) }}"
     data-slots="{{ route('statamic-booking.native.slots', $event->handle) }}"
     data-month="{{ $month }}" data-today="{{ $today->toDateString() }}" data-limit="{{ $lastMonth }}"
@@ -50,7 +48,7 @@
         {{-- One row above the flow: day, time, details, joined by a line; a done step shows a drawn tick. --}}
         <ol class="booking-calendar__steps">
             @foreach (['day', 'time', 'details'] as $stage)
-                <li data-stage="{{ $stage }}">{{ $c('step_'.$stage) }}<svg viewBox="0 0 64 50" aria-hidden="true" focusable="false"><path pathLength="1" d="M6 28C10 31 15 37 22 45.5C28 34 44 14 60.5 3.2"/></svg></li>
+                <li data-stage="{{ $stage }}" @if ($stage === 'day' && $selected) data-done @endif>{{ $c('step_'.$stage) }}<svg viewBox="0 0 64 50" aria-hidden="true" focusable="false"><path pathLength="1" d="M6 28C10 31 15 37 22 45.5C28 34 44 14 60.5 3.2"/></svg></li>
             @endforeach
         </ol>
     @endif
@@ -137,7 +135,7 @@
         @endif
         @include('statamic-booking::native.timezone')
         <template data-time><label><input type="radio" name="start" required aria-describedby="{{ $id }}-start"></label></template>
-        <div data-slot-list>
+        <div data-slot-list aria-live="polite">
             @if ($times)
                 <fieldset>
                     <legend id="{{ $id }}-chosen">{{ \Carbon\CarbonImmutable::parse($selected, $timezone)->locale($locale)->isoFormat('LL') }}</legend>
