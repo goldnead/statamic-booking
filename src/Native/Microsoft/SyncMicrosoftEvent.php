@@ -4,6 +4,7 @@ namespace Goldnead\StatamicBooking\Native\Microsoft;
 
 use Goldnead\StatamicBooking\Models\MicrosoftCalendarEntry;
 use Goldnead\StatamicBooking\Models\MicrosoftConnection;
+use Goldnead\StatamicBooking\Models\MicrosoftEvent;
 use Goldnead\StatamicBooking\Native\Calendars\CalendarSubject;
 use Goldnead\StatamicBooking\Native\Calendars\ExternalCalendars;
 use Illuminate\Bus\Queueable;
@@ -40,14 +41,13 @@ class SyncMicrosoftEvent implements ShouldQueue
     {
         $account = null;
         try {
-            $host = CalendarSubject::resolve($this->externalId)->host;
-            $account = MicrosoftCalendarEntry::target($host)?->account;
-            if ($account === null) {
-                return;
-            }
+            $subject = CalendarSubject::resolve($this->externalId);
+            // No `return` without a target: a host that left Outlook (or a booking that is gone) still has an event to take out.
+            // The sync decides what there is to do; an error it meets is blamed on the account that holds the event.
+            $account = $subject->hostKnown ? MicrosoftCalendarEntry::target($subject->host)?->account : null;
 
             $sync->sync($this->externalId);
-            if (MicrosoftCalendarEntry::writes($host)) {
+            if ($account !== null && MicrosoftCalendarEntry::writes($subject->host)) {
                 ExternalCalendars::removePrevious('microsoft', $this->externalId);
             }
         } catch (MicrosoftException $e) {
@@ -82,6 +82,22 @@ class SyncMicrosoftEvent implements ShouldQueue
         return $this->job === null || $this->job instanceof SyncJob;
     }
 
+    /**
+     * The account a failure is blamed on: the calendar the event's host chose. When the booking or session behind the key
+     * is gone there is no such host (the default host only stands in), and the account that holds the event is the one that failed.
+     */
+    private function account(): ?MicrosoftConnection
+    {
+        $subject = CalendarSubject::resolve($this->externalId);
+        if ($subject->hostKnown) {
+            return MicrosoftCalendarEntry::selected($subject->host)?->account;
+        }
+
+        $holder = MicrosoftEvent::query()->where('booking_external_id', $this->externalId)->value('microsoft_id');
+
+        return $holder === null ? null : MicrosoftConnection::query()->find($holder);
+    }
+
     private function record(string $message, ?int $accountId = null): void
     {
         Log::warning('statamic-booking: a booking could not be written to Microsoft 365 / Outlook.', [
@@ -90,9 +106,7 @@ class SyncMicrosoftEvent implements ShouldQueue
         ]);
 
         try {
-            $account = $accountId === null
-                ? MicrosoftCalendarEntry::selected(CalendarSubject::resolve($this->externalId)->host)?->account
-                : MicrosoftConnection::query()->find($accountId);
+            $account = $accountId === null ? $this->account() : MicrosoftConnection::query()->find($accountId);
             if ($account !== null) {
                 app(MicrosoftEventSync::class)->recordError($account, $message);
             }

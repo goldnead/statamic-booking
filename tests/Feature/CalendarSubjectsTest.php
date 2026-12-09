@@ -18,17 +18,21 @@ use Goldnead\StatamicBooking\Models\MicrosoftConnection;
 use Goldnead\StatamicBooking\Models\MicrosoftEvent;
 use Goldnead\StatamicBooking\Models\Schedule;
 use Goldnead\StatamicBooking\Native\BookingService;
+use Goldnead\StatamicBooking\Native\CalDav\SyncCalDavEvent;
 use Goldnead\StatamicBooking\Native\Calendars\CalendarSubject;
 use Goldnead\StatamicBooking\Native\Calendars\ExternalCalendars;
 use Goldnead\StatamicBooking\Native\Calendars\TargetCalendar;
 use Goldnead\StatamicBooking\Native\Feeds\HostResolver;
 use Goldnead\StatamicBooking\Native\Google\GoogleClient;
+use Goldnead\StatamicBooking\Native\Google\SyncGoogleEvent;
 use Goldnead\StatamicBooking\Native\Microsoft\MicrosoftClient;
+use Goldnead\StatamicBooking\Native\Microsoft\SyncMicrosoftEvent;
 use Goldnead\StatamicBooking\Tests\TestCase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
+use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\Test;
 
 /**
@@ -502,9 +506,9 @@ class CalendarSubjectsTest extends TestCase
                 'PUT' => $request->hasHeader('If-None-Match') && $exists
                     ? Http::response('', 412)
                     : tap(Http::response('', $exists ? 204 : 201, ['ETag' => '"e'.crc32($request->body()).'"']), fn () => $this->store[$path] = $request->body()),
-                'DELETE' => $exists ? tap(Http::response('', 204), function () use ($path): void {
+                'DELETE' => $this->refuseDelete ? Http::response('', 500) : ($exists ? tap(Http::response('', 204), function () use ($path): void {
                     unset($this->store[$path]);
-                }) : Http::response('', 404),
+                }) : Http::response('', 404)),
                 default => Http::response('', 404),
             };
         });
@@ -597,5 +601,117 @@ class CalendarSubjectsTest extends TestCase
 
         $this->assertSame(0, Booking::query()->count());
         $this->assertSame(0, GoogleEvent::query()->count());
+    }
+
+    // Keys whose booking is gone fall back to the default host: what the job reports must not land on that host's account
+
+    /** @var bool Whether the fake provider refuses a DELETE with a server error. */
+    private bool $refuseDelete = false;
+
+    /** Two hosts with an account each; Anna (the default host) has an old, unrelated write error. Ben's booking is pruned afterwards. */
+    private function bensEventWithAGoneBooking(string $provider): array
+    {
+        $entry = match ($provider) {
+            'google' => fn (Host $host, string $calendar) => $this->google($host, $calendar),
+            'microsoft' => fn (Host $host, string $calendar) => $this->outlook($host, $calendar),
+            default => fn (Host $host, string $calendar) => $this->dav($host, $calendar),
+        };
+        $anna = $entry($this->anna, 'anna-cal');
+        $ben = $entry($this->ben, 'ben-cal');
+
+        match ($provider) {
+            'google' => Http::fake(fn (Request $request) => Http::response(['id' => 'x'], $request->method() === 'DELETE' && $this->refuseDelete ? 500 : 200)),
+            'microsoft' => Http::fake(function (Request $request) {
+                if ($request->method() === 'POST') {
+                    return Http::response(['id' => 'graph-ben'], 201);
+                }
+
+                return Http::response(['id' => 'x'], $request->method() === 'DELETE' ? ($this->refuseDelete ? 500 : 204) : 200);
+            }),
+            default => $this->fakeDav(),
+        };
+
+        $booking = $this->book($this->benType, 'gast@example.com');
+        $this->assertSame(1, match ($provider) {
+            'google' => GoogleEvent::query()->count(),
+            'microsoft' => MicrosoftEvent::query()->count(),
+            default => CalDavEvent::query()->count(),
+        });
+        $anna->account->forceFill(['write_error' => 'an old problem of Anna', 'write_failed_at' => now()])->save();
+        $key = $booking->external_id;
+        $booking->delete();
+
+        return [$anna->account, $ben->account, $key];
+    }
+
+    /** @return list<array{string}> */
+    public static function providers(): array
+    {
+        return [['google'], ['microsoft'], ['caldav']];
+    }
+
+    private function runJob(string $provider, string $key): void
+    {
+        match ($provider) {
+            'google' => SyncGoogleEvent::dispatchSync($key),
+            'microsoft' => SyncMicrosoftEvent::dispatchSync($key),
+            default => SyncCalDavEvent::dispatchSync($key),
+        };
+    }
+
+    #[Test]
+    #[DataProvider('providers')]
+    public function removing_the_event_of_a_gone_booking_leaves_the_error_of_the_default_hosts_account_alone(string $provider): void
+    {
+        [$anna, $ben, $key] = $this->bensEventWithAGoneBooking($provider);
+
+        $this->runJob($provider, $key);
+
+        $this->assertSame(0, match ($provider) {
+            'google' => GoogleEvent::query()->count(),
+            'microsoft' => MicrosoftEvent::query()->count(),
+            default => CalDavEvent::query()->count(),
+        }, 'the event is taken out of the account that holds it');
+        $this->assertSame('an old problem of Anna', $anna->fresh()->write_error, 'a success for Ben\'s old event says nothing about Anna\'s account');
+    }
+
+    #[Test]
+    #[DataProvider('providers')]
+    public function a_cancelled_booking_loses_its_event_even_when_its_host_has_left_the_provider(string $provider): void
+    {
+        [$anna, $ben, $key] = $this->bensEventWithAGoneBooking($provider);
+        // The booking comes back as a cancelled one, and Ben no longer has a target calendar at this provider.
+        $booking = Booking::create([
+            'endpoint' => 'native:ben', 'external_id' => $key, 'event_type_id' => $this->benType->id, 'host_id' => $this->ben->id,
+            'scheduled_at' => CarbonImmutable::parse('2026-12-08T10:00:00Z'), 'duration_minutes' => 60, 'name' => 'Gast', 'email' => 'gast@example.com',
+            'status' => Booking::STATUS_CANCELLED, 'cancelled_at' => now(),
+        ]);
+        match ($provider) {
+            'google' => GoogleCalendarEntry::query()->where('google_id', $ben->id)->update(['is_target' => false]),
+            'microsoft' => MicrosoftCalendarEntry::query()->where('microsoft_id', $ben->id)->update(['is_target' => false]),
+            default => CalDavCalendarEntry::query()->where('caldav_id', $ben->id)->update(['is_target' => false]),
+        };
+
+        $this->runJob($provider, $key);
+
+        $this->assertSame(0, match ($provider) {
+            'google' => GoogleEvent::query()->count(),
+            'microsoft' => MicrosoftEvent::query()->count(),
+            default => CalDavEvent::query()->count(),
+        });
+        $this->assertSame($booking->external_id, $key);
+    }
+
+    #[Test]
+    #[DataProvider('providers')]
+    public function a_failed_removal_of_a_gone_booking_is_blamed_on_the_account_that_holds_the_event(string $provider): void
+    {
+        [$anna, $ben, $key] = $this->bensEventWithAGoneBooking($provider);
+        $this->refuseDelete = true;
+
+        $this->runJob($provider, $key);
+
+        $this->assertSame('an old problem of Anna', $anna->fresh()->write_error, 'the default host is not blamed for Ben\'s event');
+        $this->assertNotNull($ben->fresh()->write_error, 'the account that could not delete is told');
     }
 }

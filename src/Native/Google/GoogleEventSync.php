@@ -34,7 +34,9 @@ class GoogleEventSync
     {
         $subject = CalendarSubject::resolve($externalId);
         // The event goes to the target of the subject's host: a host without one (a participant of a collective booking, say) has nothing to do.
-        $target = GoogleCalendarEntry::target($subject->host);
+        // A key whose booking is gone has no host of its own (the default host stands in): its event only has to go, from the
+        // account that holds it, and the default host's account is neither written to nor cleared of an error because of it.
+        $target = $subject->hostKnown ? GoogleCalendarEntry::target($subject->host) : null;
         if ($target === null) {
             // Nothing to write now. `statamic:booking:google` catches up once a target calendar is chosen. An event that
             // must go (cancelled session, closed booking) is taken out of the account that holds it, whoever the host is.

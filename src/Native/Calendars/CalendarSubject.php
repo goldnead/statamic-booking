@@ -18,7 +18,8 @@ use Illuminate\Support\Collection;
  *
  * The host of a subject is the one whose target calendar the event goes to. {@see self::details()} says what the event
  * looks like, or null when there should be none (the booking is cancelled, the session is empty, the participant left).
- * A key whose booking or session no longer exists resolves to a subject without details, and to the default host.
+ * A key whose booking or session no longer exists resolves to a subject without details, and to the default host
+ * (`hostKnown` is false then: that host is only a stand-in and no account of it may be told about the event).
  */
 final class CalendarSubject
 {
@@ -37,6 +38,7 @@ final class CalendarSubject
         public readonly ?Booking $booking,
         public readonly ?GroupSession $session,
         private readonly bool $applies,
+        public readonly bool $hostKnown = true,
     ) {}
 
     public static function sessionKey(int $sessionId): string
@@ -52,7 +54,7 @@ final class CalendarSubject
     /** The event of one booking itself (a single booking, the organiser of a collective one, or a guest of a group, which has none). */
     public static function forBooking(Booking $booking): self
     {
-        return new self((string) $booking->external_id, self::BOOKING, self::hostOf($booking), $booking, null, true);
+        return new self((string) $booking->external_id, self::BOOKING, self::hostOf($booking), $booking, null, true, $booking->host_id === null || $booking->host !== null);
     }
 
     public static function resolve(string $key): self
@@ -67,7 +69,7 @@ final class CalendarSubject
             $booking = Booking::query()->where('external_id', $key)->first();
 
             return $booking === null
-                ? new self($key, self::BOOKING, Host::default(), null, null, false)
+                ? new self($key, self::BOOKING, Host::default(), null, null, false, hostKnown: false)
                 : self::forBooking($booking);
         }
 
@@ -76,7 +78,7 @@ final class CalendarSubject
         $host = ctype_digit($hostId) ? Host::query()->find((int) $hostId) : null;
         $applies = $booking !== null && $host !== null && self::participants($booking)->contains('id', $host->id);
 
-        return new self($key, self::PARTICIPANT, $host ?? Host::default(), $booking, null, $applies);
+        return new self($key, self::PARTICIPANT, $host ?? Host::default(), $booking, null, $applies, hostKnown: $host !== null);
     }
 
     /**
@@ -205,7 +207,7 @@ final class CalendarSubject
 
     private static function forSession(string $key, ?GroupSession $session): self
     {
-        return new self($key, self::SESSION, $session === null ? Host::default() : $session->host, null, $session, $session !== null);
+        return new self($key, self::SESSION, $session?->host ?? Host::default(), null, $session, $session !== null, hostKnown: $session?->host !== null);
     }
 
     private static function hostOf(Booking $booking): Host

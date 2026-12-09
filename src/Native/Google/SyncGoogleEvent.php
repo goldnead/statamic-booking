@@ -4,6 +4,8 @@ namespace Goldnead\StatamicBooking\Native\Google;
 
 use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Models\GoogleCalendarEntry;
+use Goldnead\StatamicBooking\Models\GoogleConnection;
+use Goldnead\StatamicBooking\Models\GoogleEvent;
 use Goldnead\StatamicBooking\Native\Calendars\CalendarSubject;
 use Goldnead\StatamicBooking\Native\Calendars\ExternalCalendars;
 use Illuminate\Bus\Queueable;
@@ -86,6 +88,22 @@ class SyncGoogleEvent implements ShouldQueue
         return $this->job === null || $this->job instanceof SyncJob;
     }
 
+    /**
+     * The account a failure is blamed on: the target of the event's host. When the booking or session behind the key is
+     * gone there is no such host (the default host only stands in), and the account that holds the event is the one that failed.
+     */
+    private function account(): ?GoogleConnection
+    {
+        $subject = CalendarSubject::resolve($this->externalId);
+        if ($subject->hostKnown) {
+            return GoogleCalendarEntry::target($subject->host)?->account;
+        }
+
+        $holder = GoogleEvent::query()->where('booking_external_id', $this->externalId)->value('google_id');
+
+        return $holder === null ? null : GoogleConnection::query()->find($holder);
+    }
+
     private function record(string $message): void
     {
         Log::warning('statamic-booking: a booking could not be written to Google Calendar.', [
@@ -94,7 +112,7 @@ class SyncGoogleEvent implements ShouldQueue
         ]);
 
         try {
-            GoogleCalendarEntry::target(CalendarSubject::resolve($this->externalId)->host)?->account->forceFill([
+            $this->account()?->forceFill([
                 'write_error' => mb_substr($message, 0, 500),
                 'write_failed_at' => CarbonImmutable::now(),
             ])->save();

@@ -44,7 +44,9 @@ class CalDavEventSync
     {
         $subject = CalendarSubject::resolve($externalId);
         // The event goes to the target of the subject's host: a host without one has nothing to do.
-        $target = CalDavCalendarEntry::target($subject->host);
+        // A key whose booking is gone has no host of its own (the default host stands in): its event only has to go, from the
+        // account that holds it, and the default host's account is neither written to nor cleared of an error because of it.
+        $target = $subject->hostKnown ? CalDavCalendarEntry::target($subject->host) : null;
         if ($target === null) {
             // An event that must go is taken out of the account that holds it, whoever the host is.
             if ($this->payloadFor($subject) === null) {
