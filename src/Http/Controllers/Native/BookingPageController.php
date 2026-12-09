@@ -236,8 +236,27 @@ class BookingPageController
             $params['lang'] = $lang;
         }
 
-        $view = $this->picker->data($event, app()->getLocale(), month: $request->query('booking_month', ''), duration: $request->input('duration', $request->query('booking_duration')));
+        // The embed shows the month calendar unless `?view=list` asks for the list of days and times (any other value: calendar).
+        // The single-use link page keeps the list.
+        $calendar = $embedded && $request->query('view') !== 'list';
+        if ($embedded && ! $calendar) {
+            $params['view'] = 'list';
+        }
+        $duration = $request->input('duration', $request->query('booking_duration'));
         $route = $embedded ? 'statamic-booking.native.embed' : 'statamic-booking.native.once';
+        if ($calendar) {
+            $view = $this->picker->calendar($event, app()->getLocale(), [$request->query('booking_month')], false, $duration, $request->query('booking_day'));
+            // The page chrome comes from picker.css, the calendar adds its own sheet.
+            $view['extraCss'] = $view['css'];
+            $view['css'] = PickerAssetController::url('picker.css');
+            if ($view['selected'] !== null) {
+                $params['booking_day'] = $view['selected'];
+            }
+            $embedLink = fn (string $month, ?string $day = null) => route($route, array_diff_key($params, ['booking_day' => 1]) + ['booking_month' => $month] + ($day !== null ? ['booking_day' => $day] : []));
+        } else {
+            $view = $this->picker->data($event, app()->getLocale(), month: $request->query('booking_month', ''), duration: $duration);
+            $embedLink = null;
+        }
         $month = $view['first']->startOfMonth();
         $pageUrl = fn (CarbonImmutable $date) => route($route, $params + ['booking_month' => $date->format('Y-m')]);
         $proof = $embedded && ($status >= 300 || $result === []) ? $this->issueProof($event) : null;
@@ -251,8 +270,10 @@ class BookingPageController
             'parentOrigin' => $params['parent'] ?? '',
             'frameJs' => $embedded ? PickerAssetController::url('embed-frame.js') : null,
             'monthLabel' => $month->locale($view['locale'])->isoFormat('MMMM YYYY'),
-            'previousMonth' => $month > $view['today']->startOfMonth() ? $pageUrl($month->subMonth()) : null,
-            'nextMonth' => $view['last'] < $view['limit'] ? $pageUrl($month->addMonth()) : null,
+            'calendarView' => $calendar,
+            'embedLink' => $embedLink,
+            'previousMonth' => ! $calendar && $month > $view['today']->startOfMonth() ? $pageUrl($month->subMonth()) : null,
+            'nextMonth' => ! $calendar && $view['last'] < $view['limit'] ? $pageUrl($month->addMonth()) : null,
             'embedAction' => $embedded ? route('statamic-booking.native.embed.submit', $params + ['booking_month' => $month->format('Y-m')]) : null,
             'embedProof' => $proof,
             'once' => $once,

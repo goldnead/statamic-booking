@@ -21,7 +21,7 @@
     data-empty="{{ $unavailable ? $t('unavailable') : $t('empty', ['days' => $days]) }}" data-empty-page="{{ $t('empty_page') }}"
     data-loading="{{ $t('loading') }}" data-error="{{ $t('error') }}"
     data-conflict="{{ $t('conflict') }}" data-validation="{{ $t('validation') }}"
-    data-check-email="{{ $t('check_email') }}" data-unavailable="{{ $t('unavailable') }}">
+    data-check-email="{{ $t('check_email') }}" data-unavailable="{{ $t('unavailable') }}"@if ($event->isGroup()) data-seats-one="{{ explode('|', __('statamic-booking::native.picker_seats_left', [], $language))[0] }}" data-seats-many="{{ explode('|', __('statamic-booking::native.picker_seats_left', [], $language))[1] ?? '' }}"@endif>
     @if (isset($embedProof))
         <input type="hidden" name="_embed_proof" value="{{ $embedProof }}">
     @else
@@ -73,8 +73,8 @@
                     @foreach ($group['times'] as $start => $time)
                         <label>
                             <input type="radio" name="start" value="{{ $start }}" required
-                                aria-describedby="{{ $id }}-start" @checked($valueFor('start') === $start)>
-                            <span>{{ $time }}</span>
+                                aria-describedby="{{ $id }}-start" @checked($valueFor('start') === $start)@if (isset($group['seats'][$start])) data-seats="{{ $group['seats'][$start] }}"@endif>
+                            <span>{{ $time }}@if (isset($group['seats'][$start])) <small data-seats>{{ trans_choice('statamic-booking::native.picker_seats_left', $group['seats'][$start], [], $language) }}</small>@endif</span>
                         </label>
                     @endforeach
                 </div>

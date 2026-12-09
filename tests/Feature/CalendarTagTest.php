@@ -192,7 +192,8 @@ class CalendarTagTest extends TestCase
             $this->get(self::PREFIX.'assets/'.$file)->assertOk()->assertHeader('Content-Type', $type.'; charset=UTF-8');
         }
 
-        foreach (['picker.js' => 6000, 'calendar.js' => 10000, 'calendar.css' => 5000] as $file => $limit) {
+        // W2 front: picker.js 6000 -> 6500 and calendar.js 10000 -> 10500 for the seats note and the embed result event.
+        foreach (['picker.js' => 6500, 'calendar.js' => 10500, 'calendar.css' => 5000] as $file => $limit) {
             $this->assertLessThan($limit, filesize(__DIR__.'/../../resources/dist-front/'.$file));
         }
     }

@@ -1,5 +1,7 @@
 const page = document.querySelector('[data-booking-page]');
-const form = page.querySelector('[data-booking-picker]');
+// The list view is one form; the month calendar wraps its form in a section with the day grid.
+const calendar = page.querySelector('[data-booking-calendar]');
+const form = page.querySelector('[data-booking-picker], [data-booking-form]');
 const confirmation = page.querySelector('[data-booking-confirmation]');
 let parentOrigin = '*';
 try {
@@ -38,6 +40,7 @@ form?.addEventListener('booking:result', event => {
     link.hidden = false;
   }
   form.hidden = true;
+  if (calendar) calendar.hidden = true;
   for (const choice of page.querySelectorAll('[data-duration-form]')) choice.hidden = true;
   confirmation.hidden = false;
   confirmation.focus();

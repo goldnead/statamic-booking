@@ -104,7 +104,8 @@ class PickerTest extends TestCase
             $this->assertStringContainsString('max-age=31536000', $cache);
             $this->assertStringContainsString('immutable', $cache);
         }
-        $this->assertLessThan(6000, filesize(__DIR__.'/../../resources/dist-front/picker.js'));
+        // W2 front: 6000 -> 6500 for the seats note of a group appointment.
+        $this->assertLessThan(6500, filesize(__DIR__.'/../../resources/dist-front/picker.js'));
         $this->assertSame(2, substr_count(file_get_contents(__DIR__.'/../../resources/dist-front/picker.js'), 'response.ok'));
     }
 

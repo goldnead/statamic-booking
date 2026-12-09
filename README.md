@@ -389,6 +389,16 @@ You can also put the embed URL directly into an `iframe` with a descriptive `tit
 initial height. The booking form and month links work without JavaScript. The script adds
 automatic height based on the content.
 
+The embed shows the month calendar by default (like Calendly). Add `data-view="list"` to show
+the list of days and times instead; any other value falls back to `calendar`. In the JavaScript
+options the same switch is `view: 'list'`, on the iframe URL it is `?view=list`. Both views book
+with the same form, durations and time zone choice. For a group appointment every time names its
+seats ("3 spots left" / "noch 3 Plätze").
+
+```html
+<div data-statamic-booking="intro" data-view="list"></div>
+```
+
 ### Popup
 
 ```html

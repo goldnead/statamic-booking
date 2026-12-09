@@ -5,14 +5,21 @@
     $index = request()->attributes->get($instance, 0) + 1;
     request()->attributes->set($instance, $index);
     $id = $instance.'-'.$index;
-    $previous = old('_booking_calendar') === $id;
-    $formErrors = $previous ? ($errors ?? new \Illuminate\Support\ViewErrorBag()) : new \Illuminate\Support\ViewErrorBag();
-    $link = fn (string $month, ?string $day = null) => request()->url().'?'.\Illuminate\Support\Arr::query(
+    // On the embed page (no session) the form carries a proof, and input and errors come from the page, not from the session.
+    $embedded = isset($embedProof);
+    $previous = !$embedded && old('_booking_calendar') === $id;
+    $valueFor = fn (string $field) => isset($pickerInput) ? data_get($pickerInput, $field) : ($previous ? old($field) : null);
+    $formErrors = $embedded ? $pickerErrors : ($previous ? ($errors ?? new \Illuminate\Support\ViewErrorBag()) : new \Illuminate\Support\ViewErrorBag());
+    $link = fn (string $month, ?string $day = null) => isset($embedLink) ? $embedLink($month, $day).'#'.$id : request()->url().'?'.\Illuminate\Support\Arr::query(
         array_filter(array_replace(request()->query(), ['booking_month' => $month, 'booking_day' => $day]), fn ($value) => $value !== null)
     ).'#'.$id;
     $times = $slots[$selected] ?? [];
+    // Seats are only known for a group appointment; a single one renders as it always did.
+    $seats ??= [];
+    $seatsLeft = fn (int $count) => trans_choice('statamic-booking::native.picker_seats_left', $count, [], $language);
+    [$seatsOne, $seatsMany] = array_pad(explode('|', __('statamic-booking::native.picker_seats_left', [], $language)), 2, '');
 @endphp
-<link rel="stylesheet" href="{{ $css }}">
+{!! empty($standalone) ? '<link rel="stylesheet" href="'.e($css).'">' : '' !!}
 <script type="module" src="{{ $js }}"></script>
 <section id="{{ $id }}" class="booking-calendar {{ $class }}" lang="{{ $locale }}" data-booking-calendar
     data-slots="{{ route('statamic-booking.native.slots', $event->handle) }}"
@@ -22,7 +29,7 @@
     data-no-times="{{ $c('no_times') }}" data-one-time="{{ $c('one_time') }}" data-many-times="{{ $c('many_times') }}"
     data-loading="{{ $t('loading') }}" data-error="{{ $t('error') }}"
     data-conflict="{{ $t('conflict') }}" data-validation="{{ $t('validation') }}"
-    data-check-email="{{ $t('check_email') }}" data-unavailable="{{ $t('unavailable') }}">
+    data-check-email="{{ $t('check_email') }}" data-unavailable="{{ $t('unavailable') }}"@if ($event->isGroup()) data-seats-one="{{ $seatsOne }}" data-seats-many="{{ $seatsMany }}"@endif>
 
     {{-- Month navigation and day grid --}}
     <nav class="booking-calendar__navigation" aria-label="{{ $t('days') }}">
@@ -84,9 +91,8 @@
 
     {{-- Available times and booking form --}}
     @include('statamic-booking::native.duration')
-    <form method="post" action="{{ route('statamic-booking.native.book', $event->handle) }}" data-booking-form>
-        @csrf
-        <input type="hidden" name="_booking_calendar" value="{{ $id }}">
+    <form method="post" action="{{ $embedAction ?? route('statamic-booking.native.book', $event->handle) }}" data-booking-form>
+        {!! $embedded ? '<input type="hidden" name="_embed_proof" value="'.e($embedProof).'">' : csrf_field() !!}        @if (!empty($bookingError))<p role="alert">{{ $bookingError }}</p>@endif<input type="hidden" name="_booking_calendar" value="{{ $id }}">
         <input type="hidden" name="_booking_type" value="{{ $event->handle }}">
         <input type="hidden" name="language" value="{{ $language }}">
         @if (count($event->durations ?? []) > 1)
@@ -112,8 +118,8 @@
                         @foreach ($times as $start => $time)
                             <label>
                                 <input type="radio" name="start" value="{{ $start }}" required
-                                    aria-describedby="{{ $id }}-start" @checked($previous && old('start') === $start)>
-                                {{ $time }}
+                                    aria-describedby="{{ $id }}-start" @checked($valueFor('start') === $start)>
+                                {{ $time }}{!! isset($seats[$start]) ? ' <small data-seats>'.e($seatsLeft($seats[$start])).'</small>' : '' !!}
                             </label>
                         @endforeach
                     </div>
@@ -131,14 +137,14 @@
                 <input id="{{ $id }}-{{ $field }}" type="{{ $inputType }}" name="{{ $field }}"
                     autocomplete="{{ $field }}" maxlength="200" required
                     aria-describedby="{{ $id }}-{{ $field }}-error"
-                    value="{{ $previous && is_string(old($field)) ? old($field) : '' }}">
+                    value="{{ is_string($valueFor($field)) ? $valueFor($field) : '' }}">
                 <p id="{{ $id }}-{{ $field }}-error" data-field-error="{{ $field }}" role="alert"
                     @if (!$formErrors->has($field)) hidden @endif>{{ $formErrors->first($field) }}</p>
             </div>
         @endforeach
 
         @include('statamic-booking::native.questions')
-        <p data-status aria-live="polite">@if (session('statamic-booking.check_email') === $event->handle){{ $t('check_email') }}@endif</p>
+        <p data-status aria-live="polite">@if (!$embedded && session('statamic-booking.check_email') === $event->handle){{ $t('check_email') }}@endif</p>
         <button type="submit" @disabled(!$times)>{{ $t($event->price_cents !== null ? 'pay' : 'book') }}</button>
     </form>
 </section>

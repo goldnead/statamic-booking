@@ -98,6 +98,9 @@ class NativeCpTest extends TestCase
         $this->getJson("/cp/booking/event-types/{$type->id}/edit")->assertOk()->assertJsonPath('values.price', '19.95');
         $this->getJson('/cp/booking/event-types')
             ->assertJsonPath('data.0.snippet', '{{ booking:picker type="consultation" }}')
+            // The embed snippet names the view parameter (calendar is the default, list the alternative).
+            ->assertJsonPath('data.0.embed_snippet', fn (string $snippet) => str_contains($snippet, '<div data-statamic-booking="consultation" data-view="calendar"></div>')
+                && str_contains($snippet, '/native/assets/embed.js'))
             ->assertJsonPath('data.0.actions.0.handle', DeleteEventType::handle())
             ->assertJsonPath('data.0.actions.0.confirm', true)
             ->assertJsonPath('data.0.actions.0.icon', 'trash')
