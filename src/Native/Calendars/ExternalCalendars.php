@@ -38,14 +38,25 @@ class ExternalCalendars
                 // participant (a collective booking). Each goes to the first writer that has a target for its host.
                 $subjects = $current === null ? [CalendarSubject::resolve($externalId)] : CalendarSubject::subjectsFor($current);
                 foreach ($subjects as $subject) {
+                    $queued = false;
                     foreach (TargetCalendar::writers() as $writer) {
                         if (! $writer->writes($subject->host)) {
                             continue;
                         }
 
                         self::queue($writer->job($subject->key));
+                        $queued = true;
 
                         break;
+                    }
+
+                    // A host without a target any more still has the event it was given: the job takes it out when it must go.
+                    if (! $queued) {
+                        foreach (TargetCalendar::writers() as $writer) {
+                            if ($writer->hasMapping($subject->key)) {
+                                self::queue($writer->job($subject->key));
+                            }
+                        }
                     }
                 }
             } catch (Throwable $e) {

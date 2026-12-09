@@ -52,7 +52,8 @@ class TargetCalendar
 
         // A calendar is the target of the host its account belongs to. Without a calendar (clearing the choice) the
         // caller says whose target goes, else it is the default host's.
-        $host ??= $id === null ? null : $selected->hostOf($id);
+        // With a calendar the account's own host wins: a caller's host that does not match must not clear another host's target.
+        $host = $id === null ? $host : $selected->hostOf($id);
 
         Schedule::ensureLockRow();
 

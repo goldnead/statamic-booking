@@ -260,6 +260,27 @@ class CalendarSubjectsTest extends TestCase
         $this->assertSame('Ben Gruppe (1/4)', $this->calls()[0]['data']['summary']);
     }
 
+    #[Test]
+    public function an_event_still_goes_when_its_host_has_no_target_any_more(): void
+    {
+        $this->google($this->anna, 'anna-cal');
+        $ben = $this->google($this->ben, 'ben-cal');
+        $this->fakeGoogle();
+        $benGroup = EventType::query()->create([
+            'handle' => 'ben-gruppe', 'title' => 'Ben Gruppe', 'kind' => EventType::KIND_GROUP, 'capacity' => 4, 'duration_minutes' => 60,
+            'slot_interval_minutes' => 60, 'host_id' => $this->ben->id,
+        ]);
+        $this->book($benGroup, 'a@example.com');
+        $this->assertSame(1, GoogleEvent::query()->count());
+
+        // Ben leaves the target calendar, then the session is cancelled: the event must not stay behind.
+        $ben->forceFill(['is_target' => false])->save();
+        app(BookingService::class)->cancelSession(GroupSession::query()->sole());
+
+        $this->assertSame(0, GoogleEvent::query()->count());
+        $this->assertCount(1, $this->calls('DELETE'));
+    }
+
     // Collective bookings
 
     #[Test]

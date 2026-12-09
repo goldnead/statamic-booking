@@ -115,7 +115,9 @@ final class CalendarSubject
 
         $bookings = Booking::query()->whereIn('external_id', $externalIds)->get();
         foreach ($bookings as $booking) {
-            if ($booking->session_id !== null) {
+            // The session event stays while a guest outside this prune still sits in the session.
+            if ($booking->session_id !== null
+                && ! Booking::query()->where('session_id', $booking->session_id)->whereNotIn('external_id', $externalIds)->exists()) {
                 $keys[] = self::sessionKey((int) $booking->session_id);
             }
             foreach (self::participants($booking) as $host) {

@@ -36,7 +36,12 @@ class GoogleEventSync
         // The event goes to the target of the subject's host: a host without one (a participant of a collective booking, say) has nothing to do.
         $target = GoogleCalendarEntry::target($subject->host);
         if ($target === null) {
-            // Nothing to do now. `statamic:booking:google` catches up once a target calendar is chosen.
+            // Nothing to write now. `statamic:booking:google` catches up once a target calendar is chosen. An event that
+            // must go (cancelled session, closed booking) is taken out of the account that holds it, whoever the host is.
+            if ($this->payloadFor($subject) === null) {
+                $this->removePrevious($externalId);
+            }
+
             return;
         }
 

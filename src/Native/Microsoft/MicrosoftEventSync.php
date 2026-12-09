@@ -25,6 +25,11 @@ class MicrosoftEventSync
         // The event goes to the target of the subject's host: a host without one has nothing to do.
         $target = MicrosoftCalendarEntry::target($subject->host);
         if ($target === null) {
+            // An event that must go is taken out of the account that holds it, whoever the host is.
+            if ($this->payloadFor($subject) === null) {
+                $this->removePrevious($externalId);
+            }
+
             return;
         }
 
