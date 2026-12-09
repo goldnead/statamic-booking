@@ -1,5 +1,6 @@
 <!-- statamic:hide -->
 # Statamic Booking
+
 > Takes appointments on your own site, and records Cal.com bookings in Statamic — signed, idempotent, and out of your way.
 <!-- /statamic:hide -->
 
@@ -206,6 +207,10 @@ guest email addresses, phone numbers and form answers.
 - Google Calendar on the web: choose **Other calendars → From URL** and paste the URL. Google refreshes subscriptions every few hours, so changes can take time to appear. [Google Calendar Help](https://support.google.com/calendar/answer/37100)
 - Apple Calendar on Mac: choose **File → New Calendar Subscription** and paste the URL. [Apple Support](https://support.apple.com/guide/calendar/icl1022/mac)
 - Outlook on the web: choose **Add calendar → Subscribe from web** and paste the URL. [Microsoft Support](https://support.microsoft.com/en-us/outlook/import-or-subscribe-to-a-calendar-in-outlook-com-or-outlook-on-the-web)
+
+### Kalenderansicht im CP
+
+Unter **Buchungen → Kalenderansicht** zeigt die Wochen- oder Monatsansicht Buchungen, buchbare Zeitfenster und Sperren in der Gastgeber-Zeitzone. Ein Klick öffnet die Buchungsdetails mit einem Link zur Buchungsliste. Dort lassen sich Buchungen weiterhin bestätigen oder absagen. Die Ansicht benötigt das Recht `access bookings utility`.
 
 ## Configuration
 
