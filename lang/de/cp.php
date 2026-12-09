@@ -281,6 +281,7 @@ return [
     'calendar_target_site' => 'Jeder Gastgeber hat einen Zielkalender für alle Anbieter. Aktuell ausgewählt:',
     'calendar_target_unset' => 'Kein Zielkalender',
     'calendar_target_other_provider' => 'Zielkalender beim anderen Anbieter beibehalten',
+    'targets_invalid' => 'Ein Zielkalender lässt sich nur für den Gastgeber wählen, zu dem sein Konto gehört.',
     'calendar_waiting' => 'Ein neu verbundener Kalender bekommt nur Buchungen ab jetzt. :count bestehende Buchungen sind noch nicht darin.',
     'calendar_waiting_write' => 'Bestehende Buchungen jetzt eintragen',
     'microsoft' => 'Microsoft 365 / Outlook',

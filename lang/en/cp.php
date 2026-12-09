@@ -281,6 +281,7 @@ return [
     'calendar_target_site' => 'Every host has one target calendar across all providers. Current selection:',
     'calendar_target_unset' => 'No target calendar',
     'calendar_target_other_provider' => 'Keep the target calendar with the other provider',
+    'targets_invalid' => 'A target calendar can only be chosen for the host its account belongs to.',
     'calendar_waiting' => 'A newly connected calendar only receives bookings made from now on. :count existing bookings are not in it yet.',
     'calendar_waiting_write' => 'Write the existing bookings now',
     'microsoft' => 'Microsoft 365 / Outlook',

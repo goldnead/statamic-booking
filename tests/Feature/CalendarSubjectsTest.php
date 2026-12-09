@@ -642,6 +642,34 @@ class CalendarSubjectsTest extends TestCase
         $this->assertSame($one, $queries(), 'five bookings of each kind cost the same number of queries as one');
     }
 
+    #[Test]
+    public function the_catch_up_marker_of_a_new_account_is_compared_in_the_time_zone_eloquent_wrote_created_at_in(): void
+    {
+        // The application runs east of UTC: `created_at` is written as local time, the marker is a UTC moment.
+        $before = date_default_timezone_get();
+        date_default_timezone_set('Europe/Berlin');
+        config(['app.timezone' => 'Europe/Berlin']);
+
+        try {
+            $make = fn (string $id) => Booking::create([
+                'endpoint' => 'native:anna', 'external_id' => $id, 'event_type_id' => $this->annaType->id, 'host_id' => $this->anna->id,
+                'scheduled_at' => CarbonImmutable::parse('2026-12-09T09:00:00Z'), 'duration_minutes' => 60, 'name' => 'Maria', 'email' => 'maria@example.com', 'status' => Booking::STATUS_BOOKED,
+            ]);
+            $this->travelTo(CarbonImmutable::parse('2026-12-07T08:00:00Z'));
+            $make('a0000000-0000-4000-8000-00000000aaaa');
+            $this->travel(5)->minutes();
+            $connected = CarbonImmutable::now();
+            $this->travel(5)->minutes();
+            $make('a0000000-0000-4000-8000-00000000bbbb');
+
+            $since = fn () => Booking::query()->tap(CalendarCatchUp::since($connected))->pluck('external_id')->all();
+
+            $this->assertSame(['a0000000-0000-4000-8000-00000000bbbb'], $since(), 'only the booking made after the connection is new');
+        } finally {
+            date_default_timezone_set($before);
+        }
+    }
+
     // Keys whose booking is gone fall back to the default host: what the job reports must not land on that host's account
 
     /** @var bool Whether the fake provider refuses a DELETE with a server error. */

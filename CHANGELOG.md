@@ -33,9 +33,13 @@
   - statamic-webhook-manager: triggers `booking.made`, `booking.requested`, `booking.rescheduled` and `booking.cancelled`.
   - statamic-email-templates: the confirmation, request, host and cancellation mails.
 - **Dependency:** `sabre/vobject` ^4.5, for reading iCal feeds.
+- **A newly connected calendar account only receives bookings made from then on.** The first connection no longer writes every existing future booking into the real calendar; the Control Panel shows how many are held back and a button writes them on request. Run `php artisan migrate` (adds `catch_up_since` to the Google, Microsoft and CalDAV account tables).
+- **One target calendar per host** on the Google, Microsoft and CalDAV pages, and an "Art" column (single, group, collective) in the event type list; "Who takes part" now follows the name in the event type form.
 
 ### Changed
 
+- Calendar upkeep follows the host: a gone booking or session no longer puts errors on the default host's account, blocking busy sources are judged per host, the host alerts go to each host, and the catch-up no longer asks the database again for every booking.
+- A collective event type, like a group one, cannot use Google Meet, Teams or Zoom (a fixed link works).
 - Times in the database are stored in UTC. The booking models, the slot finder and the services read and write them through `UtcDateTime` (`src/Casts/UtcDateTime.php`).
 - Booking statuses `held` and `expired` were added for paid holds. `scopeUpcoming` leaves out `requested`, `held` and `expired` bookings.
 

@@ -558,6 +558,12 @@ class MicrosoftCalendarTest extends TestCase
             ->where('hostTargets.0.target.account', 'h'.$first->id.'@outlook.test')
             ->where('hostTargets.1.target.account', 'h'.$second->id.'@outlook.test'));
 
+        // A key that is no host, or a calendar of another host's account, is refused instead of clearing or setting the wrong target.
+        $this->patch('/cp/booking/microsoft', ['read' => [], 'targets' => [999 => null]])->assertSessionHasErrors('targets');
+        $this->patch('/cp/booking/microsoft', ['read' => [], 'targets' => [$first->id => $entries[$second->id]->id]])->assertSessionHasErrors('targets');
+        $this->assertTrue($entries[$first->id]->fresh()->is_target);
+        $this->assertTrue($entries[$second->id]->fresh()->is_target);
+
         // "None" for one host clears that host's target only.
         $this->patch('/cp/booking/microsoft', ['read' => [], 'targets' => [$first->id => $entries[$first->id]->id, $second->id => null]])->assertSessionHas('success');
         $this->assertTrue($entries[$first->id]->fresh()->is_target);

@@ -110,7 +110,13 @@ final class CalendarCatchUp
      */
     public static function since(?CarbonImmutable $since): ?Closure
     {
-        return $since === null ? null : fn (Builder $query) => $query->where('created_at', '>=', UtcDateTime::format($since));
+        return $since === null ? null : fn (Builder $query) => $query->where('created_at', '>=', self::inAppTimezone($since));
+    }
+
+    /** `created_at` is written by Eloquent in the application's time zone (the addon's own times are UTC), so the marker is compared in that one. */
+    private static function inAppTimezone(CarbonImmutable $moment): string
+    {
+        return $moment->setTimezone((string) config('app.timezone'))->format('Y-m-d H:i:s');
     }
 
     /**
@@ -122,22 +128,26 @@ final class CalendarCatchUp
     public static function waiting(CalendarWriter $writer, iterable $targets): int
     {
         $count = 0;
-        /** @var Collection<string, Model> $noMappings Nothing is mapped: what counts is whether the writer knows the key. */
+        /** @var Collection<string, Model> $noMappings Nothing is mapped here: what counts is whether the writer knows the key. */
         $noMappings = collect();
+        $mapped = null;
         foreach ($targets as $target) {
             $since = $target->account->catch_up_since;
             if ($since === null) {
                 continue;
             }
 
+            // One read of the writer's mapped keys, not one query for each subject.
+            $mapped ??= array_flip(array_map('strval', iterator_to_array($writer->mappedBookings(), false)));
+
             self::run(
                 $writer->key(), CalendarSubject::hostOfAccount($target->account), $noMappings,
-                fn (CalendarSubject $subject) => $writer->hasMapping($subject->key),
+                fn (CalendarSubject $subject) => isset($mapped[$subject->key]),
                 function () use (&$count): void {
                     $count++;
                 },
                 PHP_INT_MAX,
-                fn (Builder $query) => $query->where('created_at', '<', UtcDateTime::format($since)),
+                fn (Builder $query) => $query->where('created_at', '<', self::inAppTimezone($since)),
             );
         }
 

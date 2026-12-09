@@ -12,6 +12,7 @@ use Goldnead\StatamicBooking\Models\Schedule;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
 use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
 use InvalidArgumentException;
 
 /**
@@ -68,8 +69,21 @@ class TargetCalendar
      */
     public static function choices(array $values, Collection $entries): array
     {
-        if (is_array($values['targets'] ?? null)) {
-            return collect($values['targets'])->mapWithKeys(fn ($id, $hostId) => [(int) $hostId => filled($id) && (int) $id !== 0 ? (int) $id : null])->all();
+        if (is_array($values['targets'] ?? null) && $values['targets'] !== []) {
+            $choices = collect($values['targets'])->mapWithKeys(fn ($id, $hostId) => [(int) $hostId => filled($id) && (int) $id !== 0 ? (int) $id : null])->all();
+
+            // Every key is a host that exists, and a calendar is chosen for the host its own account belongs to: a mismatch
+            // must not clear the default host's target (an unknown key) or set another host's (the calendar of someone else).
+            $known = Host::query()->whereKey(array_keys($choices))->pluck('id')->all();
+            foreach ($choices as $hostId => $id) {
+                /** @var GoogleCalendarEntry|MicrosoftCalendarEntry|CalDavCalendarEntry|null $entry */
+                $entry = $id === null ? null : $entries[$id];
+                if (! in_array($hostId, $known, true) || ($entry !== null && CalendarSubject::hostOfAccount($entry->account)->id !== $hostId)) {
+                    throw ValidationException::withMessages(['targets' => __('statamic-booking::cp.targets_invalid')]);
+                }
+            }
+
+            return $choices;
         }
 
         $id = ($values['target'] ?? null) === null ? null : (int) $values['target'];
@@ -93,10 +107,13 @@ class TargetCalendar
             return;
         }
 
-        foreach ($choices as $hostId => $id) {
-            self::set($provider, $id, saveCalendars: $saveCalendars, host: Host::query()->find($hostId));
-            $saveCalendars = null;
-        }
+        // One unit: a host that fails does not leave the others and the ticks half saved.
+        DB::transaction(function () use ($provider, $choices, $saveCalendars): void {
+            foreach ($choices as $hostId => $id) {
+                self::set($provider, $id, saveCalendars: $saveCalendars, host: Host::query()->find($hostId));
+                $saveCalendars = null;
+            }
+        });
     }
 
     /**
