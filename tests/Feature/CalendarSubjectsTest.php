@@ -4,19 +4,28 @@ namespace Goldnead\StatamicBooking\Tests\Feature;
 
 use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Models\Booking;
+use Goldnead\StatamicBooking\Models\CalDavCalendarEntry;
+use Goldnead\StatamicBooking\Models\CalDavConnection;
+use Goldnead\StatamicBooking\Models\CalDavEvent;
 use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Models\GoogleCalendarEntry;
 use Goldnead\StatamicBooking\Models\GoogleConnection;
 use Goldnead\StatamicBooking\Models\GoogleEvent;
 use Goldnead\StatamicBooking\Models\GroupSession;
 use Goldnead\StatamicBooking\Models\Host;
+use Goldnead\StatamicBooking\Models\MicrosoftCalendarEntry;
+use Goldnead\StatamicBooking\Models\MicrosoftConnection;
+use Goldnead\StatamicBooking\Models\MicrosoftEvent;
 use Goldnead\StatamicBooking\Models\Schedule;
 use Goldnead\StatamicBooking\Native\BookingService;
 use Goldnead\StatamicBooking\Native\Calendars\CalendarSubject;
 use Goldnead\StatamicBooking\Native\Calendars\ExternalCalendars;
 use Goldnead\StatamicBooking\Native\Calendars\TargetCalendar;
+use Goldnead\StatamicBooking\Native\Feeds\HostResolver;
 use Goldnead\StatamicBooking\Native\Google\GoogleClient;
+use Goldnead\StatamicBooking\Native\Microsoft\MicrosoftClient;
 use Goldnead\StatamicBooking\Tests\TestCase;
+use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
@@ -312,5 +321,260 @@ class CalendarSubjectsTest extends TestCase
         $before = count($this->calls());
         $this->artisan('statamic:booking:google')->assertSuccessful();
         $this->assertSame($before, count($this->calls()), 'nothing left to write');
+    }
+
+    // Microsoft: the same mechanics, its own calls
+
+    private int $graphEvents = 0;
+
+    /** @var array<string, string> Calendar of every Outlook event the fake made. */
+    private array $graphCalendars = [];
+
+    private function outlook(Host $host, string $calendar): MicrosoftCalendarEntry
+    {
+        $account = MicrosoftConnection::create([
+            'graph_user_id' => 'identity-'.$calendar, 'email' => $calendar.'@outlook.com', 'host_id' => $host->id, 'scope' => MicrosoftClient::SCOPES,
+            'access_token' => 'access-token', 'refresh_token' => 'refresh-token', 'access_expires_at' => now()->addHour(), 'connected_at' => now(),
+        ]);
+
+        return MicrosoftCalendarEntry::create([
+            'microsoft_id' => $account->id, 'calendar_id' => $calendar, 'summary' => $calendar, 'is_primary' => true,
+            'writable' => true, 'read_busy' => false, 'is_target' => true, 'fetched_at' => now(), 'busy' => [],
+        ])->load('account');
+    }
+
+    private function fakeGraph(): void
+    {
+        Http::fake(function (Request $request) {
+            if ($request->method() === 'POST' && preg_match('#/me/calendars/([^/]+)/events#', $request->url(), $match) === 1) {
+                $id = 'graph-'.++$this->graphEvents;
+                $this->graphCalendars[$id] = urldecode($match[1]);
+
+                return Http::response(['id' => $id], 201);
+            }
+
+            return Http::response(['id' => 'x'], $request->method() === 'DELETE' ? 204 : 200);
+        });
+    }
+
+    /** @return list<array{method: string, calendar: string, data: array<string, mixed>}> */
+    private function graphCalls(?string $method = null): array
+    {
+        $calls = [];
+        foreach (Http::recorded() as [$request]) {
+            if (str_starts_with($request->url(), 'https://graph.microsoft.com/v1.0/me/') && ($method === null || $request->method() === $method)) {
+                preg_match('#/me/(?:calendars/([^/]+)/events|events/([^/?]+))#', $request->url(), $match);
+                $calls[] = ['method' => $request->method(), 'calendar' => urldecode($match[1] ?? '') ?: ($this->graphCalendars[urldecode($match[2] ?? '')] ?? '?'), 'data' => $request->data()];
+            }
+        }
+
+        return $calls;
+    }
+
+    #[Test]
+    public function outlook_writes_each_hosts_bookings_to_its_own_calendar(): void
+    {
+        $this->outlook($this->anna, 'anna-cal');
+        $this->outlook($this->ben, 'ben-cal');
+        $this->fakeGraph();
+
+        $this->book($this->annaType, 'a@example.com');
+        $this->book($this->benType, 'b@example.com');
+
+        $this->assertSame(['anna-cal', 'ben-cal'], array_column($this->graphCalls('POST'), 'calendar'));
+    }
+
+    #[Test]
+    public function a_host_moving_to_outlook_leaves_the_google_target_of_the_other_host_alone(): void
+    {
+        $annaGoogle = $this->google($this->anna, 'anna-cal');
+        $benGoogle = $this->google($this->ben, 'ben-cal');
+        $benOutlook = $this->outlook($this->ben, 'ben-outlook');
+        $benOutlook->update(['is_target' => false]);
+
+        TargetCalendar::set('microsoft', $benOutlook->id);
+
+        $this->assertSame('microsoft', TargetCalendar::current($this->ben)['provider']);
+        $this->assertFalse($benGoogle->fresh()->is_target);
+        $this->assertSame('google', TargetCalendar::current($this->anna)['provider']);
+        $this->assertTrue($annaGoogle->fresh()->is_target);
+    }
+
+    #[Test]
+    public function outlook_gets_one_event_for_a_session_and_loses_it_with_the_last_guest(): void
+    {
+        $this->outlook($this->anna, 'anna-cal');
+        $this->fakeGraph();
+
+        $a = $this->book($this->group, 'a@example.com');
+        $b = $this->book($this->group, 'b@example.com');
+        $c = $this->book($this->group, 'c@example.com');
+
+        $this->assertSame(['POST', 'PATCH', 'PATCH'], array_column($this->graphCalls(), 'method'));
+        $calls = $this->graphCalls();
+        $this->assertSame('Chorprobe (1/3)', $calls[0]['data']['subject']);
+        $this->assertSame('Chorprobe (3/3)', $calls[2]['data']['subject']);
+        $this->assertStringNotContainsString('@', $calls[2]['data']['body']['content']);
+        $this->assertSame(1, MicrosoftEvent::query()->count());
+
+        foreach ([$a, $b, $c] as $guest) {
+            app(BookingService::class)->cancel($guest, CarbonImmutable::parse('2026-12-07T08:00:00Z'));
+        }
+
+        $this->assertCount(1, $this->graphCalls('DELETE'));
+        $this->assertSame(0, MicrosoftEvent::query()->count());
+    }
+
+    #[Test]
+    public function outlook_gets_a_collective_event_per_participant_and_loses_them_all_on_cancellation(): void
+    {
+        $this->outlook($this->anna, 'anna-cal');
+        $this->outlook($this->ben, 'ben-cal');
+        $this->fakeGraph();
+
+        $booking = $this->collective($this->anna, $this->ben);
+
+        $this->assertEqualsCanonicalizing(['anna-cal', 'ben-cal'], array_column($this->graphCalls('POST'), 'calendar'));
+        $this->assertEqualsCanonicalizing([$booking->external_id, $booking->external_id.'#'.$this->ben->id], MicrosoftEvent::query()->pluck('booking_external_id')->all());
+
+        $booking->forceFill(['status' => Booking::STATUS_CANCELLED, 'cancelled_at' => now()])->save();
+        ExternalCalendars::booking($booking);
+
+        $this->assertEqualsCanonicalizing(['anna-cal', 'ben-cal'], array_column($this->graphCalls('DELETE'), 'calendar'));
+        $this->assertSame(0, MicrosoftEvent::query()->count());
+    }
+
+    // CalDAV
+
+    private const CALDAV_HOME = 'https://p12-caldav.icloud.com/123456/calendars/';
+
+    /** @var array<string, string> Calendar object resources the fake server holds, by path. */
+    private array $store = [];
+
+    private function dav(Host $host, string $calendar): CalDavCalendarEntry
+    {
+        $account = CalDavConnection::create([
+            'label' => $calendar, 'server_url' => 'https://caldav.icloud.com/', 'username' => $calendar.'@icloud.com', 'password' => 'app-password',
+            'home_url' => self::CALDAV_HOME, 'connected_at' => now(), 'host_id' => $host->id,
+        ]);
+
+        return CalDavCalendarEntry::create([
+            'caldav_id' => $account->id, 'url' => self::CALDAV_HOME.$calendar.'/', 'summary' => $calendar, 'writable' => true,
+            'read_busy' => false, 'is_target' => true, 'fetched_at' => now(), 'busy' => [],
+        ])->load('account');
+    }
+
+    private function fakeDav(): void
+    {
+        $this->app->bind(HostResolver::class, fn () => new class extends HostResolver
+        {
+            public function resolve(string $host): array
+            {
+                return ['93.184.215.14'];
+            }
+        });
+        Http::fake(function (Request $request) {
+            $path = rawurldecode((string) parse_url($request->url(), PHP_URL_PATH));
+            $exists = isset($this->store[$path]);
+
+            return match ($request->method()) {
+                'PUT' => $request->hasHeader('If-None-Match') && $exists
+                    ? Http::response('', 412)
+                    : tap(Http::response('', $exists ? 204 : 201, ['ETag' => '"e'.crc32($request->body()).'"']), fn () => $this->store[$path] = $request->body()),
+                'DELETE' => $exists ? tap(Http::response('', 204), function () use ($path): void {
+                    unset($this->store[$path]);
+                }) : Http::response('', 404),
+                default => Http::response('', 404),
+            };
+        });
+    }
+
+    /** @return list<array{method: string, calendar: string, body: string}> */
+    private function davCalls(?string $method = null): array
+    {
+        $calls = [];
+        foreach (Http::recorded() as [$request]) {
+            if (preg_match('#/calendars/([^/]+)/booking-#', rawurldecode($request->url()), $match) === 1 && ($method === null || $request->method() === $method)) {
+                $calls[] = ['method' => $request->method(), 'calendar' => $match[1], 'body' => $request->body()];
+            }
+        }
+
+        return $calls;
+    }
+
+    #[Test]
+    public function caldav_writes_each_hosts_bookings_to_its_own_calendar(): void
+    {
+        $this->dav($this->anna, 'anna-cal');
+        $this->dav($this->ben, 'ben-cal');
+        $this->fakeDav();
+
+        $this->book($this->annaType, 'a@example.com');
+        $this->book($this->benType, 'b@example.com');
+
+        $this->assertSame(['anna-cal', 'ben-cal'], array_column($this->davCalls('PUT'), 'calendar'));
+        $this->assertSame(2, CalDavEvent::query()->count());
+    }
+
+    #[Test]
+    public function caldav_keeps_one_resource_for_a_session_and_deletes_it_when_the_session_is_cancelled(): void
+    {
+        $this->dav($this->anna, 'anna-cal');
+        $this->fakeDav();
+
+        $this->book($this->group, 'a@example.com');
+        $this->book($this->group, 'b@example.com');
+        $this->book($this->group, 'c@example.com');
+
+        $calls = $this->davCalls('PUT');
+        $this->assertCount(3, $calls, 'one create, two changes');
+        $this->assertCount(1, $this->store, 'one resource for all guests');
+        $this->assertStringContainsString('SUMMARY:Chorprobe (3/3)', end($calls)['body']);
+        $this->assertStringContainsString('Gast a', end($calls)['body']);
+        $this->assertStringNotContainsString('@example.com', end($calls)['body']);
+        $this->assertStringContainsString('UID:booking-session-'.GroupSession::query()->sole()->id.'@localhost', $calls[0]['body']);
+
+        app(BookingService::class)->cancelSession(GroupSession::query()->sole());
+
+        $this->assertCount(1, $this->davCalls('DELETE'));
+        $this->assertSame([], $this->store);
+        $this->assertSame(0, CalDavEvent::query()->count());
+    }
+
+    #[Test]
+    public function caldav_gets_a_collective_event_per_participant_and_loses_them_all_on_cancellation(): void
+    {
+        $this->dav($this->anna, 'anna-cal');
+        $this->dav($this->ben, 'ben-cal');
+        $this->fakeDav();
+
+        $booking = $this->collective($this->anna, $this->ben);
+
+        $this->assertEqualsCanonicalizing(['anna-cal', 'ben-cal'], array_column($this->davCalls('PUT'), 'calendar'));
+        $this->assertEqualsCanonicalizing([$booking->external_id, $booking->external_id.'#'.$this->ben->id], CalDavEvent::query()->pluck('booking_external_id')->all());
+
+        $booking->forceFill(['status' => Booking::STATUS_CANCELLED, 'cancelled_at' => now()])->save();
+        ExternalCalendars::booking($booking);
+
+        $this->assertEqualsCanonicalizing(['anna-cal', 'ben-cal'], array_column($this->davCalls('DELETE'), 'calendar'));
+        $this->assertSame([], $this->store);
+    }
+
+    #[Test]
+    public function pruning_forgets_the_events_of_a_session_and_of_every_participant(): void
+    {
+        $this->google($this->anna, 'anna-cal');
+        $this->google($this->ben, 'ben-cal');
+        $this->fakeGoogle();
+        $this->book($this->group, 'a@example.com');
+        $this->collective($this->anna, $this->ben);
+        $this->assertSame(3, GoogleEvent::query()->count());
+
+        config(['statamic-booking.keep_days' => 1]);
+        $this->travelTo(CarbonImmutable::parse('2026-12-20T08:00:00Z'));
+        $this->artisan('statamic:booking:prune')->assertSuccessful();
+
+        $this->assertSame(0, Booking::query()->count());
+        $this->assertSame(0, GoogleEvent::query()->count());
     }
 }

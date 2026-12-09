@@ -7,7 +7,7 @@ use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\CalDavCalendarEntry;
 use Goldnead\StatamicBooking\Models\CalDavConnection;
 use Goldnead\StatamicBooking\Models\CalDavEvent;
-use Goldnead\StatamicBooking\Native\Calendars\BookingEventDetails;
+use Goldnead\StatamicBooking\Native\Calendars\CalendarSubject;
 use Goldnead\StatamicBooking\Native\Ics;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Log;
@@ -39,16 +39,18 @@ class CalDavEventSync
         return 'booking-'.$externalId.'@'.$host;
     }
 
+    /** @param  string  $externalId  The key of the event: a booking's `external_id`, `session-{id}` or `{external_id}#{host_id}`. */
     public function sync(string $externalId): void
     {
-        $target = CalDavCalendarEntry::target();
+        $subject = CalendarSubject::resolve($externalId);
+        // The event goes to the target of the subject's host: a host without one has nothing to do.
+        $target = CalDavCalendarEntry::target($subject->host);
         if ($target === null) {
             return;
         }
 
         $account = $target->account;
-        $booking = Booking::query()->where('external_id', $externalId)->first();
-        $payload = $booking === null ? null : $this->payload($booking);
+        $payload = $this->payloadFor($subject);
         $mapping = CalDavEvent::query()->where('booking_external_id', $externalId)->first();
 
         if ($payload === null) {
@@ -85,9 +87,9 @@ class CalDavEventSync
     }
 
     /** Whether the server already shows this booking the way it should (no job needed). */
-    public function isCurrent(Booking $booking, ?CalDavEvent $mapping, CalDavCalendarEntry $target): bool
+    public function isCurrent(CalendarSubject $subject, ?CalDavEvent $mapping, CalDavCalendarEntry $target): bool
     {
-        $payload = $this->payload($booking);
+        $payload = $this->payloadFor($subject);
 
         if ($payload === null) {
             return $mapping === null;
@@ -304,21 +306,19 @@ class CalDavEventSync
     }
 
     /** @return array<string, string|null>|null */
-    private function payload(Booking $booking): ?array
+    private function payloadFor(CalendarSubject $subject): ?array
     {
-        $start = $booking->scheduled_at;
-        if ($start === null || ! $booking->isNative() || $booking->isCancelled()
-            || ! in_array($booking->status, [Booking::STATUS_BOOKED, Booking::STATUS_RESCHEDULED, Booking::STATUS_REQUESTED], true)) {
+        $details = $subject->details('caldav');
+        if ($details === null) {
             return null;
         }
 
-        $requested = $booking->status === Booking::STATUS_REQUESTED;
-        $details = (new BookingEventDetails)->forBooking($booking, $requested, 'caldav');
-        $start = $start->utc();
-        $end = $start->addMinutes($booking->duration_minutes ?? 0);
+        $requested = $details['tentative'];
+        $start = $details['start'];
+        $end = $details['end'];
 
         return [
-            'uid' => self::uid((string) $booking->external_id),
+            'uid' => self::uid($subject->key),
             'summary' => $details['summary'],
             'description' => $details['description'],
             'location' => $details['location'],

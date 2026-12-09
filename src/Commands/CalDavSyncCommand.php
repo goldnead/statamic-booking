@@ -2,9 +2,6 @@
 
 namespace Goldnead\StatamicBooking\Commands;
 
-use Carbon\CarbonImmutable;
-use Goldnead\StatamicBooking\Casts\UtcDateTime;
-use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\CalDavCalendarEntry;
 use Goldnead\StatamicBooking\Models\CalDavConnection;
 use Goldnead\StatamicBooking\Models\CalDavEvent;
@@ -12,7 +9,8 @@ use Goldnead\StatamicBooking\Native\CalDav\CalDavAlert;
 use Goldnead\StatamicBooking\Native\CalDav\CalDavEventSync;
 use Goldnead\StatamicBooking\Native\CalDav\CalDavSync;
 use Goldnead\StatamicBooking\Native\CalDav\SyncCalDavEvent;
-use Goldnead\StatamicBooking\Native\Calendars\ExternalCalendars;
+use Goldnead\StatamicBooking\Native\Calendars\CalendarCatchUp;
+use Goldnead\StatamicBooking\Native\Calendars\CalendarSubject;
 use Illuminate\Console\Command;
 use Throwable;
 
@@ -61,9 +59,10 @@ class CalDavSyncCommand extends Command
             report($e);
         }
 
+        // Every host has its own target: each is brought up to date on its own, sharing the limit of the run.
         $queued = 0;
-        if (($target = CalDavCalendarEntry::target()) !== null) {
-            $queued = $this->catchUp($events, $target);
+        foreach (CalDavCalendarEntry::targets() as $target) {
+            $queued += $this->catchUp($events, $target, self::CATCH_UP_LIMIT - $queued);
         }
 
         $this->line(__('statamic-booking::cp.caldav_summary', ['ok' => $ok ? 1 : 0, 'queued' => $queued]));
@@ -71,64 +70,19 @@ class CalDavSyncCommand extends Command
         return $ok ? self::SUCCESS : self::FAILURE;
     }
 
-    private function catchUp(CalDavEventSync $events, CalDavCalendarEntry $target): int
+    private function catchUp(CalDavEventSync $events, CalDavCalendarEntry $target, int $limit): int
     {
-        $queued = 0;
-        $seen = [];
-        $dispatched = [];
-
-        // Bookings that should be on the server and are not (or not as they are now).
-        $query = Booking::query()->where('endpoint', 'like', 'native:%')->whereNotNull('event_type_id')
-            ->whereIn('status', [Booking::STATUS_BOOKED, Booking::STATUS_RESCHEDULED, Booking::STATUS_REQUESTED])
-            ->whereNull('cancelled_at')
-            ->where('scheduled_at', '>=', UtcDateTime::format(CarbonImmutable::now()->subDay()));
-
-        $mappings = CalDavEvent::query()->get()->keyBy('booking_external_id');
-
-        foreach ($query->lazyById() as $booking) {
-            $seen[$booking->external_id] = true;
-
-            if ($events->isCurrent($booking, $mappings->get($booking->external_id), $target)) {
-                continue;
-            }
-
-            if ($queued >= self::CATCH_UP_LIMIT) {
-                return $queued;
-            }
-
-            SyncCalDavEvent::dispatch($booking->external_id);
-            $dispatched[$booking->external_id] = true;
-            $queued++;
+        if ($limit <= 0) {
+            return 0;
         }
 
-        // A mapping can outlive a cancellation, a failed write or even a removed booking.
-        $rest = $mappings->keys()->reject(fn ($externalId) => isset($seen[$externalId]))->all();
-        foreach (array_chunk($rest, 200) as $ids) {
-            $bookings = Booking::query()->whereIn('external_id', $ids)->get()->keyBy('external_id');
-            foreach ($ids as $externalId) {
-                if ($queued >= self::CATCH_UP_LIMIT) {
-                    return $queued;
-                }
-                $booking = $bookings->get($externalId);
-                if ($booking === null || ! $events->isCurrent($booking, $mappings->get($externalId), $target)) {
-                    SyncCalDavEvent::dispatch($externalId);
-                    $dispatched[$externalId] = true;
-                    $queued++;
-                }
-            }
-        }
-
-        foreach (ExternalCalendars::previousBookings('caldav') as $externalId) {
-            if ($queued >= self::CATCH_UP_LIMIT) {
-                break;
-            }
-            if (! isset($dispatched[$externalId])) {
-                SyncCalDavEvent::dispatch($externalId);
-                $dispatched[$externalId] = true;
-                $queued++;
-            }
-        }
-
-        return $queued;
+        return CalendarCatchUp::run(
+            'caldav',
+            CalendarSubject::hostOfAccount($target->account),
+            CalDavEvent::query()->get()->keyBy('booking_external_id'),
+            fn (CalendarSubject $subject, ?CalDavEvent $mapping) => $events->isCurrent($subject, $mapping, $target),
+            fn (string $key) => SyncCalDavEvent::dispatch($key),
+            $limit,
+        );
     }
 }

@@ -4,6 +4,7 @@ namespace Goldnead\StatamicBooking\Native\Microsoft;
 
 use Goldnead\StatamicBooking\Models\MicrosoftCalendarEntry;
 use Goldnead\StatamicBooking\Models\MicrosoftConnection;
+use Goldnead\StatamicBooking\Native\Calendars\CalendarSubject;
 use Goldnead\StatamicBooking\Native\Calendars\ExternalCalendars;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -39,13 +40,14 @@ class SyncMicrosoftEvent implements ShouldQueue
     {
         $account = null;
         try {
-            $account = MicrosoftCalendarEntry::target()?->account;
+            $host = CalendarSubject::resolve($this->externalId)->host;
+            $account = MicrosoftCalendarEntry::target($host)?->account;
             if ($account === null) {
                 return;
             }
 
             $sync->sync($this->externalId);
-            if (MicrosoftCalendarEntry::writes()) {
+            if (MicrosoftCalendarEntry::writes($host)) {
                 ExternalCalendars::removePrevious('microsoft', $this->externalId);
             }
         } catch (MicrosoftException $e) {
@@ -89,7 +91,7 @@ class SyncMicrosoftEvent implements ShouldQueue
 
         try {
             $account = $accountId === null
-                ? MicrosoftCalendarEntry::selected()?->account
+                ? MicrosoftCalendarEntry::selected(CalendarSubject::resolve($this->externalId)->host)?->account
                 : MicrosoftConnection::query()->find($accountId);
             if ($account !== null) {
                 app(MicrosoftEventSync::class)->recordError($account, $message);

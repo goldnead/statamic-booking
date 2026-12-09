@@ -4,6 +4,7 @@ namespace Goldnead\StatamicBooking\Native\CalDav;
 
 use Goldnead\StatamicBooking\Models\CalDavCalendarEntry;
 use Goldnead\StatamicBooking\Models\CalDavConnection;
+use Goldnead\StatamicBooking\Native\Calendars\CalendarSubject;
 use Goldnead\StatamicBooking\Native\Calendars\ExternalCalendars;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -43,13 +44,14 @@ class SyncCalDavEvent implements ShouldQueue
     {
         $account = null;
         try {
-            $account = CalDavCalendarEntry::target()?->account;
+            $host = CalendarSubject::resolve($this->externalId)->host;
+            $account = CalDavCalendarEntry::target($host)?->account;
             if ($account === null) {
                 return;
             }
 
             $sync->sync($this->externalId);
-            if (CalDavCalendarEntry::writes()) {
+            if (CalDavCalendarEntry::writes($host)) {
                 ExternalCalendars::removePrevious('caldav', $this->externalId);
             }
         } catch (CalDavException $e) {
@@ -93,7 +95,7 @@ class SyncCalDavEvent implements ShouldQueue
 
         try {
             $account = $accountId === null
-                ? CalDavCalendarEntry::selected()?->account
+                ? CalDavCalendarEntry::selected(CalendarSubject::resolve($this->externalId)->host)?->account
                 : CalDavConnection::query()->find($accountId);
             if ($account !== null) {
                 app(CalDavEventSync::class)->recordError($account, $message);

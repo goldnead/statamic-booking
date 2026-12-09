@@ -7,7 +7,7 @@ use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\MicrosoftCalendarEntry;
 use Goldnead\StatamicBooking\Models\MicrosoftConnection;
 use Goldnead\StatamicBooking\Models\MicrosoftEvent;
-use Goldnead\StatamicBooking\Native\Calendars\BookingEventDetails;
+use Goldnead\StatamicBooking\Native\Calendars\CalendarSubject;
 use Goldnead\StatamicBooking\Native\Conference\Conference;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -18,16 +18,20 @@ class MicrosoftEventSync
 
     public function __construct(private readonly MicrosoftClient $client) {}
 
+    /** @param  string  $externalId  The key of the event: a booking's `external_id`, `session-{id}` or `{external_id}#{host_id}`. */
     public function sync(string $externalId): void
     {
-        $target = MicrosoftCalendarEntry::target();
+        $subject = CalendarSubject::resolve($externalId);
+        // The event goes to the target of the subject's host: a host without one has nothing to do.
+        $target = MicrosoftCalendarEntry::target($subject->host);
         if ($target === null) {
             return;
         }
 
         $account = $target->account;
-        $booking = Booking::query()->where('external_id', $externalId)->first();
-        $payload = $booking === null ? null : $this->payload($booking);
+        // The Teams link belongs to one booking: a session or a participant's event has none.
+        $booking = $subject->conferenceBooking();
+        $payload = $this->payloadFor($subject);
         $mapping = MicrosoftEvent::query()->where('booking_external_id', $externalId)->first();
 
         if ($payload === null) {
@@ -50,7 +54,8 @@ class MicrosoftEventSync
         // gets a fresh ID because the old mapping was removed with its event.
         // https://learn.microsoft.com/graph/api/resources/event
         // The Teams request rides along with the create call (and is stored with it, so a retry sends the same).
-        $needsTeams = Conference::needsLink($booking, Conference::TEAMS);
+        $teamsFor = $booking !== null && Conference::needsLink($booking, Conference::TEAMS) ? $booking : null;
+        $needsTeams = $teamsFor !== null;
         $created = $payload + ($needsTeams ? self::TEAMS_FIELDS : []);
         $mapping ??= MicrosoftEvent::create([
             'booking_external_id' => $externalId,
@@ -81,8 +86,8 @@ class MicrosoftEventSync
             $mapping->update(['state_hash' => $hash, 'synced_at' => CarbonImmutable::now()]);
         }
 
-        if ($needsTeams && ! $gone) {
-            $this->finishTeams($booking, $account, $id);
+        if ($teamsFor !== null && ! $gone) {
+            $this->finishTeams($teamsFor, $account, $id);
         }
 
         $this->clearError($account);
@@ -128,16 +133,18 @@ class MicrosoftEventSync
         }
     }
 
-    public function isCurrent(Booking $booking, ?MicrosoftEvent $mapping, MicrosoftCalendarEntry $target): bool
+    public function isCurrent(CalendarSubject $subject, ?MicrosoftEvent $mapping, MicrosoftCalendarEntry $target): bool
     {
-        $payload = $this->payload($booking);
+        $payload = $this->payloadFor($subject);
 
         if ($payload === null) {
             return $mapping === null;
         }
 
+        $booking = $subject->conferenceBooking();
+
         return $mapping !== null && $mapping->microsoft_event_id !== null
-            && ! Conference::needsLink($booking, Conference::TEAMS)
+            && ($booking === null || ! Conference::needsLink($booking, Conference::TEAMS))
             && $this->sameCalendar($mapping, $target) && $mapping->state_hash === $this->hash($payload);
     }
 
@@ -268,18 +275,16 @@ class MicrosoftEventSync
     }
 
     /** @return array<string, mixed>|null */
-    private function payload(Booking $booking): ?array
+    private function payloadFor(CalendarSubject $subject): ?array
     {
-        $start = $booking->scheduled_at;
-        if ($start === null || ! $booking->isNative() || $booking->isCancelled()
-            || ! in_array($booking->status, [Booking::STATUS_BOOKED, Booking::STATUS_RESCHEDULED, Booking::STATUS_REQUESTED], true)) {
+        $details = $subject->details('microsoft');
+        if ($details === null) {
             return null;
         }
 
-        $requested = $booking->status === Booking::STATUS_REQUESTED;
-        $details = (new BookingEventDetails)->forBooking($booking, $requested, 'microsoft');
-        $start = $start->utc();
-        $end = $start->addMinutes($booking->duration_minutes ?? 0);
+        $requested = $details['tentative'];
+        $start = $details['start'];
+        $end = $details['end'];
 
         // Text body, no attendees: the addon sends the guest a separate mail with an ICS.
         // https://learn.microsoft.com/graph/api/resources/itembody
