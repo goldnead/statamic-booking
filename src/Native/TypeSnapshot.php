@@ -60,12 +60,37 @@ final class TypeSnapshot
         return is_bool($value) ? __('statamic-booking::native.answer_'.($value ? 'yes' : 'no'), [], $language) : (string) $value;
     }
 
-    /** @return array<string, mixed> */
+    /**
+     * The native part of a booking's event payload.
+     *
+     * `kind`, `session_id`, `seats_left`, `capacity` and `hosts` are appended
+     * after the original keys, which keep their order. `seats_left` and
+     * `capacity` are only set for a guest of a group session (null otherwise),
+     * and `seats_left` is taken at the moment the payload is built. `hosts` is
+     * everybody in a collective booking, otherwise the single `host_id`, otherwise
+     * an empty list. A booking without a type kind is a single appointment.
+     *
+     * @return array<string, mixed>
+     */
     public static function payload(Booking $booking): array
     {
+        $kind = $booking->eventType->kind ?? EventType::KIND_SINGLE;
+        $session = $booking->session;
+
+        if ($kind === EventType::KIND_COLLECTIVE) {
+            $hosts = $booking->hosts->sortBy('id')->values();
+        } else {
+            $hosts = $booking->host === null ? collect() : collect([$booking->host]);
+        }
+
         return [
             'type_snapshot' => $booking->type_snapshot,
             'answers' => self::answers($booking),
+            'kind' => $kind,
+            'session_id' => $booking->session_id,
+            'seats_left' => $session === null ? null : $session->capacity - $session->seatsTaken(),
+            'capacity' => $session?->capacity,
+            'hosts' => $hosts->map(fn ($host) => ['id' => $host->id, 'name' => $host->name])->all(),
         ];
     }
 }
