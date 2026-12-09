@@ -1,7 +1,7 @@
 <script setup>
 import { computed, onMounted, onUnmounted, ref, watch } from 'vue';
 import { Head, router } from '@statamic/cms/inertia';
-import { Alert, Badge, Button, ButtonGroup, Card, CommandPaletteItem, Header, Heading, Skeleton, Switch, Text } from '@statamic/cms/ui';
+import { Alert, Badge, Button, ButtonGroup, Card, CommandPaletteItem, Header, Heading, Select, Skeleton, Switch, Text } from '@statamic/cms/ui';
 import BookingStack from './BookingStack.vue';
 import MonthGrid from './MonthGrid.vue';
 import WeekGrid from './WeekGrid.vue';
@@ -11,6 +11,9 @@ const props = defineProps({
     agendaUrl: String,
     eventsUrl: String,
     bookingUrl: String,
+    sessionUrl: String,
+    hosts: { type: Array, default: () => [] },
+    host: { type: Number, default: null },
     timezone: String,
     locale: String,
     view: String,
@@ -31,13 +34,13 @@ let timer;
 onMounted(() => { timer = window.setInterval(() => { now.value = new Date(); }, 30_000); });
 onUnmounted(() => window.clearInterval(timer));
 
-watch([() => days.value[0], () => days.value.at(-1), () => props.cancelled, () => props.timezone, retry], async ([from, to, cancelled], _, cleanup) => {
+watch([() => days.value[0], () => days.value.at(-1), () => props.cancelled, () => props.timezone, () => props.host, retry], async ([from, to, cancelled], _, cleanup) => {
     const request = new AbortController();
     cleanup(() => request.abort());
     data.value = null;
     failed.value = false;
     const url = new URL(props.eventsUrl, window.location.origin);
-    url.search = new URLSearchParams({ from, to, ...(cancelled ? { cancelled: '1' } : {}) });
+    url.search = new URLSearchParams({ from, to, ...(cancelled ? { cancelled: '1' } : {}), ...(props.host ? { host: String(props.host) } : {}) });
 
     try {
         const result = await fetchJson(url, request.signal);
@@ -53,11 +56,11 @@ watch([() => days.value[0], () => days.value.at(-1), () => props.cancelled, () =
 // cancelled or fails, so the lock cannot stick.
 const navigating = ref(false);
 
-function navigate(view = props.view, date = props.date, cancelled = props.cancelled) {
+function navigate(view = props.view, date = props.date, cancelled = props.cancelled, host = props.host) {
     if (navigating.value) return;
     navigating.value = true;
 
-    router.get(props.agendaUrl, { view, date, ...(cancelled ? { cancelled: '1' } : {}) }, {
+    router.get(props.agendaUrl, { view, date, ...(cancelled ? { cancelled: '1' } : {}), ...(host ? { host } : {}) }, {
         preserveState: true,
         preserveScroll: true,
         onFinish: () => { navigating.value = false; },
@@ -96,10 +99,16 @@ const dayTitle = (day) => formatDay(day, props.locale, { day: 'numeric', month: 
                 </div>
             </div>
 
-            <label class="flex w-fit items-center gap-2 text-sm">
-                <Switch :model-value="cancelled" @update:model-value="navigate(view, date, $event)" />
-                {{ __(agendaKey('show_cancelled')) }}
-            </label>
+            <div class="flex flex-wrap items-center gap-x-6 gap-y-3">
+                <label class="flex w-fit items-center gap-2 text-sm">
+                    <Switch :model-value="cancelled" @update:model-value="navigate(view, date, $event)" />
+                    {{ __(agendaKey('show_cancelled')) }}
+                </label>
+
+                <Select v-if="hosts.length > 1" class="w-56" :aria-label="__(agendaKey('host'))" clearable
+                    :placeholder="__(agendaKey('all_hosts'))" :options="hosts" :model-value="host"
+                    @update:model-value="navigate(view, date, cancelled, $event)" />
+            </div>
 
             <div v-if="failed" class="space-y-2" role="alert">
                 <Alert variant="error" :text="__(agendaKey('load_error'))" />
@@ -130,5 +139,6 @@ const dayTitle = (day) => formatDay(day, props.locale, { day: 'numeric', month: 
             </template>
         </Card>
     </div>
-    <BookingStack :booking-id="selection" :booking-url="bookingUrl" :timezone="timezone" :locale="locale" @close="selection = null" />
+    <BookingStack :booking-id="selection" :booking-url="bookingUrl" :session-url="sessionUrl" :timezone="timezone" :locale="locale"
+        @close="selection = null" @changed="retry++" />
 </template>

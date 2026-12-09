@@ -1,5 +1,6 @@
 <?php
 
+use Goldnead\StatamicBooking\Http\Controllers\Cp\AccountHostController;
 use Goldnead\StatamicBooking\Http\Controllers\Cp\AgendaController;
 use Goldnead\StatamicBooking\Http\Controllers\Cp\AvailabilityController;
 use Goldnead\StatamicBooking\Http\Controllers\Cp\BookingActionController;
@@ -7,6 +8,7 @@ use Goldnead\StatamicBooking\Http\Controllers\Cp\CalDavController;
 use Goldnead\StatamicBooking\Http\Controllers\Cp\CalendarsController;
 use Goldnead\StatamicBooking\Http\Controllers\Cp\EventTypesController;
 use Goldnead\StatamicBooking\Http\Controllers\Cp\GoogleController;
+use Goldnead\StatamicBooking\Http\Controllers\Cp\HostsController;
 use Goldnead\StatamicBooking\Http\Controllers\Cp\MicrosoftController;
 use Goldnead\StatamicBooking\Http\Controllers\Cp\SetupActionController;
 use Goldnead\StatamicBooking\Http\Controllers\Cp\SingleLinksController;
@@ -17,9 +19,11 @@ Route::prefix('booking')->name('booking.')->group(function () {
         Route::get('agenda', [AgendaController::class, 'index'])->name('agenda');
         Route::get('agenda/events', [AgendaController::class, 'events'])->name('agenda.events');
         Route::get('agenda/bookings/{booking}', [AgendaController::class, 'booking'])->whereNumber('booking')->name('agenda.booking');
+        Route::get('agenda/sessions/{session}', [AgendaController::class, 'session'])->whereNumber('session')->name('agenda.session');
     });
 
     Route::middleware(['can:access bookings utility', 'can:manage bookings'])->group(function () {
+        Route::post('agenda/sessions/{session}/cancel', [AgendaController::class, 'cancelSession'])->whereNumber('session')->name('agenda.session.cancel');
         Route::post('bookings/actions', [BookingActionController::class, 'run'])->name('bookings.actions');
         Route::post('bookings/actions/list', [BookingActionController::class, 'bulkActions']);
     });
@@ -57,7 +61,11 @@ Route::prefix('booking')->name('booking.')->group(function () {
             Route::delete('{account}', 'disconnect')->whereNumber('account')->name('disconnect');
         });
 
-        foreach (['event-types' => EventTypesController::class, 'calendars' => CalendarsController::class] as $path => $controller) {
+        // Which host an external calendar account belongs to (the same on all three provider pages).
+        Route::patch('accounts/{provider}/{account}/host', [AccountHostController::class, 'update'])
+            ->whereIn('provider', ['google', 'microsoft', 'caldav'])->whereNumber('account')->name('accounts.host');
+
+        foreach (['event-types' => EventTypesController::class, 'calendars' => CalendarsController::class, 'hosts' => HostsController::class] as $path => $controller) {
             Route::prefix($path)->name($path.'.')->group(function () use ($controller) {
                 Route::get('/', [$controller, 'index'])->name('index');
                 Route::get('create', [$controller, 'create'])->name('create');

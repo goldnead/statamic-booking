@@ -82,6 +82,25 @@ function formatPrice(row) {
                 </template>
             </template>
 
+            <template #cell-name="{ row }">
+                <Link :href="row.edit_url">{{ row.name }}</Link>
+                <Badge v-if="row.is_default" class="ms-2" pill :text="__('statamic-booking::cp.host_default_badge')" />
+            </template>
+
+            <template #cell-email="{ value }">
+                <span v-if="value">{{ value }}</span>
+                <span v-else>—</span>
+            </template>
+
+            <template #cell-user="{ value }">
+                <span v-if="value">{{ value }}</span>
+                <span v-else>—</span>
+            </template>
+
+            <template #cell-availability_link="{ row }">
+                <Link :href="row.availability_url">{{ __('statamic-booking::cp.availability_link') }}</Link>
+            </template>
+
             <template #cell-label="{ row }">
                 <Link :href="row.edit_url">{{ row.label }}</Link>
             </template>

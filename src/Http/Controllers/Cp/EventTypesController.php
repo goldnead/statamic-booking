@@ -3,13 +3,16 @@
 namespace Goldnead\StatamicBooking\Http\Controllers\Cp;
 
 use Goldnead\StatamicBooking\Http\Controllers\Native\PickerAssetController;
+use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\EventType;
+use Goldnead\StatamicBooking\Models\Host;
 use Goldnead\StatamicBooking\Native\Conference\Conference;
 use Goldnead\StatamicBooking\Support\Language;
 use Goldnead\StatamicBooking\Support\Setup;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Schema;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\Rule;
@@ -112,6 +115,8 @@ class EventTypesController extends SetupListingController
             throw ValidationException::withMessages(['conference_provider' => __('statamic-booking::cp.conference_link_needs_value')]);
         }
 
+        $participants = $this->applyKind($values, $record);
+
         $price = Arr::pull($values, 'price');
         $values['price_cents'] = $price === null || $price === '' ? null : (int) round((float) $price * 100);
         $durations = array_values(Arr::pull($values, 'durations') ?? []);
@@ -154,14 +159,85 @@ class EventTypesController extends SetupListingController
             ])->validate();
         }
 
-        $record->fill($values)->save();
+        DB::transaction(function () use ($record, $values, $participants): void {
+            $record->fill($values)->save();
+            // Only a collective type has participants; any other kind drops the rows it may have kept.
+            $record->hosts()->sync($participants);
+        });
 
         return $this->saved();
     }
 
+    /**
+     * Sets what the kind decides and refuses what does not go with it. The server decides, not the form: a group
+     * has seats and one host, never a coaching link, a video provider with an API or several durations; a collective
+     * type has at least two participants (one of them required) and no coaching either; the kind of a type with
+     * bookings stays as it is.
+     *
+     * @param  array<string, mixed>  $values
+     * @return array<int, array{required: bool}> The participants keyed by host id (empty unless collective).
+     */
+    private function applyKind(array &$values, EventType $record): array
+    {
+        $kind = ($values['kind'] ?? null) ?: ($record->kind ?: EventType::KIND_SINGLE);
+        $capacity = Arr::pull($values, 'capacity');
+        $rows = Arr::pull($values, 'participants') ?? [];
+        $hostId = $values['host_id'] ?? null;
+        $messages = [];
+
+        if ($record->exists && $record->kind !== $kind && $record->bookings()->exists()) {
+            $messages['kind'] = __('statamic-booking::cp.kind_has_bookings');
+        }
+        if ($kind !== EventType::KIND_SINGLE && Arr::get($values, 'coaching_session_type_id', $record->coaching_session_type_id) !== null) {
+            $messages['coaching_session_type_id'] = __('statamic-booking::cp.kind_no_coaching');
+        }
+
+        if ($kind === EventType::KIND_GROUP) {
+            if (! is_numeric($capacity) || (int) $capacity != $capacity || (int) $capacity < 2 || (int) $capacity > 500) {
+                $messages['capacity'] = __('statamic-booking::cp.capacity_range');
+            }
+            if (in_array($values['conference_provider'] ?? null, Conference::API, true)) {
+                $messages['conference_provider'] = __('statamic-booking::cp.group_no_conference');
+            }
+            if (filled($values['durations'] ?? null)) {
+                $messages['durations'] = __('statamic-booking::cp.group_no_durations');
+            }
+        }
+
+        $participants = [];
+        if ($kind === EventType::KIND_COLLECTIVE) {
+            foreach ((array) $rows as $row) {
+                if (is_array($row) && filled($row['host'] ?? null)) {
+                    $participants[(int) $row['host']] = ['required' => (bool) ($row['required'] ?? false)];
+                }
+            }
+            if (count($participants) < 2) {
+                $messages['participants'] = __('statamic-booking::cp.participants_minimum');
+            } elseif (! in_array(true, array_column($participants, 'required'), true)) {
+                $messages['participants'] = __('statamic-booking::cp.participants_required');
+            }
+            if (Host::query()->whereKey(array_keys($participants))->count() !== count($participants)) {
+                $messages['participants'] = __('statamic-booking::cp.participants_unknown');
+            }
+        }
+
+        if ($messages !== []) {
+            throw ValidationException::withMessages($messages);
+        }
+
+        $values['kind'] = $kind;
+        $values['capacity'] = $kind === EventType::KIND_GROUP ? (int) $capacity : null;
+        $values['host_id'] = $kind === EventType::KIND_COLLECTIVE ? null : (filled($hostId) ? (int) $hostId : Host::default()->id);
+
+        return $participants;
+    }
+
     private function setup(): ?Response
     {
-        return Setup::guardColumns(__('statamic-booking::cp.event-types'), $this->model()->getTable(), 'durations', 'redirect_url', 'conference_provider', 'language');
+        $title = __('statamic-booking::cp.event-types');
+
+        return Setup::guard($title, (new Host)->getTable(), Booking::tableName().'_event_type_hosts')
+            ?? Setup::guardColumns($title, $this->model()->getTable(), 'durations', 'redirect_url', 'conference_provider', 'language', 'kind', 'capacity', 'host_id');
     }
 
     /** What the providers need, with a warning for each one that is not ready (the form saves anyway: bookings then run without a link). */
@@ -181,6 +257,11 @@ class EventTypesController extends SetupListingController
             'price' => $duration['price_cents'] === null ? null : number_format($duration['price_cents'] / 100, 2, '.', ''),
             'label' => $duration['label'],
         ], $record->durations ?? []);
+        $values['host_id'] = (string) ($record->host_id ?? Host::default()->id);
+        $values['participants'] = $record->exists ? $record->hosts()->get()->map(fn (Host $host) => [
+            'host' => (string) $host->id,
+            'required' => (bool) data_get($host, 'pivot.required'),
+        ])->all() : [];
 
         return PublishForm::make($this->blueprint($record))->title($title)->icon(static::ICON)->values($values);
     }
@@ -258,8 +339,51 @@ class EventTypesController extends SetupListingController
             ]);
         }
 
+        // key/value pairs, not a keyed array: numeric keys would be read as a list and show the id instead of the name.
+        $hosts = array_map(fn (array $host) => ['key' => (string) $host['value'], 'value' => $host['label']], Host::choices());
+        $hostRule = (string) Rule::exists((new Host)->getTable(), 'id');
+        // The kind decides which of the three fields show; the server decides what is allowed (applyKind).
+        $attendance = [
+            SetupBlueprint::field('kind', 'select', [
+                'options' => SetupBlueprint::options([EventType::KIND_SINGLE, EventType::KIND_GROUP, EventType::KIND_COLLECTIVE]),
+                'default' => EventType::KIND_SINGLE,
+                'instructions' => __('statamic-booking::cp.kind_instructions'),
+                'validate' => ['nullable', 'in:single,group,collective'],
+            ]),
+            SetupBlueprint::field('capacity', 'integer', [
+                'if' => ['kind' => 'group'],
+                'instructions' => __('statamic-booking::cp.capacity_instructions'),
+                'validate' => ['nullable', 'integer'],
+            ]),
+            SetupBlueprint::field('host_id', 'select', [
+                'options' => $hosts,
+                'if' => ['kind' => 'not collective'],
+                'validate' => ['nullable', $hostRule],
+            ]),
+            SetupBlueprint::field('participants', 'grid', [
+                'if' => ['kind' => 'collective'],
+                'max_rows' => 20,
+                'mode' => 'table',
+                'instructions' => __('statamic-booking::cp.participants_instructions'),
+                'fields' => [
+                    ['handle' => 'host', 'field' => [
+                        'display' => __('statamic-booking::cp.participant_host'),
+                        'type' => 'select',
+                        'options' => $hosts,
+                        'validate' => ['required', $hostRule, 'distinct'],
+                    ]],
+                    ['handle' => 'required', 'field' => [
+                        'display' => __('statamic-booking::cp.participant_required'),
+                        'type' => 'toggle',
+                        'validate' => ['boolean'],
+                    ]],
+                ],
+            ]),
+        ];
+
         return SetupBlueprint::make([
             'details' => $details,
+            'attendance' => $attendance,
             'timing' => $timing,
             'durations' => [
                 SetupBlueprint::field('durations', 'grid', [

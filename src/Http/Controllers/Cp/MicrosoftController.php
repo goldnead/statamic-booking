@@ -3,6 +3,7 @@
 namespace Goldnead\StatamicBooking\Http\Controllers\Cp;
 
 use Carbon\CarbonImmutable;
+use Goldnead\StatamicBooking\Models\Host;
 use Goldnead\StatamicBooking\Models\MicrosoftCalendarEntry;
 use Goldnead\StatamicBooking\Models\MicrosoftConnection;
 use Goldnead\StatamicBooking\Models\MicrosoftEvent;
@@ -50,14 +51,17 @@ class MicrosoftController extends CpController
         }
 
         $accounts = MicrosoftConnection::accounts()->load('calendars');
+        $defaultHostId = Host::default()->id;
 
         return Inertia::render('statamic-booking::Microsoft/Index', [
             'title' => $title,
+            'hosts' => Host::choices(),
             'currentTarget' => TargetCalendar::current(),
             'configured' => $this->microsoft()->configured(),
             'redirectUri' => $this->microsoft()->redirectUri(),
             'accounts' => $accounts->map(fn (MicrosoftConnection $account) => [
                 'id' => $account->id,
+                'hostId' => $account->host_id ?? $defaultHostId,
                 'email' => $account->email,
                 'status' => $account->status,
                 'lastError' => $account->last_error,
@@ -67,6 +71,7 @@ class MicrosoftController extends CpController
                 'writeError' => $account->write_error,
                 'writeFailedAt' => $account->write_failed_at?->toIso8601String(),
                 'urls' => [
+                    'host' => cp_route('booking.accounts.host', ['provider' => 'microsoft', 'account' => $account->id]),
                     'refresh' => cp_route('booking.microsoft.calendars.refresh', $account->id),
                     'disconnect' => cp_route('booking.microsoft.disconnect', $account->id),
                 ],

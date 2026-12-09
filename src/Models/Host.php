@@ -2,9 +2,11 @@
 
 namespace Goldnead\StatamicBooking\Models;
 
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasOne;
 use Illuminate\Database\Eloquent\Relations\Pivot;
+use Illuminate\Support\Facades\DB;
 
 /**
  * One person who takes appointments. Identity only (name, address, optional link to a Statamic user);
@@ -75,6 +77,31 @@ class Host extends Model
     public static function siteTimezone(): string
     {
         return Schedule::forHost(self::default())->timezone;
+    }
+
+    /**
+     * Every host as `{value, label}` for a select in the Control Panel.
+     *
+     * @return list<array{value: int, label: string}>
+     */
+    public static function choices(): array
+    {
+        return static::query()->orderBy('id')->get(['id', 'name'])
+            ->map(fn (self $host) => ['value' => $host->id, 'label' => $host->name])->all();
+    }
+
+    /**
+     * The event types this host takes: its single and group types, and the collective types it takes part in.
+     *
+     * @return Builder<EventType>
+     */
+    public function eventTypeQuery(): Builder
+    {
+        $pivot = Booking::tableName().'_event_type_hosts';
+
+        return EventType::query()->where(fn (Builder $query) => $query
+            ->where(fn (Builder $own) => $own->where('kind', '!=', EventType::KIND_COLLECTIVE)->forHost($this))
+            ->orWhereIn('id', DB::table($pivot)->where('host_id', $this->id)->select('event_type_id')));
     }
 
     /** @return HasOne<Schedule, $this> */

@@ -3,11 +3,12 @@ import { computed, ref, watch } from 'vue';
 import { Head, router } from '@statamic/cms/inertia';
 import {
     Alert, Badge, Button, Card, Checkbox, CommandPaletteItem, ConfirmationModal, Description,
-    DocsCallout, Dropdown, DropdownItem, DropdownMenu, Field, Header, Heading, Input, Panel, PanelHeader, Radio, RadioGroup,
+    DocsCallout, Dropdown, DropdownItem, DropdownMenu, Field, Header, Heading, Input, Panel, PanelHeader, Radio, RadioGroup, Select,
 } from '@statamic/cms/ui';
 
 const props = defineProps({
     title: { type: String, required: true },
+    hosts: { type: Array, default: () => [] },
     provider: { type: String, required: true },
     docsUrl: { type: String, required: true },
     currentTarget: { type: Object, default: null },
@@ -49,6 +50,11 @@ function save() {
         onStart: () => (saving.value = true),
         onFinish: () => (saving.value = false),
     });
+}
+
+function setHost(account, hostId) {
+    if (!hostId || hostId === account.hostId) return;
+    router.patch(account.urls.host, { host_id: hostId }, { preserveScroll: true });
 }
 
 const resync = () => router.post(props.urls.resync, {}, { preserveScroll: true });
@@ -138,6 +144,15 @@ function disconnect() {
                         </Dropdown>
                     </PanelHeader>
                     <Card class="space-y-4">
+                        <Field v-if="hosts.length > 1" :id="'account-host-' + account.id" :label="__('statamic-booking::cp.account_host')">
+                            <Select
+                                :id="'account-host-' + account.id"
+                                class="w-64"
+                                :model-value="account.hostId"
+                                :options="hosts"
+                                @update:model-value="setHost(account, $event)"
+                            />
+                        </Field>
                         <Alert v-if="account.writeError" variant="warning" :live="false">
                             <strong>{{ __(copy('write_error')) }}</strong> {{ account.writeError }}
                             <date-time v-if="account.writeFailedAt" :of="account.writeFailedAt" :options="{ relative: true }" />
