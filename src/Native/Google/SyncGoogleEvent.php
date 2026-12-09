@@ -4,6 +4,7 @@ namespace Goldnead\StatamicBooking\Native\Google;
 
 use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Models\GoogleCalendarEntry;
+use Goldnead\StatamicBooking\Native\Calendars\CalendarSubject;
 use Goldnead\StatamicBooking\Native\Calendars\ExternalCalendars;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
@@ -16,7 +17,8 @@ use Illuminate\Support\Facades\Log;
 use Throwable;
 
 /**
- * Writes one booking to the host's Google calendar, after the booking is committed.
+ * Writes one event to the host's Google calendar, after the booking is committed. The event is a booking, a group
+ * session or one participant of a collective booking; `$externalId` is its key ({@see CalendarSubject}).
  *
  * Out of the booking transaction on purpose: a Google outage, a revoked token or a
  * rate limit must never turn a committed booking into an error for the guest.
@@ -51,7 +53,7 @@ class SyncGoogleEvent implements ShouldQueue
     {
         try {
             $sync->sync($this->externalId);
-            if (GoogleCalendarEntry::writes()) {
+            if (GoogleCalendarEntry::writes(CalendarSubject::resolve($this->externalId)->host)) {
                 ExternalCalendars::removePrevious('google', $this->externalId);
             }
         } catch (GoogleReauthRequired) {
@@ -92,7 +94,7 @@ class SyncGoogleEvent implements ShouldQueue
         ]);
 
         try {
-            GoogleCalendarEntry::target()?->account->forceFill([
+            GoogleCalendarEntry::target(CalendarSubject::resolve($this->externalId)->host)?->account->forceFill([
                 'write_error' => mb_substr($message, 0, 500),
                 'write_failed_at' => CarbonImmutable::now(),
             ])->save();

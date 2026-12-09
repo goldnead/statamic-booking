@@ -5,6 +5,7 @@ namespace Goldnead\StatamicBooking\Commands;
 use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Casts\UtcDateTime;
 use Goldnead\StatamicBooking\Models\Booking;
+use Goldnead\StatamicBooking\Native\Calendars\CalendarSubject;
 use Goldnead\StatamicBooking\Native\Calendars\ExternalCalendars;
 use Goldnead\StatamicBooking\Native\Conference\Conference;
 use Goldnead\StatamicBooking\Native\Conference\SyncZoomMeeting;
@@ -90,7 +91,7 @@ class ConferencesCommand extends Command
             // (`zoom_rejected`, a wrong key or a missing right) cannot be read from the setup, so it is tried again
             // after a pause; the host was told once already.
             $error = $state['error'] ?? null;
-            if (! in_array($error, Conference::SETUP_ERRORS, true) || Conference::problem($provider) !== null) {
+            if (! in_array($error, Conference::SETUP_ERRORS, true) || Conference::problem($provider, CalendarSubject::forBooking($booking)->host) !== null) {
                 return 0;
             }
             $pause = Conference::RETRY_AFTER_MINUTES[$error] ?? null;
@@ -105,7 +106,7 @@ class ConferencesCommand extends Command
             if (ZoomMeetingSync::isCurrent($booking)) {
                 return 0;
             }
-            if (($problem = Conference::problem($provider)) !== null) {
+            if (($problem = Conference::problem($provider, CalendarSubject::forBooking($booking)->host)) !== null) {
                 Conference::record($booking, ['status' => 'failed', 'error' => $problem]);
 
                 return 0;
@@ -119,7 +120,7 @@ class ConferencesCommand extends Command
             return 0;
         }
 
-        if (($problem = Conference::problem($provider)) !== null) {
+        if (($problem = Conference::problem($provider, CalendarSubject::forBooking($booking)->host)) !== null) {
             Conference::record($booking, ['provider' => $provider, 'status' => 'failed', 'error' => $problem]);
 
             return 0;

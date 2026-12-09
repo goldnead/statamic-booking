@@ -3,6 +3,7 @@
 namespace Goldnead\StatamicBooking\Native\Conference;
 
 use Goldnead\StatamicBooking\Models\Booking;
+use Goldnead\StatamicBooking\Native\Calendars\CalendarSubject;
 use Goldnead\StatamicBooking\Native\Calendars\ExternalCalendars;
 use Goldnead\StatamicBooking\Native\Calendars\TargetCalendar;
 use Goldnead\StatamicBooking\Native\Google\GoogleEventSync;
@@ -29,7 +30,7 @@ final class ImmediateAttempt
         }
 
         try {
-            if (($problem = Conference::problem($provider)) !== null) {
+            if (($problem = Conference::problem($provider, CalendarSubject::forBooking($booking)->host)) !== null) {
                 Conference::record($booking, ['provider' => $provider, 'status' => 'failed', 'error' => $problem]);
 
                 return;
@@ -97,7 +98,7 @@ final class ImmediateAttempt
         }
 
         foreach (TargetCalendar::writers() as $writer) {
-            if ($writer->writes() && $writer->hasMapping($externalId)) {
+            if ($writer->writes(CalendarSubject::forBooking($fresh)->host) && $writer->hasMapping($externalId)) {
                 ExternalCalendars::booking($fresh);
 
                 return;

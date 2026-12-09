@@ -2,13 +2,11 @@
 
 namespace Goldnead\StatamicBooking\Commands;
 
-use Carbon\CarbonImmutable;
-use Goldnead\StatamicBooking\Casts\UtcDateTime;
-use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\GoogleCalendarEntry;
 use Goldnead\StatamicBooking\Models\GoogleConnection;
 use Goldnead\StatamicBooking\Models\GoogleEvent;
-use Goldnead\StatamicBooking\Native\Calendars\ExternalCalendars;
+use Goldnead\StatamicBooking\Native\Calendars\CalendarCatchUp;
+use Goldnead\StatamicBooking\Native\Calendars\CalendarSubject;
 use Goldnead\StatamicBooking\Native\Google\GoogleAlert;
 use Goldnead\StatamicBooking\Native\Google\GoogleEventSync;
 use Goldnead\StatamicBooking\Native\Google\GoogleSync;
@@ -57,9 +55,10 @@ class GoogleSyncCommand extends Command
             report($e);
         }
 
+        // Every host has its own target: each is brought up to date on its own, sharing the limit of the run.
         $queued = 0;
-        if (($target = GoogleCalendarEntry::target()) !== null) {
-            $queued = $this->catchUp($events, $target);
+        foreach (GoogleCalendarEntry::targets() as $target) {
+            $queued += $this->catchUp($events, $target, self::CATCH_UP_LIMIT - $queued);
         }
 
         $this->line(__('statamic-booking::cp.google_summary', ['ok' => $ok ? 1 : 0, 'queued' => $queued]));
@@ -67,63 +66,19 @@ class GoogleSyncCommand extends Command
         return $ok ? self::SUCCESS : self::FAILURE;
     }
 
-    private function catchUp(GoogleEventSync $events, GoogleCalendarEntry $target): int
+    private function catchUp(GoogleEventSync $events, GoogleCalendarEntry $target, int $limit): int
     {
-        $queued = 0;
-        $seen = [];
-        $dispatched = [];
-
-        // Bookings that should be in Google and are not (or not as they are now).
-        $query = Booking::query()->where('endpoint', 'like', 'native:%')->whereNotNull('event_type_id')
-            ->whereIn('status', [Booking::STATUS_BOOKED, Booking::STATUS_RESCHEDULED, Booking::STATUS_REQUESTED])
-            ->whereNull('cancelled_at')
-            ->where('scheduled_at', '>=', UtcDateTime::format(CarbonImmutable::now()->subDay()));
-
-        $mappings = GoogleEvent::query()->get()->keyBy('booking_external_id');
-
-        foreach ($query->lazyById() as $booking) {
-            $seen[$booking->external_id] = true;
-
-            if ($events->isCurrent($booking, $mappings->get($booking->external_id), $target)) {
-                continue;
-            }
-
-            if ($queued >= self::CATCH_UP_LIMIT) {
-                return $queued;
-            }
-
-            SyncGoogleEvent::dispatch($booking->external_id);
-            $dispatched[$booking->external_id] = true;
-            $queued++;
+        if ($limit <= 0) {
+            return 0;
         }
 
-        // Events in Google whose booking no longer stands (cancelled while Google was out of reach).
-        $rest = $mappings->keys()->reject(fn ($externalId) => isset($seen[$externalId]))->all();
-        foreach (array_chunk($rest, 200) as $ids) {
-            foreach (Booking::query()->whereIn('external_id', $ids)->get() as $booking) {
-                if ($queued >= self::CATCH_UP_LIMIT) {
-                    return $queued;
-                }
-
-                if (! $events->isCurrent($booking, $mappings->get($booking->external_id), $target)) {
-                    SyncGoogleEvent::dispatch($booking->external_id);
-                    $dispatched[$booking->external_id] = true;
-                    $queued++;
-                }
-            }
-        }
-
-        foreach (ExternalCalendars::previousBookings('google') as $externalId) {
-            if ($queued >= self::CATCH_UP_LIMIT) {
-                break;
-            }
-            if (! isset($dispatched[$externalId])) {
-                SyncGoogleEvent::dispatch($externalId);
-                $dispatched[$externalId] = true;
-                $queued++;
-            }
-        }
-
-        return $queued;
+        return CalendarCatchUp::run(
+            'google',
+            CalendarSubject::hostOfAccount($target->account),
+            GoogleEvent::query()->get()->keyBy('booking_external_id'),
+            fn (CalendarSubject $subject, ?GoogleEvent $mapping) => $events->isCurrent($subject, $mapping, $target),
+            fn (string $key) => SyncGoogleEvent::dispatch($key),
+            $limit,
+        );
     }
 }

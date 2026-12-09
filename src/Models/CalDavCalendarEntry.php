@@ -72,24 +72,45 @@ class CalDavCalendarEntry extends Model
     }
 
     /** The calendar bookings are written to, when there is one the account may write to. */
-    public static function target(): ?self
+    public static function target(?Host $host = null): ?self
     {
-        $entry = self::selected();
+        $entry = self::selected($host);
 
         return $entry !== null && $entry->writable && $entry->account->isConnected() ? $entry : null;
     }
 
-    public static function selected(): ?self
+    /**
+     * The target of every host that has one the account may write to.
+     *
+     * @return Collection<int, static>
+     */
+    public static function targets(): Collection
     {
-        return CalDavConnection::tablesExist()
-            ? static::query()->where('is_target', true)->whereHas('account')->with('account')->first()
-            : null;
+        if (! CalDavConnection::tablesExist()) {
+            return new Collection;
+        }
+
+        return static::query()->where('is_target', true)->whereHas('account')->with('account')->orderBy('id')->get()
+            ->filter(fn (self $entry) => $entry->writable && $entry->account->isConnected())->values();
     }
 
-    /** Whether new and changed bookings are to be written to CalDAV right now. */
-    public static function writes(): bool
+    /** The calendar a host chose as target (the default host's without one), even when its account needs to be connected again. */
+    public static function selected(?Host $host = null): ?self
     {
-        return static::target() !== null;
+        if (! CalDavConnection::tablesExist()) {
+            return null;
+        }
+
+        $host ??= Host::default();
+
+        return static::query()->where('is_target', true)
+            ->whereHas('account', fn ($query) => $query->forHost($host))->with('account')->first();
+    }
+
+    /** Whether new and changed bookings of this host are to be written to CalDAV right now. */
+    public static function writes(?Host $host = null): bool
+    {
+        return static::target($host) !== null;
     }
 
     /** @param  Builder<static>  $query */

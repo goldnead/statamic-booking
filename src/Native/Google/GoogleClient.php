@@ -309,7 +309,12 @@ class GoogleClient
     {
         if ($generation > 0) {
             // A fresh id for when the first one is taken by an event the host deleted in Google.
-            return substr(md5($externalId.'#'.$generation), 0, 32);
+            return substr(md5($externalId.'~'.$generation), 0, 32);
+        }
+
+        // A session key or a participant's key (`{external_id}#{host_id}`) is hashed: stripping it would let it run into a booking's id.
+        if (str_starts_with($externalId, 'session-') || str_contains($externalId, '#')) {
+            return substr(md5($externalId), 0, 32);
         }
 
         $id = preg_replace('/[^a-v0-9]/', '', strtolower($externalId)) ?? '';

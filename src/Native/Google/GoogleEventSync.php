@@ -7,7 +7,7 @@ use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\GoogleCalendarEntry;
 use Goldnead\StatamicBooking\Models\GoogleConnection;
 use Goldnead\StatamicBooking\Models\GoogleEvent;
-use Goldnead\StatamicBooking\Native\Calendars\BookingEventDetails;
+use Goldnead\StatamicBooking\Native\Calendars\CalendarSubject;
 use Goldnead\StatamicBooking\Native\Conference\Conference;
 use Illuminate\Support\Facades\Log;
 
@@ -29,9 +29,12 @@ class GoogleEventSync
 {
     public function __construct(private readonly GoogleClient $client) {}
 
+    /** @param  string  $externalId  The key of the event: a booking's `external_id`, `session-{id}` or `{external_id}#{host_id}`. */
     public function sync(string $externalId): void
     {
-        $target = GoogleCalendarEntry::target();
+        $subject = CalendarSubject::resolve($externalId);
+        // The event goes to the target of the subject's host: a host without one (a participant of a collective booking, say) has nothing to do.
+        $target = GoogleCalendarEntry::target($subject->host);
         if ($target === null) {
             // Nothing to do now. `statamic:booking:google` catches up once a target calendar is chosen.
             return;
@@ -40,11 +43,12 @@ class GoogleEventSync
         $connection = $target->account;
         $calendarId = $target->calendar_id;
 
-        $booking = Booking::query()->where('external_id', $externalId)->first();
+        // The Meet link belongs to one booking: a session or a participant's event has none.
+        $booking = $subject->conferenceBooking();
         $mapping = GoogleEvent::query()->where('booking_external_id', $externalId)->first();
-        $payload = $booking === null ? null : $this->payload($booking);
+        $payload = $this->payloadFor($subject);
 
-        if ($booking === null || $payload === null) {
+        if ($payload === null) {
             if ($mapping !== null) {
                 $this->remove($mapping, $connection);
             }
@@ -63,12 +67,13 @@ class GoogleEventSync
 
         // A Meet link is asked for in the same call that writes the event and is not part of the state hash:
         // once it is there, the event is not written again for it.
-        $needsMeet = Conference::needsLink($booking, Conference::MEET);
+        $meetFor = $booking !== null && Conference::needsLink($booking, Conference::MEET) ? $booking : null;
+        $needsMeet = $meetFor !== null;
         $conference = $needsMeet ? $this->meetRequest($externalId) : [];
 
         if ($mapping !== null && $mapping->state_hash === $hash) {
-            if ($needsMeet) {
-                $this->finishMeet($booking, $connection, $mapping->calendar_id, $mapping->google_event_id, [], sent: false);
+            if ($meetFor !== null) {
+                $this->finishMeet($meetFor, $connection, $mapping->calendar_id, $mapping->google_event_id, [], sent: false);
             }
 
             return;
@@ -106,8 +111,8 @@ class GoogleEventSync
                 'state_hash' => $hash,
                 'synced_at' => CarbonImmutable::now(),
             ]);
-            if ($needsMeet) {
-                $this->finishMeet($booking, $connection, $calendarId, $eventId, $event, sent: true);
+            if ($meetFor !== null) {
+                $this->finishMeet($meetFor, $connection, $calendarId, $eventId, $event, sent: true);
             }
         } else {
             $event = [];
@@ -123,8 +128,8 @@ class GoogleEventSync
             }
 
             $mapping->update(['state_hash' => $hash, 'synced_at' => CarbonImmutable::now()]);
-            if ($needsMeet && ! $gone) {
-                $this->finishMeet($booking, $connection, $mapping->calendar_id, $mapping->google_event_id, $event, sent: true);
+            if ($meetFor !== null && ! $gone) {
+                $this->finishMeet($meetFor, $connection, $mapping->calendar_id, $mapping->google_event_id, $event, sent: true);
             }
         }
 
@@ -183,16 +188,18 @@ class GoogleEventSync
     }
 
     /** Whether Google already shows this booking the way it should (no job needed). */
-    public function isCurrent(Booking $booking, ?GoogleEvent $mapping, GoogleCalendarEntry $target): bool
+    public function isCurrent(CalendarSubject $subject, ?GoogleEvent $mapping, GoogleCalendarEntry $target): bool
     {
-        $payload = $this->payload($booking);
+        $payload = $this->payloadFor($subject);
 
         if ($payload === null) {
             return $mapping === null;
         }
 
+        $booking = $subject->conferenceBooking();
+
         return $mapping !== null
-            && ! Conference::needsLink($booking, Conference::MEET)
+            && ($booking === null || ! Conference::needsLink($booking, Conference::MEET))
             && $this->sameCalendar($mapping, $target)
             && $mapping->state_hash === $this->hash($payload, $target);
     }
@@ -271,30 +278,32 @@ class GoogleEventSync
      */
     public function payload(Booking $booking): ?array
     {
-        $start = $booking->scheduled_at;
-        $status = match ($booking->status) {
-            Booking::STATUS_BOOKED, Booking::STATUS_RESCHEDULED => 'confirmed',
-            Booking::STATUS_REQUESTED => 'tentative',
-            default => null,
-        };
+        return $this->payloadFor(CalendarSubject::forBooking($booking));
+    }
 
-        if ($status === null || $start === null || ! $booking->isNative() || $booking->isCancelled()) {
+    /**
+     * What the event of a subject (a booking, a group session or one participant of a collective booking) looks like.
+     *
+     * @return array<string, mixed>|null
+     */
+    public function payloadFor(CalendarSubject $subject): ?array
+    {
+        $details = $subject->details('google');
+        if ($details === null) {
             return null;
         }
-
-        $details = (new BookingEventDetails)->forBooking($booking, $status === 'tentative', 'google');
 
         $payload = [
             'summary' => $details['summary'],
             'description' => $details['description'],
-            'start' => ['dateTime' => $start->utc()->toIso8601ZuluString(), 'timeZone' => 'UTC'],
-            'end' => ['dateTime' => $start->utc()->addMinutes($booking->duration_minutes ?? 0)->toIso8601ZuluString(), 'timeZone' => 'UTC'],
-            'status' => $status,
+            'start' => ['dateTime' => $details['start']->toIso8601ZuluString(), 'timeZone' => 'UTC'],
+            'end' => ['dateTime' => $details['end']->toIso8601ZuluString(), 'timeZone' => 'UTC'],
+            'status' => $details['tentative'] ? 'tentative' : 'confirmed',
             // Own bookings are authoritative in this addon; an event that blocked time in Google would
             // block the guest's own old slot while rescheduling. See config `native.google.mark_busy`.
             'transparency' => config('statamic-booking.native.google.mark_busy') ? 'opaque' : 'transparent',
             'guestsCanModify' => false,
-            'extendedProperties' => ['private' => ['statamic_booking' => $booking->external_id]],
+            'extendedProperties' => ['private' => ['statamic_booking' => $subject->key]],
         ];
 
         if ($details['location'] !== null) {

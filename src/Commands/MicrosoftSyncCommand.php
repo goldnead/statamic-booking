@@ -2,13 +2,11 @@
 
 namespace Goldnead\StatamicBooking\Commands;
 
-use Carbon\CarbonImmutable;
-use Goldnead\StatamicBooking\Casts\UtcDateTime;
-use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\MicrosoftCalendarEntry;
 use Goldnead\StatamicBooking\Models\MicrosoftConnection;
 use Goldnead\StatamicBooking\Models\MicrosoftEvent;
-use Goldnead\StatamicBooking\Native\Calendars\ExternalCalendars;
+use Goldnead\StatamicBooking\Native\Calendars\CalendarCatchUp;
+use Goldnead\StatamicBooking\Native\Calendars\CalendarSubject;
 use Goldnead\StatamicBooking\Native\Microsoft\MicrosoftAlert;
 use Goldnead\StatamicBooking\Native\Microsoft\MicrosoftEventSync;
 use Goldnead\StatamicBooking\Native\Microsoft\MicrosoftSync;
@@ -61,9 +59,10 @@ class MicrosoftSyncCommand extends Command
             report($e);
         }
 
+        // Every host has its own target: each is brought up to date on its own, sharing the limit of the run.
         $queued = 0;
-        if (($target = MicrosoftCalendarEntry::target()) !== null) {
-            $queued = $this->catchUp($events, $target);
+        foreach (MicrosoftCalendarEntry::targets() as $target) {
+            $queued += $this->catchUp($events, $target, self::CATCH_UP_LIMIT - $queued);
         }
 
         $this->line(__('statamic-booking::cp.microsoft_summary', ['ok' => $ok ? 1 : 0, 'queued' => $queued]));
@@ -71,64 +70,19 @@ class MicrosoftSyncCommand extends Command
         return $ok ? self::SUCCESS : self::FAILURE;
     }
 
-    private function catchUp(MicrosoftEventSync $events, MicrosoftCalendarEntry $target): int
+    private function catchUp(MicrosoftEventSync $events, MicrosoftCalendarEntry $target, int $limit): int
     {
-        $queued = 0;
-        $seen = [];
-        $dispatched = [];
-
-        // Bookings that should be in Microsoft and are not (or not as they are now).
-        $query = Booking::query()->where('endpoint', 'like', 'native:%')->whereNotNull('event_type_id')
-            ->whereIn('status', [Booking::STATUS_BOOKED, Booking::STATUS_RESCHEDULED, Booking::STATUS_REQUESTED])
-            ->whereNull('cancelled_at')
-            ->where('scheduled_at', '>=', UtcDateTime::format(CarbonImmutable::now()->subDay()));
-
-        $mappings = MicrosoftEvent::query()->get()->keyBy('booking_external_id');
-
-        foreach ($query->lazyById() as $booking) {
-            $seen[$booking->external_id] = true;
-
-            if ($events->isCurrent($booking, $mappings->get($booking->external_id), $target)) {
-                continue;
-            }
-
-            if ($queued >= self::CATCH_UP_LIMIT) {
-                return $queued;
-            }
-
-            SyncMicrosoftEvent::dispatch($booking->external_id);
-            $dispatched[$booking->external_id] = true;
-            $queued++;
+        if ($limit <= 0) {
+            return 0;
         }
 
-        // A mapping can outlive a cancellation, a failed POST or even a removed booking.
-        $rest = $mappings->keys()->reject(fn ($externalId) => isset($seen[$externalId]))->all();
-        foreach (array_chunk($rest, 200) as $ids) {
-            $bookings = Booking::query()->whereIn('external_id', $ids)->get()->keyBy('external_id');
-            foreach ($ids as $externalId) {
-                if ($queued >= self::CATCH_UP_LIMIT) {
-                    return $queued;
-                }
-                $booking = $bookings->get($externalId);
-                if ($booking === null || ! $events->isCurrent($booking, $mappings->get($externalId), $target)) {
-                    SyncMicrosoftEvent::dispatch($externalId);
-                    $dispatched[$externalId] = true;
-                    $queued++;
-                }
-            }
-        }
-
-        foreach (ExternalCalendars::previousBookings('microsoft') as $externalId) {
-            if ($queued >= self::CATCH_UP_LIMIT) {
-                break;
-            }
-            if (! isset($dispatched[$externalId])) {
-                SyncMicrosoftEvent::dispatch($externalId);
-                $dispatched[$externalId] = true;
-                $queued++;
-            }
-        }
-
-        return $queued;
+        return CalendarCatchUp::run(
+            'microsoft',
+            CalendarSubject::hostOfAccount($target->account),
+            MicrosoftEvent::query()->get()->keyBy('booking_external_id'),
+            fn (CalendarSubject $subject, ?MicrosoftEvent $mapping) => $events->isCurrent($subject, $mapping, $target),
+            fn (string $key) => SyncMicrosoftEvent::dispatch($key),
+            $limit,
+        );
     }
 }

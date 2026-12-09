@@ -7,6 +7,7 @@ use Goldnead\BrandContext\Facades\BrandContext;
 use Goldnead\StatamicBooking\Integrations\BrandContext\BookingMailer;
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\EventType;
+use Goldnead\StatamicBooking\Models\Host;
 use Goldnead\StatamicBooking\Native\Calendars\TargetCalendar;
 use Goldnead\StatamicBooking\Native\Mail\ConferenceFailedMail;
 use Goldnead\StatamicBooking\Native\Mail\MeetingLinkMail;
@@ -122,9 +123,10 @@ final class Conference
     }
 
     /** Why the provider cannot work right now (a code), or null. */
-    public static function problem(string $provider): ?string
+    public static function problem(string $provider, ?Host $host = null): ?string
     {
-        $target = TargetCalendar::current()['provider'] ?? null;
+        // Meet and Teams need the target of the host the booking is with (the default host's without one).
+        $target = TargetCalendar::current($host)['provider'] ?? null;
 
         return match ($provider) {
             self::ZOOM => app(ZoomClient::class)->configured() ? null : 'zoom_not_configured',
@@ -238,9 +240,9 @@ final class Conference
     }
 
     /** Hint for the event type form: what the chosen provider still needs. */
-    public static function hint(string $provider): ?string
+    public static function hint(string $provider, ?Host $host = null): ?string
     {
-        return match (self::problem($provider)) {
+        return match (self::problem($provider, $host)) {
             'zoom_not_configured' => __('statamic-booking::cp.conference_zoom_missing'),
             'no_google_target' => __('statamic-booking::cp.conference_meet_missing'),
             'no_microsoft_target' => __('statamic-booking::cp.conference_teams_missing'),
