@@ -191,6 +191,22 @@ Viewing needs the `access bookings utility` permission; acting on native booking
 appear in Statamic's own permission list once the addon is installed. **This is the only place names and addresses are shown** — the Antlers
 tags, which anyone can drop into a public template, carry none of it.
 
+## Calendar subscription (ICS)
+
+Run `php artisan migrate`, then open **Bookings → Availability → Calendar subscription**
+and copy the secret URL (`/!/statamic-booking/feed/{token}.ics`). Anyone with the URL can
+read the feed. Keep it private. **Generate new URL** revokes the previous URL and requires
+existing subscribers to use the replacement.
+
+The read-only feed includes native and Cal.com appointments from 30 days ago (UTC) onward,
+up to 2,000 events. The title contains the appointment type and guest name. The feed also
+includes the meeting location. It excludes cancelled, declined and expired appointments,
+guest email addresses, phone numbers and form answers.
+
+- Google Calendar on the web: choose **Other calendars → From URL** and paste the URL. Google refreshes subscriptions every few hours, so changes can take time to appear. [Google Calendar Help](https://support.google.com/calendar/answer/37100)
+- Apple Calendar on Mac: choose **File → New Calendar Subscription** and paste the URL. [Apple Support](https://support.apple.com/guide/calendar/icl1022/mac)
+- Outlook on the web: choose **Add calendar → Subscribe from web** and paste the URL. [Microsoft Support](https://support.microsoft.com/en-us/outlook/import-or-subscribe-to-a-calendar-in-outlook-com-or-outlook-on-the-web)
+
 ## Configuration
 
 Every key lives in `config/statamic-booking.php`.

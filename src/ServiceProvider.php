@@ -8,6 +8,7 @@ use Goldnead\StatamicBooking\Commands\GoogleSyncCommand;
 use Goldnead\StatamicBooking\Commands\RefreshFeedsCommand;
 use Goldnead\StatamicBooking\Commands\ReleaseHoldsCommand;
 use Goldnead\StatamicBooking\Commands\SendRemindersCommand;
+use Goldnead\StatamicBooking\Fieldtypes\CalendarSubscription;
 use Goldnead\StatamicBooking\Http\Controllers\Cp\BookingsController;
 use Goldnead\StatamicBooking\Integrations\Coaching\CoachingBridge;
 use Goldnead\StatamicBooking\Integrations\EmailTemplates\BookingTemplates;
@@ -38,6 +39,8 @@ use Throwable;
 class ServiceProvider extends AddonServiceProvider
 {
     protected $viewNamespace = 'statamic-booking';
+
+    protected $fieldtypes = [CalendarSubscription::class];
 
     protected $routes = [
         'cp' => __DIR__.'/../routes/cp.php',

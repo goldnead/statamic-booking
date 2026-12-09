@@ -17,6 +17,7 @@ Route::prefix('booking')->name('booking.')->group(function () {
     Route::middleware('can:manage booking setup')->group(function () {
         Route::get('availability', [AvailabilityController::class, 'index'])->name('availability');
         Route::patch('availability', [AvailabilityController::class, 'update']);
+        Route::post('feed/regenerate', [AvailabilityController::class, 'regenerateFeed'])->name('feed.regenerate');
 
         Route::prefix('google')->name('google.')->controller(GoogleController::class)->group(function () {
             Route::get('/', 'index')->name('index');
