@@ -251,7 +251,10 @@ class SlotFinderTest extends TestCase
         DB::enableQueryLog();
         try {
             $this->starts();
-            $query = collect(DB::getQueryLog())->first(fn (array $query) => str_contains($query['query'], '"scheduled_at" <'));
+            // MySQL quotes identifiers with backticks, SQLite with double quotes.
+            $queries = collect(DB::getQueryLog())->map(fn (array $query) => ['query' => str_replace('`', '"', $query['query'])] + $query);
+            $query = $queries->first(fn (array $query) => str_contains($query['query'], '"scheduled_at" <'));
+            $this->assertNotNull($query, 'No query on scheduled_at was logged.');
             $this->assertStringContainsString('"scheduled_at" >=', $query['query']);
             $this->assertContains('2026-03-21 23:00:00', $query['bindings']);
         } finally {

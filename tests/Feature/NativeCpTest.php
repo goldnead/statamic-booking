@@ -93,7 +93,8 @@ class NativeCpTest extends TestCase
         $this->assertSame(1995, $type->price_cents);
         $this->assertSame('track', $type->getAttribute('coaching_mode'));
         $this->assertSame(17, $type->getAttribute('coaching_session_type_id'));
-        $this->assertSame([['handle' => 'topic', 'label' => 'Topic', 'type' => 'select', 'required' => true, 'options' => ['One', 'Two']]], $type->questions);
+        // assertEquals: MySQL ordnet die Schluessel einer JSON-Spalte neu.
+        $this->assertEquals([['handle' => 'topic', 'label' => 'Topic', 'type' => 'select', 'required' => true, 'options' => ['One', 'Two']]], $type->questions);
         $this->getJson("/cp/booking/event-types/{$type->id}/edit")->assertOk()->assertJsonPath('values.price', '19.95');
         $this->getJson('/cp/booking/event-types')
             ->assertJsonPath('data.0.snippet', '{{ booking:picker type="consultation" }}')

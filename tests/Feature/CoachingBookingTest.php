@@ -635,7 +635,8 @@ class CoachingBookingTest extends TestCase
         $this->coaching->reject = true;
 
         $this->book()->assertOk();
-        $this->assertSame(['outcome' => 'rejected', 'reason' => 'no_credit'], Booking::firstOrFail()->meta['coaching']);
+        // assertEquals: MySQL ordnet die Schluessel einer JSON-Spalte neu.
+        $this->assertEquals(['outcome' => 'rejected', 'reason' => 'no_credit'], Booking::firstOrFail()->meta['coaching']);
         Mail::assertQueued(HostNotificationMail::class, fn ($mail) => str_contains($mail->render(), 'could not be synchronized'));
     }
 
@@ -646,7 +647,7 @@ class CoachingBookingTest extends TestCase
         $this->coaching->fail = true;
 
         $this->book()->assertOk();
-        $this->assertSame(['outcome' => 'error', 'reason' => 'exception'], Booking::firstOrFail()->meta['coaching']);
+        $this->assertEquals(['outcome' => 'error', 'reason' => 'exception'], Booking::firstOrFail()->meta['coaching']);
     }
 
     #[RunInSeparateProcess]
