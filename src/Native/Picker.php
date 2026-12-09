@@ -6,7 +6,6 @@ use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Availability\SlotFinder;
 use Goldnead\StatamicBooking\Http\Controllers\Native\PickerAssetController;
 use Goldnead\StatamicBooking\Models\EventType;
-use Goldnead\StatamicBooking\Models\Host;
 use Goldnead\StatamicBooking\Native\Feeds\FeedHealth;
 use Illuminate\Validation\ValidationException;
 
@@ -21,7 +20,7 @@ class Picker
         $days = max(1, min(42, $days));
         $locale = str_replace('_', '-', $locale);
         $language = strtolower(explode('-', $locale)[0]);
-        $timezone = Host::siteTimezone();
+        $timezone = $event->hostTimezone();
         $today = CarbonImmutable::today($timezone);
         $limit = $today->addDays($event->max_days_ahead);
         $first = $today;

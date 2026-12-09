@@ -16,6 +16,8 @@ use Goldnead\StatamicBooking\Native\Feeds\FeedBusySource;
 use Goldnead\StatamicBooking\Native\IcsFeed;
 use Goldnead\StatamicBooking\Tests\TestCase;
 use PHPUnit\Framework\Attributes\Test;
+use Statamic\Facades\Role;
+use Statamic\Facades\User;
 
 /**
  * W2-2: what blocks one host never blocks another. Two hosts, one Monday, the same hours.
@@ -147,6 +149,60 @@ class HostSlotsTest extends TestCase
         $this->get(route('statamic-booking.feed', $annaToken))->assertOk()->assertSee('DTSTART:20260309T100000Z', false)->assertDontSee('DTSTART:20260309T110000Z', false);
         $this->get(route('statamic-booking.feed', $benToken))->assertOk()->assertSee('DTSTART:20260309T110000Z', false)->assertDontSee('DTSTART:20260309T100000Z', false);
         $this->get(route('statamic-booking.feed', str_repeat('x', 40)))->assertNotFound();
+    }
+
+    #[Test]
+    public function the_availability_screen_saves_for_the_host_it_shows_and_leaves_the_others_alone(): void
+    {
+        config()->set('statamic.editions.pro', true);
+        $role = Role::make('booking-test-'.uniqid())->addPermission('access cp')->addPermission('manage booking setup');
+        $role->save();
+        $user = User::make()->email(uniqid().'@example.test')->assignRole($role);
+        $user->save();
+        $this->actingAs($user);
+        Override::query()->create(['date' => '2026-03-16', 'ranges' => [], 'host_id' => $this->anna->id]);
+        Block::query()->create(['starts_at' => '2026-03-16 08:00:00', 'ends_at' => '2026-03-16 09:00:00', 'host_id' => $this->anna->id]);
+
+        // The form of Ben's page posts back to Ben's page.
+        $form = $this->getJson('/cp/booking/availability?host='.$this->ben->id)->assertOk();
+        $this->assertStringContainsString('host='.$this->ben->id, $form->json('submitUrl') ?? json_encode($form->json()));
+
+        $this->patchJson('/cp/booking/availability?host='.$this->ben->id, [
+            'timezone' => 'Asia/Tokyo',
+            'weekly' => [['day' => 'tue', 'from' => '08:00', 'to' => '09:00']],
+            'overrides' => [['date' => '2026-03-17', 'whole_day_blocked' => true]],
+            'blocks' => [],
+        ])->assertOk();
+
+        $this->assertSame('Asia/Tokyo', Schedule::forHost($this->ben)->timezone);
+        $this->assertSame([['08:00', '09:00']], Schedule::forHost($this->ben)->weekly['tue']);
+        // Anna's hours, exception and block are untouched.
+        $this->assertSame('UTC', Schedule::forHost($this->anna)->timezone);
+        $this->assertSame([['10:00', '12:00']], Schedule::forHost($this->anna)->weekly['mon']);
+        $this->assertSame(1, Override::query()->where('host_id', $this->anna->id)->count());
+        $this->assertSame(1, Block::query()->where('host_id', $this->anna->id)->count());
+        $this->assertSame(1, Override::query()->where('host_id', $this->ben->id)->count());
+    }
+
+    #[Test]
+    public function the_guest_page_shows_days_in_the_zone_of_the_host_of_the_type(): void
+    {
+        Schedule::forHost($this->ben)->update(['timezone' => 'Asia/Tokyo', 'weekly' => ['mon' => [['09:00', '11:00']]]]);
+
+        $this->getJson('/!/statamic-booking/native/ben/slots?from=2026-03-09&to=2026-03-09')->assertOk()
+            ->assertJsonPath('timezone', 'Asia/Tokyo')
+            ->assertJsonPath('slots.0.start', '2026-03-09T00:00:00Z');
+        $this->getJson('/!/statamic-booking/native/anna/slots?from=2026-03-09&to=2026-03-09')->assertOk()
+            ->assertJsonPath('timezone', 'UTC');
+    }
+
+    #[Test]
+    public function a_subscription_token_without_a_host_opens_nothing(): void
+    {
+        $token = Schedule::forHost($this->ben)->ensureFeedToken();
+        Schedule::forHost($this->ben)->newQuery()->where('host_id', $this->ben->id)->update(['host_id' => null]);
+
+        $this->get(route('statamic-booking.feed', $token))->assertNotFound();
     }
 
     /** @return list<string> */

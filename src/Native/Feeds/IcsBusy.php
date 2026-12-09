@@ -29,7 +29,7 @@ class IcsBusy
      * @param  array<string, true>  $skipUids  UIDs, die nicht mitzaehlen (die eigenen Ereignisse des Addons).
      * @return array{list<array{string, string}>, int, int} Zusammengefasste Spannen (UTC, ISO 8601), gelesene und verworfene VEVENTs.
      */
-    public function parse(string $body, CarbonImmutable $from, CarbonImmutable $to, array $skipUids = []): array
+    public function parse(string $body, CarbonImmutable $from, CarbonImmutable $to, array $skipUids = [], ?string $timezone = null): array
     {
         $parser = new CalendarParser;
         $calendar = $parser->parse($body);
@@ -37,7 +37,8 @@ class IcsBusy
             throw new RuntimeException;
         }
 
-        $zone = new DateTimeZone(Host::siteTimezone());
+        // Events without a zone are read in the zone of the host the calendar belongs to.
+        $zone = new DateTimeZone($timezone ?? Host::siteTimezone());
         $start = $from->setTimezone($zone);
         $end = $to->setTimezone($zone);
 

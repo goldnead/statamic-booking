@@ -9,10 +9,10 @@ use Goldnead\StatamicBooking\Contracts\HostBusySource;
 use Goldnead\StatamicBooking\Models\Block;
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\EventType;
+use Goldnead\StatamicBooking\Models\GroupSession;
 use Goldnead\StatamicBooking\Models\Host;
 use Goldnead\StatamicBooking\Models\Override;
 use Goldnead\StatamicBooking\Models\Schedule;
-use Illuminate\Database\Eloquent\Builder;
 
 class SlotFinder
 {
@@ -27,16 +27,16 @@ class SlotFinder
 
     /**
      * Both bounds are inclusive calendar days in the schedule timezone.
-     * Each input supplies its date via toDateString().
+     * Each input supplies its date via toDateString(). A group type adds `seats_left` and `capacity` to each slot.
      *
-     * @return list<array{start: CarbonImmutable, end: CarbonImmutable}>
+     * @return list<array{start: CarbonImmutable, end: CarbonImmutable, seats_left?: int, capacity?: int}>
      */
     public function slots(EventType $type, CarbonImmutable $fromDate, CarbonImmutable $toDate, ?CarbonImmutable $now = null, ?Booking $ignore = null): array
     {
         return $this->slotsForHost($type->resolveHost(), $type, $fromDate, $toDate, $now, $ignore);
     }
 
-    /** @return list<array{start: CarbonImmutable, end: CarbonImmutable}> */
+    /** @return list<array{start: CarbonImmutable, end: CarbonImmutable, seats_left?: int, capacity?: int}> */
     private function slotsForHost(Host $host, EventType $type, CarbonImmutable $fromDate, CarbonImmutable $toDate, ?CarbonImmutable $now, ?Booking $ignore): array
     {
         $duration = $type->duration_minutes;
@@ -70,14 +70,24 @@ class SlotFinder
 
         $from = $firstDay->utc()->subMinutes($type->buffer_before_minutes);
         $to = $lastDay->addDay()->utc()->addMinutes($type->buffer_after_minutes);
-        [$busy, $dailyCounts] = $this->bookingAvailability($host, $type, $from, $to, $now, $ignore);
+        [$busy, $dailyCounts, $groups] = $this->bookingAvailability($host, $type, $from, $to, $now, $ignore);
         $busy = array_merge($busy, $this->otherBusyTimes($host, $from, $to));
+
+        // A group type: the capacity a session was opened with, by start (a session with guests keeps it, whatever the type says now).
+        $sessions = $type->isGroup()
+            ? GroupSession::query()->where('event_type_id', $type->id)->where('host_id', $host->id)
+                ->where('status', GroupSession::STATUS_OPEN)
+                ->where('starts_at', '>=', UtcDateTime::format($from))->where('starts_at', '<', UtcDateTime::format($to))
+                ->get()->keyBy(fn (GroupSession $session) => $session->starts_at->getTimestamp())
+            : collect();
 
         $slots = [];
 
         for ($day = $firstDay; $day <= $lastDay; $day = $day->addDay()->startOfDay()) {
             $date = $day->toDateString();
-            if ($type->daily_limit !== null && ($dailyCounts[$date] ?? 0) >= $type->daily_limit) {
+            $dayFull = $type->daily_limit !== null && ($dailyCounts[$date] ?? 0) >= $type->daily_limit;
+            // A full day closes a group type only for new sessions: a session that is open keeps taking guests.
+            if ($dayFull && ! $type->isGroup()) {
                 continue;
             }
 
@@ -92,12 +102,33 @@ class SlotFinder
                         break;
                     }
 
-                    if ($start >= $earliest && ! $this->overlaps(
-                        $start->subMinutes($type->buffer_before_minutes),
-                        $end->addMinutes($type->buffer_after_minutes),
-                        $busy,
-                    )) {
-                        $slots[$start->getTimestamp()] = ['start' => $start, 'end' => $end];
+                    if ($start < $earliest) {
+                        continue;
+                    }
+
+                    $slotStart = $start->subMinutes($type->buffer_before_minutes);
+                    $slotEnd = $end->addMinutes($type->buffer_after_minutes);
+                    $timestamp = $start->getTimestamp();
+
+                    if ($type->isGroup()) {
+                        $group = $groups[$timestamp] ?? null;
+                        if ($dayFull && $group === null) {
+                            continue;
+                        }
+
+                        $capacity = $group !== null ? ($sessions->get($timestamp)->capacity ?? (int) $type->capacity) : (int) $type->capacity;
+                        $left = $capacity - ($group['seats'] ?? 0);
+                        // The guests of this very session do not block it; every other session of the host does.
+                        $others = array_merge($busy, array_column(array_diff_key($groups, [$timestamp => true]), 'interval'));
+                        if ($left > 0 && ! $this->overlaps($slotStart, $slotEnd, $others)) {
+                            $slots[$timestamp] = ['start' => $start, 'end' => $end, 'seats_left' => $left, 'capacity' => $capacity];
+                        }
+
+                        continue;
+                    }
+
+                    if (! $this->overlaps($slotStart, $slotEnd, $busy)) {
+                        $slots[$timestamp] = ['start' => $start, 'end' => $end];
                     }
                 }
             }
@@ -132,13 +163,18 @@ class SlotFinder
         $from = $booking->scheduled_at->subMinutes($type->buffer_before_minutes);
         $to = $booking->scheduled_at->addMinutes(($booking->duration_minutes ?? $type->duration_minutes) + $type->buffer_after_minutes);
         $host = ($booking->host_id === null ? null : Host::query()->find($booking->host_id)) ?? Host::default();
-        [$busy] = $this->bookingAvailability($host, $type, $from, $to, $now, $booking);
+        [$busy, , $groups] = $this->bookingAvailability($host, $type, $from, $to, $now, $booking);
+        // The other guests of the booking's own session share its time; any other session of the host is in the way.
+        $busy = array_merge($busy, array_column(array_diff_key($groups, [$booking->scheduled_at->getTimestamp() => true]), 'interval'));
 
         return $this->overlaps($from, $to, array_merge($busy, $this->otherBusyTimes($host, $from, $to)));
     }
 
     /**
-     * @return array{list<array{CarbonImmutable, CarbonImmutable}>, array<string, int>}
+     * Busy spans, bookings per day (a group session counts once), and the group sessions by start timestamp
+     * (seats taken and the span they block).
+     *
+     * @return array{list<array{CarbonImmutable, CarbonImmutable}>, array<string, int>, array<int, array{seats: int, interval: array{CarbonImmutable, CarbonImmutable}}>}
      */
     private function bookingAvailability(Host $host, EventType $type, CarbonImmutable $from, CarbonImmutable $to, CarbonImmutable $now, ?Booking $ignore): array
     {
@@ -154,13 +190,7 @@ class SlotFinder
             // after-buffer, and ahead for the longest before-buffer.
             ->where('scheduled_at', '>=', UtcDateTime::format($from->subMinutes(self::MAX_DURATION_MINUTES + $maxAfter)))
             ->where('scheduled_at', '<', UtcDateTime::format($to->addMinutes($maxBefore)))
-            ->where(function (Builder $query) use ($now): void {
-                $query->whereIn('status', [Booking::STATUS_BOOKED, Booking::STATUS_RESCHEDULED, Booking::STATUS_REQUESTED])
-                    ->orWhere(function (Builder $query) use ($now): void {
-                        $query->where('status', Booking::STATUS_HELD)
-                            ->where('hold_expires_at', '>', UtcDateTime::format($now));
-                    });
-            });
+            ->occupying($now);
 
         if ($ignore !== null) {
             $bookings->whereKeyNot($ignore->getKey());
@@ -168,6 +198,7 @@ class SlotFinder
 
         $busy = [];
         $dailyCounts = [];
+        $groups = [];
 
         foreach ($bookings->cursor() as $booking) {
             $start = $booking->scheduled_at;
@@ -175,7 +206,12 @@ class SlotFinder
                 continue;
             }
 
-            if ($type->daily_limit !== null && $booking->event_type_id === $type->id && $start >= $from) {
+            $timestamp = $start->getTimestamp();
+            // The guests of one group session share its time: they are seats, not separate busy spans.
+            $inSession = $type->isGroup() && $booking->session_id !== null && $booking->event_type_id === $type->id;
+
+            // The limit counts appointments: a session is one, however many guests it has.
+            if ($type->daily_limit !== null && $booking->event_type_id === $type->id && $start >= $from && ! ($inSession && isset($groups[$timestamp]))) {
                 $date = $start->setTimezone($now->getTimezone())->toDateString();
                 $dailyCounts[$date] = ($dailyCounts[$date] ?? 0) + 1;
             }
@@ -189,12 +225,17 @@ class SlotFinder
                 $blockStart = $start->subMinutes($own->buffer_before_minutes ?? 0);
                 $blockEnd = $start->addMinutes($duration + ($own->buffer_after_minutes ?? 0));
                 if ($blockEnd > $from && $blockStart < $to) {
-                    $busy[] = [$blockStart, $blockEnd];
+                    if ($inSession) {
+                        $groups[$timestamp]['seats'] = ($groups[$timestamp]['seats'] ?? 0) + 1;
+                        $groups[$timestamp]['interval'] = [$blockStart, $blockEnd];
+                    } else {
+                        $busy[] = [$blockStart, $blockEnd];
+                    }
                 }
             }
         }
 
-        return [$busy, $dailyCounts];
+        return [$busy, $dailyCounts, $groups];
     }
 
     /** @return list<array{CarbonImmutable, CarbonImmutable}> */

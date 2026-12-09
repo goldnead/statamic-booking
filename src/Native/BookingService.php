@@ -16,6 +16,7 @@ use Goldnead\StatamicBooking\Integrations\Payments\PaymentsBridge;
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Models\Feed;
+use Goldnead\StatamicBooking\Models\GroupSession;
 use Goldnead\StatamicBooking\Models\Host;
 use Goldnead\StatamicBooking\Models\Schedule;
 use Goldnead\StatamicBooking\Models\SingleLink;
@@ -579,9 +580,16 @@ class BookingService
      */
     private function reserve(EventType $type, CarbonImmutable $start, array $guest, ?CarbonImmutable $now, bool $hold = false, ?string $language = null): array
     {
+        if ($type->isGroup() && $type->coaching_session_type_id !== null) {
+            // A coaching credit is for one-to-one sessions. The event type form refuses the pair, so this is a stored mismatch.
+            throw new LogicException('a group event type cannot be bound to coaching');
+        }
+
         if (! $this->slots->isFree($type, $start, $now)) {
             throw new SlotTakenException;
         }
+
+        $session = $type->isGroup() ? $this->claimSeat($type, $start, $now ?? CarbonImmutable::now()) : null;
 
         $token = Str::random(40);
         if ($hold) {
@@ -600,6 +608,7 @@ class BookingService
             'external_id' => (string) Str::uuid(),
             'event_type_id' => $type->id,
             'host_id' => $type->host_id ?? Host::default()->id,
+            'session_id' => $session?->id,
             'scheduled_at' => $start->utc(),
             'duration_minutes' => $type->duration_minutes,
             'type_snapshot' => TypeSnapshot::capture($type, Language::forNew($type, $language)),
@@ -610,6 +619,74 @@ class BookingService
         ]);
 
         return ['booking' => $booking, 'token' => $token];
+    }
+
+    /**
+     * The session of a group appointment, opened by its first guest, with one more seat taken from it. Runs under the
+     * global booking lock, and the session row is locked on top, so the count below is the real one: two guests
+     * cannot take the last seat. The unique index lets only one of two parallel first guests create the session.
+     */
+    private function claimSeat(EventType $type, CarbonImmutable $start, CarbonImmutable $now): GroupSession
+    {
+        $hostId = $type->resolveHost()->id;
+        $capacity = max(0, (int) $type->capacity);
+
+        $session = GroupSession::query()->createOrFirst(
+            ['event_type_id' => $type->id, 'host_id' => $hostId, 'starts_at' => UtcDateTime::format($start->utc())],
+            ['capacity' => $capacity, 'status' => GroupSession::STATUS_OPEN],
+        );
+
+        $query = GroupSession::query()->whereKey($session->id);
+        if (DB::connection()->getDriverName() === 'sqlite') {
+            $query->toBase()->update(['id' => DB::raw('id')]);
+        }
+        $session = $query->lockForUpdate()->firstOrFail();
+
+        $taken = $session->seatsTaken($now);
+        if ($taken === 0 && ($session->capacity !== $capacity || $session->status !== GroupSession::STATUS_OPEN)) {
+            // Nobody sits in it (its guests cancelled, or the host cancelled it): it opens afresh with the type as it is today.
+            $session->update(['capacity' => $capacity, 'status' => GroupSession::STATUS_OPEN]);
+        }
+
+        if ($session->status !== GroupSession::STATUS_OPEN || $taken >= $session->capacity) {
+            throw new SlotTakenException;
+        }
+
+        return $session;
+    }
+
+    /**
+     * The host cancels a whole group appointment: every guest is cancelled and told, the session closes.
+     * A paid guest is marked for a refund like on any host cancellation.
+     */
+    public function cancelSession(GroupSession $session): void
+    {
+        Schedule::ensureLockRow();
+
+        DB::transaction(function () use ($session): void {
+            Schedule::lockCurrent();
+            $query = GroupSession::query()->whereKey($session->id);
+            if (DB::connection()->getDriverName() === 'sqlite') {
+                $query->toBase()->update(['id' => DB::raw('id')]);
+            }
+            $locked = $query->lockForUpdate()->firstOrFail();
+            $locked->update(['status' => GroupSession::STATUS_CANCELLED]);
+
+            $now = CarbonImmutable::now();
+            foreach ($locked->bookings()->occupying($now)->orderBy('id')->get() as $guest) {
+                $booking = $this->lockBooking($guest);
+                $type = $booking->eventType;
+                if ($type === null) {
+                    continue;
+                }
+
+                $this->markRefundDue($booking);
+                $this->close($booking, Booking::STATUS_CANCELLED, $now);
+                BookingCancelled::dispatch($booking, []);
+                $this->notifyCancellation($booking, $type, tellGuestAboutRefund: true);
+                ExternalCalendars::booking($booking);
+            }
+        });
     }
 
     private function markRefundDue(Booking $booking): void

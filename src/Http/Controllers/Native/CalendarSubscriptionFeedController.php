@@ -12,7 +12,8 @@ final class CalendarSubscriptionFeedController
     {
         $schedule = $token === '' ? null : $this->scheduleFor($token);
 
-        if ($schedule === null) {
+        // A schedule without a host would list every host's appointments: that is no subscription address.
+        if ($schedule === null || $schedule->host === null) {
             return response('', 404);
         }
 

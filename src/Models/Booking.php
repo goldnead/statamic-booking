@@ -3,6 +3,7 @@
 namespace Goldnead\StatamicBooking\Models;
 
 use Carbon\CarbonImmutable;
+use Carbon\CarbonInterface;
 use Goldnead\StatamicBooking\Casts\UtcDateTime;
 use Goldnead\StatamicBooking\Models\Concerns\BelongsToHost;
 use Goldnead\StatamicBooking\Native\TypeSnapshot;
@@ -28,6 +29,7 @@ use Illuminate\Support\Carbon;
  * @property-read EventType|null $eventType
  * @property int|null $event_type_id
  * @property int|null $host_id
+ * @property int|null $session_id Set for a guest of a group appointment, null for a single appointment.
  * @property string|null $timezone
  * @property int|null $duration_minutes
  * @property string|null $name
@@ -131,6 +133,29 @@ class Booking extends Model
             ->whereNotIn('status', [self::STATUS_REQUESTED, self::STATUS_HELD, self::STATUS_EXPIRED])
             ->where('scheduled_at', '>=', UtcDateTime::format(now()))
             ->orderBy('scheduled_at');
+    }
+
+    /**
+     * What takes the host's time (and a seat in a group): confirmed and requested bookings, and held ones until the hold runs out.
+     *
+     * @param  Builder<self>  $query
+     * @return Builder<self>
+     */
+    public function scopeOccupying(Builder $query, CarbonInterface $now): Builder
+    {
+        return $query->where(function (Builder $query) use ($now): void {
+            $query->whereIn('status', [self::STATUS_BOOKED, self::STATUS_RESCHEDULED, self::STATUS_REQUESTED])
+                ->orWhere(function (Builder $query) use ($now): void {
+                    $query->where('status', self::STATUS_HELD)
+                        ->where('hold_expires_at', '>', UtcDateTime::format($now));
+                });
+        });
+    }
+
+    /** @return BelongsTo<GroupSession, $this> */
+    public function session(): BelongsTo
+    {
+        return $this->belongsTo(GroupSession::class, 'session_id');
     }
 
     /**

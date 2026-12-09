@@ -207,6 +207,24 @@ class GroupSessionTest extends TestCase
         $this->assertSame(2, $this->slots()[1]['seats_left']);
     }
 
+    #[Test]
+    public function the_slots_endpoint_tells_the_guest_how_many_seats_are_left(): void
+    {
+        $this->book('a@example.com');
+        $single = EventType::create(['handle' => 'einzel', 'title' => 'Einzel', 'duration_minutes' => 60]);
+
+        $response = $this->getJson('/!/statamic-booking/native/chorprobe/slots?from=2026-12-08&to=2026-12-08')->assertOk();
+        $this->assertSame(
+            [['start' => '2026-12-08T09:00:00Z', 'seats_left' => 3, 'capacity' => 3], ['start' => '2026-12-08T10:00:00Z', 'seats_left' => 2, 'capacity' => 3]],
+            array_slice($response->json('slots'), 0, 2),
+        );
+
+        // A single appointment keeps its shape: no seat keys.
+        $this->getJson('/!/statamic-booking/native/einzel/slots?from=2026-12-08&to=2026-12-08')->assertOk()
+            ->assertJsonMissingPath('slots.0.seats_left');
+        $this->assertNotNull($single);
+    }
+
     /** @return array{booking: Booking, token: string, checkout_url: string|null} */
     private function book(string $email, string $time = '2026-12-08T10:00:00Z'): array
     {

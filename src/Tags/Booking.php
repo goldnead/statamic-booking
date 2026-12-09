@@ -6,7 +6,6 @@ use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Availability\SlotFinder;
 use Goldnead\StatamicBooking\Http\Controllers\Native\PickerAssetController;
 use Goldnead\StatamicBooking\Models\EventType;
-use Goldnead\StatamicBooking\Models\Host;
 use Goldnead\StatamicBooking\Native\Feeds\FeedHealth;
 use Goldnead\StatamicBooking\Native\Picker;
 use Goldnead\StatamicBooking\Support\Language;
@@ -37,7 +36,7 @@ class Booking extends Tags
         $locale = $this->locale($event);
         $language = strtolower(explode('-', $locale)[0]);
         $selection = app(Picker::class)->selection($event, $this->requestedDuration($event));
-        $timezone = Host::siteTimezone();
+        $timezone = $event->hostTimezone();
         $today = CarbonImmutable::today($timezone);
         $limit = $today->addDays($event->max_days_ahead);
         $currentMonth = $today->format('Y-m');

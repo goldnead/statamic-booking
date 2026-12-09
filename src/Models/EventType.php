@@ -10,6 +10,8 @@ use Illuminate\Validation\ValidationException;
 /**
  * @property int $id
  * @property int|null $host_id
+ * @property string $kind
+ * @property int|null $capacity
  * @property int $duration_minutes
  * @property int $buffer_before_minutes
  * @property int $buffer_after_minutes
@@ -40,6 +42,15 @@ class EventType extends Model
 {
     use BelongsToHost;
 
+    /** One host, one guest per appointment. */
+    public const KIND_SINGLE = 'single';
+
+    /** One host, several guests share an appointment (a session), one seat per booking. */
+    public const KIND_GROUP = 'group';
+
+    /** Several hosts, one guest: only times when all of them are free. */
+    public const KIND_COLLECTIVE = 'collective';
+
     public const COACHING_TRACK = 'track';
 
     public const COACHING_CREDIT = 'credit';
@@ -47,6 +58,7 @@ class EventType extends Model
     protected $guarded = [];
 
     protected $attributes = [
+        'kind' => self::KIND_SINGLE,
         'buffer_before_minutes' => 0,
         'buffer_after_minutes' => 0,
         'min_notice_minutes' => 0,
@@ -69,12 +81,29 @@ class EventType extends Model
             'questions' => 'array',
             'durations' => 'array',
             'duration_minutes' => 'integer',
+            'capacity' => 'integer',
             'price_cents' => 'integer',
             'coaching_session_type_id' => 'integer',
             'reminder_minutes_before' => 'integer',
             'active' => 'boolean',
             'requires_confirmation' => 'boolean',
         ];
+    }
+
+    /** The timezone the host's hours are in, which is the zone the guest page shows days in. */
+    public function hostTimezone(): string
+    {
+        return Schedule::forHost($this->resolveHost())->timezone;
+    }
+
+    public function isGroup(): bool
+    {
+        return $this->kind === self::KIND_GROUP;
+    }
+
+    public function isCollective(): bool
+    {
+        return $this->kind === self::KIND_COLLECTIVE;
     }
 
     /** Who takes this appointment: the host the type names, else the site's default host. */

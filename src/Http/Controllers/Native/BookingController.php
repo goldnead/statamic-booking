@@ -43,7 +43,7 @@ class BookingController
             'from' => ['required', 'date_format:Y-m-d'],
             'to' => ['required', 'date_format:Y-m-d', 'after_or_equal:from'],
         ]);
-        $timezone = Host::siteTimezone();
+        $timezone = $event->hostTimezone();
         $from = CarbonImmutable::parse($dates['from'], $timezone);
         $to = CarbonImmutable::parse($dates['to'], $timezone);
 
@@ -52,7 +52,9 @@ class BookingController
         }
 
         $slots = array_map(
-            fn (array $slot) => ['start' => $slot['start']->toIso8601ZuluString()],
+            // A group appointment also says how many seats are left.
+            fn (array $slot) => ['start' => $slot['start']->toIso8601ZuluString()]
+                + (isset($slot['seats_left']) ? ['seats_left' => $slot['seats_left'], 'capacity' => $slot['capacity']] : []),
             $this->slots->slots($event, $from, $to),
         );
 
@@ -73,7 +75,7 @@ class BookingController
         $request->headers->set('Accept', 'application/json');
         $event = $this->activeType($type)->forDuration($request->query('duration'));
         $month = $request->validate(['month' => ['required', 'date_format:Y-m']])['month'];
-        $timezone = Host::siteTimezone();
+        $timezone = $event->hostTimezone();
         $first = CarbonImmutable::parse($month.'-01', $timezone);
         $days = [];
 
@@ -247,7 +249,7 @@ class BookingController
         $slots = [];
 
         if ($showSlots) {
-            $today = CarbonImmutable::now(Host::siteTimezone())->startOfDay();
+            $today = CarbonImmutable::now($type->hostTimezone())->startOfDay();
             $slots = array_filter(
                 $this->slots->slots($type, $today, $today->addDays(13), ignore: $booking),
                 fn (array $slot) => ! $slot['start']->equalTo($booking->scheduled_at),

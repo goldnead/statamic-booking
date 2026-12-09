@@ -3,6 +3,7 @@
 namespace Goldnead\StatamicBooking\Models\Concerns;
 
 use Goldnead\StatamicBooking\Models\Host;
+use Goldnead\StatamicBooking\Models\Schedule;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
@@ -24,6 +25,12 @@ trait BelongsToHost
                 $model->setAttribute('host_id', Host::default()->id);
             }
         });
+    }
+
+    /** The timezone of the host this row belongs to (the default host's for a row without one). */
+    public function hostTimezone(): string
+    {
+        return Schedule::forHost($this->host ?? Host::default())->timezone;
     }
 
     /** @return BelongsTo<Host, $this> */

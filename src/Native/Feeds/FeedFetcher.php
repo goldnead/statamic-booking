@@ -111,7 +111,7 @@ class FeedFetcher
 
             $error = 'Invalid or unsupported iCalendar data.';
             $now = CarbonImmutable::now();
-            [$busy, $read, $dropped] = (new IcsBusy)->parse($body, $now->subDay(), $now->addDays(400));
+            [$busy, $read, $dropped] = (new IcsBusy)->parse($body, $now->subDay(), $now->addDays(400), [], $feed->hostTimezone());
 
             if ($dropped > 0) {
                 // Counts only: the events themselves are private.

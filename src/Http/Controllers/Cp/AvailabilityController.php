@@ -69,7 +69,7 @@ class AvailabilityController extends CpController
 
         $feedUrl = route('statamic-booking.feed', $schedule->ensureFeedToken());
 
-        return PublishForm::make($this->blueprint($feedUrl))->asConfig()->title($title)->submittingTo(cp_route('booking.availability'))
+        return PublishForm::make($this->blueprint($feedUrl, $host))->asConfig()->title($title)->submittingTo(cp_route('booking.availability', ['host' => $host->id]))
             ->values(['timezone' => $schedule->timezone] + compact('weekly', 'overrides', 'blocks'));
     }
 
@@ -180,7 +180,7 @@ class AvailabilityController extends CpController
         return [$row['from'], $row['to']];
     }
 
-    private function blueprint(?string $feedUrl = null): Blueprint
+    private function blueprint(?string $feedUrl = null, ?Host $host = null): Blueprint
     {
         $zones = DateTimeZone::listIdentifiers(DateTimeZone::ALL);
         $grid = ['mode' => 'table', 'width' => 100, 'full_width_setting' => true];
@@ -214,7 +214,7 @@ class AvailabilityController extends CpController
         ] + ($feedUrl === null ? [] : ['subscription_calendar' => [
             SetupBlueprint::field('subscription_url', 'calendar_subscription', [
                 'url' => $feedUrl,
-                'regenerate_url' => cp_route('booking.feed.regenerate'),
+                'regenerate_url' => cp_route('booking.feed.regenerate', $host === null ? [] : ['host' => $host->id]),
             ]),
         ]]));
     }
