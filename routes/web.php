@@ -5,6 +5,7 @@ use Goldnead\StatamicBooking\Http\Controllers\Native\BookingPageController;
 use Goldnead\StatamicBooking\Http\Controllers\Native\CalendarSubscriptionFeedController;
 use Goldnead\StatamicBooking\Http\Controllers\Native\PickerAssetController;
 use Goldnead\StatamicBooking\Http\Controllers\WebhookController;
+use Goldnead\StatamicBooking\Http\Middleware\GuestLanguage;
 use Illuminate\Session\Middleware\StartSession;
 use Illuminate\Support\Facades\Route;
 use Illuminate\View\Middleware\ShareErrorsFromSession;
@@ -43,7 +44,7 @@ Route::post('/!/statamic-booking/{endpoint}', WebhookController::class)
 
 Route::prefix('/!/statamic-booking/native')
     ->name('statamic-booking.native.')
-    ->middleware('throttle:statamic-booking')
+    ->middleware(['throttle:statamic-booking', GuestLanguage::class])
     ->controller(BookingController::class)
     ->group(function (): void {
         Route::get('{type}/slots', 'slots')->name('slots');
@@ -62,7 +63,7 @@ Route::prefix('/!/statamic-booking/native')
 Route::prefix('/!/statamic-booking/native/embed')
     ->name('statamic-booking.native.')
     ->controller(BookingPageController::class)
-    ->middleware('throttle:statamic-booking')
+    ->middleware(['throttle:statamic-booking', GuestLanguage::class])
     ->withoutMiddleware([
         StartSession::class,
         ShareErrorsFromSession::class,

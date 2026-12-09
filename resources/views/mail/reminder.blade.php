@@ -1,7 +1,7 @@
 <x-mail::message>
 {{ __('statamic-booking::native.reminder_subject', ['title' => $title]) }}
 
-{{ $appointment }} ({{ $timezone }})
+{{ $appointmentText }} ({{ $timezone }})
 
 @if ($locationLabel)
 {{ __('statamic-booking::native.reminder_location', ['location' => $locationLabel]) }}

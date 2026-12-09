@@ -4,6 +4,7 @@ namespace Goldnead\StatamicBooking\Native\Conference;
 
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Native\Calendars\ExternalCalendars;
+use Goldnead\StatamicBooking\Support\Language;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -165,7 +166,7 @@ class ZoomMeetingSync
     public static function body(Booking $booking): array
     {
         $type = $booking->snapshot();
-        $title = $type !== null ? $type->title : __('statamic-booking::native.google_event_fallback');
+        $title = $type !== null ? $type->title : __('statamic-booking::native.google_event_fallback', [], Language::forBooking($booking));
         $name = trim((string) preg_replace('/[\p{Cc}\s]+/u', ' ', (string) $booking->name));
         $start = $booking->scheduled_at?->utc();
 

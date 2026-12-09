@@ -117,6 +117,8 @@ return [
     'calendar_one_time' => ':count freie Zeit',
     'calendar_many_times' => ':count freie Zeiten',
     'calendar_choose_day' => 'Wähle einen Tag mit freien Zeiten.',
+    'mail_date' => 'dddd, D. MMMM YYYY, HH:mm',
+    'picker_trap' => 'Website',
     'meeting_link_subject' => 'Dein Meeting-Link: :title',
     'meeting_link_intro' => 'Der Link für deinen Termin „:title“ ist da. Dein Kalendereintrag ist damit aktualisiert.',
     'manage_join' => 'Zum Videomeeting',

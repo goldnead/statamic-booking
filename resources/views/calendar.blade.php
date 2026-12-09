@@ -94,7 +94,7 @@
             <p id="{{ $id }}-duration-error" data-field-error="duration" role="alert" @if (!$formErrors->has('duration')) hidden @endif>{{ $formErrors->first('duration') }}</p>
         @endif
         <label class="booking-calendar__trap" aria-hidden="true">
-            Website <input type="text" name="website" tabindex="-1" autocomplete="off">
+            {{ $t('trap') }} <input type="text" name="website" tabindex="-1" autocomplete="off">
         </label>
         @if ($event->price_cents !== null && count($event->durations ?? []) <= 1)
             <p>{{ \Illuminate\Support\Number::currency($event->price_cents / 100, $event->getAttribute('currency'), $locale) }}</p>

@@ -55,9 +55,9 @@ final class TypeSnapshot
         return $result;
     }
 
-    public static function answerText(string|int|float|bool $value): string
+    public static function answerText(string|int|float|bool $value, ?string $language = null): string
     {
-        return is_bool($value) ? __('statamic-booking::native.answer_'.($value ? 'yes' : 'no')) : (string) $value;
+        return is_bool($value) ? __('statamic-booking::native.answer_'.($value ? 'yes' : 'no'), [], $language) : (string) $value;
     }
 
     /** @return array<string, mixed> */

@@ -9,6 +9,7 @@ use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Models\Schedule;
 use Goldnead\StatamicBooking\Native\Feeds\FeedHealth;
 use Goldnead\StatamicBooking\Native\Picker;
+use Goldnead\StatamicBooking\Support\Language;
 use Illuminate\Support\Facades\Log;
 use Statamic\Facades\Site;
 use Statamic\Tags\Tags;
@@ -33,7 +34,7 @@ class Booking extends Tags
             return '';
         }
 
-        $locale = str_replace('_', '-', (string) $this->params->get('locale', Site::current()->locale()));
+        $locale = $this->locale($event);
         $language = strtolower(explode('-', $locale)[0]);
         $selection = app(Picker::class)->selection($event, $this->requestedDuration($event));
         $timezone = Schedule::current()->timezone;
@@ -95,10 +96,21 @@ class Booking extends Tags
 
         return view('statamic-booking::picker', app(Picker::class)->data(
             $event,
-            (string) $this->params->get('locale', Site::current()->locale()),
+            $this->locale($event),
             (int) $this->params->get('days', 14),
             duration: $this->requestedDuration($event),
         ) + ['class' => (string) $this->params->get('class', '')])->render();
+    }
+
+    /**
+     * The language of the form: the `locale` parameter of the tag wins, then the language of the event type,
+     * then the locale of the current site. The form posts it back, so the booking keeps it.
+     */
+    private function locale(EventType $event): string
+    {
+        $locale = $this->params->get('locale') ?? Language::normalize($event->language) ?? Site::current()->locale();
+
+        return str_replace('_', '-', (string) $locale);
     }
 
     private function requestedDuration(EventType $event): mixed

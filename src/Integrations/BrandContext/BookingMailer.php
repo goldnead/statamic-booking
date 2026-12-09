@@ -5,6 +5,7 @@ namespace Goldnead\StatamicBooking\Integrations\BrandContext;
 use Goldnead\BrandContext\Contracts\SenderIdentityResolver;
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Native\Mail\BookingMail;
+use Goldnead\StatamicBooking\Support\Language;
 use Illuminate\Mail\Mailable;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
@@ -24,7 +25,7 @@ class BookingMailer
         return $this->send(is_int($brandId) ? $brandId : null, $recipient, $mail, [
             'brand_id' => $brandId,
             'booking_external_id' => $booking->external_id,
-        ], $booking->snapshotLanguage());
+        ], Language::normalize($booking->snapshotLanguage()) ?? Language::normalize($booking->eventType?->language));
     }
 
     /** A mail to the host that belongs to no booking, sent from the default brand's sender. Same return value as `queue`. */
@@ -51,7 +52,9 @@ class BookingMailer
         }
 
         $pending = $identity->mailer === null ? Mail::to($recipient) : Mail::mailer($identity->mailer)->to($recipient);
-        $pending->locale($identity->locale ?? $language ?? app()->getLocale())->queue($mail);
+        // The language of the booking comes first: a guest who booked in English gets every later mail in English,
+        // whichever brand sends it and whoever (host in the control panel, a queue worker) triggers it.
+        $pending->locale($language ?? $identity->locale ?? app()->getLocale())->queue($mail);
 
         return true;
     }

@@ -15,14 +15,15 @@
     }
   }
 
-  function createFrame({ type, host = addonOrigin, height = defaultHeight, accent, text, bg }, lazy) {
+  function createFrame({ type, host = addonOrigin, height = defaultHeight, accent, text, bg, lang }, lazy) {
     if (typeof type !== 'string' || !type.trim()) throw new TypeError('An event type is required.');
     const url = new URL(host, addonOrigin);
     if (!['http:', 'https:'].includes(url.protocol)) throw new TypeError('Use an HTTP(S) booking origin.');
     const frame = document.createElement('iframe');
     const source = new URL(`/!/statamic-booking/native/embed/${encodeURIComponent(type)}`, url.origin);
     if (location.origin !== 'null') source.searchParams.set('parent', location.origin);
-    for (const [name, value] of Object.entries({ accent, text, bg })) {
+    // Without `lang` the page speaks the language of the event type; the server accepts only languages it ships.
+    for (const [name, value] of Object.entries({ accent, text, bg, lang })) {
       if (value) source.searchParams.set(name, value);
     }
     frame.src = source.href;
@@ -126,7 +127,7 @@
 
   function mount() {
     const options = ({ dataset }) => ({
-      host: dataset.host, accent: dataset.accent, text: dataset.text, bg: dataset.bg,
+      host: dataset.host, accent: dataset.accent, text: dataset.text, bg: dataset.bg, lang: dataset.lang,
       height: Number(dataset.height), closeOnBooked: dataset.closeOnBooked === 'true'
     });
     for (const target of document.querySelectorAll('[data-statamic-booking]')) {

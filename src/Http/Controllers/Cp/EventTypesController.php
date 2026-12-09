@@ -4,6 +4,7 @@ namespace Goldnead\StatamicBooking\Http\Controllers\Cp;
 
 use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Native\Conference\Conference;
+use Goldnead\StatamicBooking\Support\Language;
 use Goldnead\StatamicBooking\Support\Setup;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
@@ -101,6 +102,7 @@ class EventTypesController extends SetupListingController
             )->validate();
         }
 
+        $values['language'] = ($values['language'] ?? null) ?: null;
         $values['conference_provider'] = ($values['conference_provider'] ?? null) ?: Conference::NONE;
         if ($values['conference_provider'] === Conference::LINK && ! (($values['location_type'] ?? null) === 'link' && filled($values['location_value'] ?? null))) {
             throw ValidationException::withMessages(['conference_provider' => __('statamic-booking::cp.conference_link_needs_value')]);
@@ -155,7 +157,7 @@ class EventTypesController extends SetupListingController
 
     private function setup(): ?Response
     {
-        return Setup::guardColumns(__('statamic-booking::cp.event-types'), $this->model()->getTable(), 'durations', 'redirect_url', 'conference_provider');
+        return Setup::guardColumns(__('statamic-booking::cp.event-types'), $this->model()->getTable(), 'durations', 'redirect_url', 'conference_provider', 'language');
     }
 
     /** What the providers need, with a warning for each one that is not ready (the form saves anyway: bookings then run without a link). */
@@ -205,6 +207,12 @@ class EventTypesController extends SetupListingController
                 'default' => Conference::NONE,
                 'instructions' => $this->conferenceInstructions(),
                 'validate' => ['nullable', (string) Rule::in(Conference::providers())],
+            ]),
+            SetupBlueprint::field('language', 'select', [
+                'options' => Language::names(),
+                'clearable' => true,
+                'instructions' => __('statamic-booking::cp.language_instructions'),
+                'validate' => ['nullable', (string) Rule::in(Language::available())],
             ]),
             SetupBlueprint::field('redirect_url', 'text', [
                 'instructions' => __('statamic-booking::cp.redirect_url_instructions'),
