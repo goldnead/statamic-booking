@@ -323,7 +323,7 @@ class BookingController
     {
         $value = $request->validate([
             'start' => ['bail', 'required', 'string', 'regex:/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,6})?(?:Z|\+00:00)$/D', 'date'],
-        ])['start'];
+        ], ['start.required' => __('statamic-booking::native.validation_start')])['start'];
 
         return CarbonImmutable::parse($value)->utc();
     }

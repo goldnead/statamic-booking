@@ -120,6 +120,7 @@ return [
     'calendar_many_times' => ':count available times',
     'calendar_choose_day' => 'Choose a day with available times.',
     'picker_timezone_change' => 'change',
+    'validation_start' => 'Please choose a time.',
     'validation_accepted' => 'Please tick the box to continue.',
     'calendar_step_day' => 'Choose a day',
     'calendar_step_time' => 'Choose a time',
