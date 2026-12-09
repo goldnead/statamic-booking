@@ -329,6 +329,8 @@ class CalDavCalendarTest extends TestCase
             array_map(fn (Request $request) => $request->url(), $propfinds),
         );
         $this->assertSame('0', $propfinds[0]->header('Depth')[0]);
+        // A new account must not take over the bookings from before it on its own: the host confirms that.
+        $this->assertNotNull(CalDavConnection::query()->firstOrFail()->catch_up_since);
         $this->assertSame('1', $propfinds[2]->header('Depth')[0]);
         $this->assertStringContainsString('current-user-principal', $propfinds[0]->body());
         $this->assertStringContainsString('supported-calendar-component-set', $propfinds[2]->body());

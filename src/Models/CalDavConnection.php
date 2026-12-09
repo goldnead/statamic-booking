@@ -30,6 +30,7 @@ use Illuminate\Support\Facades\Schema;
  * @property string|null $write_error
  * @property CarbonImmutable|null $write_failed_at
  * @property CarbonImmutable|null $connected_at
+ * @property CarbonImmutable|null $catch_up_since Set when the account is connected: the catch-up skips bookings made before until the host confirms.
  * @property CarbonImmutable|null $updated_at
  */
 class CalDavConnection extends Model
@@ -91,6 +92,7 @@ class CalDavConnection extends Model
             'password' => 'encrypted',
             'write_failed_at' => UtcDateTime::class,
             'connected_at' => UtcDateTime::class,
+            'catch_up_since' => UtcDateTime::class,
         ];
     }
 }

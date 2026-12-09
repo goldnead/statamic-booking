@@ -83,6 +83,7 @@ class CalDavSyncCommand extends Command
             fn (CalendarSubject $subject, ?CalDavEvent $mapping) => $events->isCurrent($subject, $mapping, $target),
             fn (string $key) => SyncCalDavEvent::dispatch($key),
             $limit,
+            CalendarCatchUp::since($target->account->catch_up_since),
         );
     }
 }

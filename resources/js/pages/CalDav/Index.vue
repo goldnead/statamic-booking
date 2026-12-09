@@ -20,6 +20,7 @@ const props = defineProps({
     presets: { type: Array, default: () => [] },
     accounts: { type: Array, default: () => [] },
     eventCount: { type: Number, default: 0 },
+    waiting: { type: Number, default: 0 },
     urls: { type: Object, required: true },
 });
 
@@ -133,6 +134,10 @@ function submit() {
             <template v-else>{{ __('statamic-booking::cp.calendar_target_unset') }}</template>
         </Description>
 
+        <Alert v-if="waiting > 0" class="mb-6" variant="info" :live="false">
+            {{ __('statamic-booking::cp.calendar_waiting', { count: waiting }) }}
+            <Button class="ms-2" size="sm" :text="__('statamic-booking::cp.calendar_waiting_write')" @click="resync" />
+        </Alert>
         <Alert v-if="needsReauth" class="mb-6" variant="error" :live="false">
             {{ t('reauth_hint') }}
         </Alert>

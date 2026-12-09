@@ -83,6 +83,7 @@ class MicrosoftSyncCommand extends Command
             fn (CalendarSubject $subject, ?MicrosoftEvent $mapping) => $events->isCurrent($subject, $mapping, $target),
             fn (string $key) => SyncMicrosoftEvent::dispatch($key),
             $limit,
+            CalendarCatchUp::since($target->account->catch_up_since),
         );
     }
 }

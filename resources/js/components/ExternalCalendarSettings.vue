@@ -18,6 +18,7 @@ const props = defineProps({
     writeError: { type: String, default: null },
     writeFailedAt: { type: String, default: null },
     eventCount: { type: Number, default: 0 },
+    waiting: { type: Number, default: 0 },
     urls: { type: Object, required: true },
 });
 
@@ -98,6 +99,10 @@ function disconnect() {
 
         <Alert v-if="!configured" class="mb-6" variant="warning" :live="false">
             {{ __(copy('not_configured')) }}
+        </Alert>
+        <Alert v-if="waiting > 0" class="mb-6" variant="info" :live="false">
+            {{ __('statamic-booking::cp.calendar_waiting', { count: waiting }) }}
+            <Button class="ms-2" size="sm" :text="__('statamic-booking::cp.calendar_waiting_write')" @click="resync" />
         </Alert>
         <Alert v-if="needsReauth" class="mb-6" variant="error" :live="false">
             {{ __(copy('reauth_hint')) }}

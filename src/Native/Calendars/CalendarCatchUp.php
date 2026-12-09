@@ -5,8 +5,13 @@ namespace Goldnead\StatamicBooking\Native\Calendars;
 use Carbon\CarbonImmutable;
 use Closure;
 use Goldnead\StatamicBooking\Casts\UtcDateTime;
+use Goldnead\StatamicBooking\Contracts\CalendarWriter;
 use Goldnead\StatamicBooking\Models\Booking;
+use Goldnead\StatamicBooking\Models\CalDavCalendarEntry;
+use Goldnead\StatamicBooking\Models\GoogleCalendarEntry;
 use Goldnead\StatamicBooking\Models\Host;
+use Goldnead\StatamicBooking\Models\MicrosoftCalendarEntry;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
 
@@ -23,9 +28,10 @@ final class CalendarCatchUp
      * @param  Collection<array-key, TMapping>  $mappings  The provider's mappings, by key.
      * @param  Closure(CalendarSubject, TMapping|null): bool  $isCurrent  Whether the provider already shows the subject as it should.
      * @param  Closure(string): mixed  $dispatch  Queues the sync job of a key.
+     * @param  (Closure(Builder<Booking>): mixed)|null  $scope  Narrows the bookings looked at (a freshly connected account only gets what is booked after it).
      * @return int How many jobs were queued.
      */
-    public static function run(string $provider, Host $host, Collection $mappings, Closure $isCurrent, Closure $dispatch, int $limit): int
+    public static function run(string $provider, Host $host, Collection $mappings, Closure $isCurrent, Closure $dispatch, int $limit, ?Closure $scope = null): int
     {
         $queued = 0;
         $seen = [];
@@ -39,6 +45,10 @@ final class CalendarCatchUp
             // session of a group guest with its host, type and guests). Loaded together, not one query each.
             ->with(['host', 'hosts', 'eventType', 'session.host', 'session.eventType', 'session.bookings.eventType'])
             ->where('scheduled_at', '>=', UtcDateTime::format(CarbonImmutable::now()->subDay()));
+
+        if ($scope !== null) {
+            $scope($query);
+        }
 
         foreach ($query->lazyById() as $booking) {
             foreach (CalendarSubject::subjectsFor($booking) as $subject) {
@@ -90,5 +100,47 @@ final class CalendarCatchUp
         }
 
         return $queued;
+    }
+
+    /**
+     * The scope of the catch-up of an account that has just been connected: only what was booked after it. The bookings
+     * from before wait until the host asks for them ({@see self::waiting()}, the "write now" button).
+     *
+     * @return (Closure(Builder<Booking>): mixed)|null
+     */
+    public static function since(?CarbonImmutable $since): ?Closure
+    {
+        return $since === null ? null : fn (Builder $query) => $query->where('created_at', '>=', UtcDateTime::format($since));
+    }
+
+    /**
+     * How many events the catch-up holds back for freshly connected accounts: the ones booked before the account
+     * was connected and not in its calendar yet.
+     *
+     * @param  iterable<GoogleCalendarEntry|MicrosoftCalendarEntry|CalDavCalendarEntry>  $targets  The target calendar entries (one per host).
+     */
+    public static function waiting(CalendarWriter $writer, iterable $targets): int
+    {
+        $count = 0;
+        /** @var Collection<string, Model> $noMappings Nothing is mapped: what counts is whether the writer knows the key. */
+        $noMappings = collect();
+        foreach ($targets as $target) {
+            $since = $target->account->catch_up_since;
+            if ($since === null) {
+                continue;
+            }
+
+            self::run(
+                $writer->key(), CalendarSubject::hostOfAccount($target->account), $noMappings,
+                fn (CalendarSubject $subject) => $writer->hasMapping($subject->key),
+                function () use (&$count): void {
+                    $count++;
+                },
+                PHP_INT_MAX,
+                fn (Builder $query) => $query->where('created_at', '<', UtcDateTime::format($since)),
+            );
+        }
+
+        return $count;
     }
 }

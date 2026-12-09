@@ -705,6 +705,34 @@ class GoogleCalendarTest extends TestCase
         $this->assertNotNull($calendars['info@example.com']->fetched_at);
     }
 
+    public function test_a_newly_connected_calendar_only_gets_new_bookings_until_the_host_asks_for_the_old_ones(): void
+    {
+        $this->signIn('manage booking setup');
+        // Bookings that were made before there was a Google connection: they are not for the calendar to take on its own.
+        $this->book('2026-12-08T09:00:00Z');
+        $this->book('2026-12-08T10:00:00Z');
+        $this->travel(5)->minutes();
+
+        $this->connectViaCallback($this->allScopes(), 'info@example.com');
+        $this->fakeEvents();
+        $this->artisan('statamic:booking:google')->assertSuccessful();
+        $this->assertNull($this->sentTo('POST', '/events'), 'the first connection writes nothing into the real calendar');
+        $this->assertNotNull($this->account()->catch_up_since);
+
+        // A booking made after the connection is written like every booking.
+        $this->book('2026-12-08T11:00:00Z');
+        $this->assertNotNull($this->sentTo('POST', '/events'));
+        $this->assertSame(1, GoogleEvent::query()->count());
+
+        $this->get('/cp/booking/google')->assertOk()->assertInertia(fn ($page) => $page->where('waiting', 2));
+
+        // The host confirms: now the others follow.
+        $this->post(cp_route('booking.google.resync'))->assertRedirect();
+        $this->assertSame(3, GoogleEvent::query()->count());
+        $this->assertNull($this->account()->catch_up_since);
+        $this->get('/cp/booking/google')->assertInertia(fn ($page) => $page->where('waiting', 0));
+    }
+
     public function test_a_second_account_adds_its_calendars_and_the_first_one_stays_the_target(): void
     {
         $this->signIn('manage booking setup');

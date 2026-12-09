@@ -79,6 +79,7 @@ class GoogleSyncCommand extends Command
             fn (CalendarSubject $subject, ?GoogleEvent $mapping) => $events->isCurrent($subject, $mapping, $target),
             fn (string $key) => SyncGoogleEvent::dispatch($key),
             $limit,
+            CalendarCatchUp::since($target->account->catch_up_since),
         );
     }
 }

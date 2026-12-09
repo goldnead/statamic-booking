@@ -7,11 +7,13 @@ use Goldnead\StatamicBooking\Models\Host;
 use Goldnead\StatamicBooking\Models\MicrosoftCalendarEntry;
 use Goldnead\StatamicBooking\Models\MicrosoftConnection;
 use Goldnead\StatamicBooking\Models\MicrosoftEvent;
+use Goldnead\StatamicBooking\Native\Calendars\CalendarCatchUp;
 use Goldnead\StatamicBooking\Native\Calendars\TargetCalendar;
 use Goldnead\StatamicBooking\Native\Microsoft\MicrosoftClient;
 use Goldnead\StatamicBooking\Native\Microsoft\MicrosoftException;
 use Goldnead\StatamicBooking\Native\Microsoft\MicrosoftHealth;
 use Goldnead\StatamicBooking\Native\Microsoft\MicrosoftSync;
+use Goldnead\StatamicBooking\Native\Microsoft\MicrosoftWriter;
 use Goldnead\StatamicBooking\Support\Setup;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -93,6 +95,7 @@ class MicrosoftController extends CpController
                 })->values(),
             ])->values(),
             'eventCount' => $accounts->isEmpty() ? 0 : MicrosoftEvent::query()->count(),
+            'waiting' => CalendarCatchUp::waiting(app(MicrosoftWriter::class), MicrosoftCalendarEntry::targets()),
             'urls' => [
                 'connect' => cp_route('booking.microsoft.connect'),
                 'update' => cp_route('booking.microsoft.update'),
@@ -201,6 +204,11 @@ class MicrosoftController extends CpController
             'last_error' => null,
         ]);
 
+        if ($account->wasRecentlyCreated) {
+            // The bookings that exist now are not written into this calendar on their own (see `resync`).
+            $account->forceFill(['catch_up_since' => CarbonImmutable::now()])->save();
+        }
+
         Artisan::call('statamic:booking:microsoft');
 
         if (! $account->canRead()) {
@@ -229,6 +237,8 @@ class MicrosoftController extends CpController
         $this->authorize('manage booking setup');
         abort_if(MicrosoftConnection::accounts()->isEmpty(), 404);
 
+        // The host asked for it: this includes the bookings from before an account was connected.
+        MicrosoftConnection::query()->whereNotNull('catch_up_since')->update(['catch_up_since' => null]);
         Artisan::call('statamic:booking:microsoft');
 
         return $this->answer(back(), 'statamic-booking::cp.microsoft_resynced');

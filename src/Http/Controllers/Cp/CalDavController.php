@@ -11,6 +11,8 @@ use Goldnead\StatamicBooking\Native\CalDav\CalDavClient;
 use Goldnead\StatamicBooking\Native\CalDav\CalDavException;
 use Goldnead\StatamicBooking\Native\CalDav\CalDavHealth;
 use Goldnead\StatamicBooking\Native\CalDav\CalDavSync;
+use Goldnead\StatamicBooking\Native\CalDav\CalDavWriter;
+use Goldnead\StatamicBooking\Native\Calendars\CalendarCatchUp;
 use Goldnead\StatamicBooking\Native\Calendars\TargetCalendar;
 use Goldnead\StatamicBooking\Support\Setup;
 use Illuminate\Http\RedirectResponse;
@@ -84,6 +86,7 @@ class CalDavController extends CpController
                 })->values(),
             ])->values(),
             'eventCount' => $accounts->isEmpty() ? 0 : CalDavEvent::query()->count(),
+            'waiting' => CalendarCatchUp::waiting(app(CalDavWriter::class), CalDavCalendarEntry::targets()),
             'urls' => [
                 'store' => cp_route('booking.caldav.store'),
                 'update' => cp_route('booking.caldav.update'),
@@ -124,6 +127,10 @@ class CalDavController extends CpController
         $account = DB::transaction(function () use ($server, $values, $probe, $sync, $listed): CalDavConnection {
             $account = CalDavConnection::query()->where('server_url', $server)->where('username', $values['username'])->first()
                 ?? new CalDavConnection;
+            if (! $account->exists) {
+                // The bookings that exist now are not written into this calendar on their own (see `resync`).
+                $account->forceFill(['catch_up_since' => CarbonImmutable::now()]);
+            }
             $account->fill([
                 'label' => ($values['label'] ?? '') === '' ? null : $values['label'],
                 'server_url' => $server,
@@ -202,6 +209,8 @@ class CalDavController extends CpController
         $this->authorize('manage booking setup');
         abort_if(CalDavConnection::accounts()->isEmpty(), 404);
 
+        // The host asked for it: this includes the bookings from before an account was connected.
+        CalDavConnection::query()->whereNotNull('catch_up_since')->update(['catch_up_since' => null]);
         Artisan::call('statamic:booking:caldav');
 
         return $this->answer(back(), 'statamic-booking::cp.caldav_resynced');

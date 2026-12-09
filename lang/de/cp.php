@@ -279,6 +279,8 @@ return [
     'calendar_target_site' => 'Die Website hat einen Zielkalender für alle Anbieter. Aktuell ausgewählt',
     'calendar_target_unset' => 'Kein Zielkalender',
     'calendar_target_other_provider' => 'Zielkalender beim anderen Anbieter beibehalten',
+    'calendar_waiting' => 'Ein neu verbundener Kalender bekommt nur Buchungen ab jetzt. :count bestehende Buchungen sind noch nicht darin.',
+    'calendar_waiting_write' => 'Bestehende Buchungen jetzt eintragen',
     'microsoft' => 'Microsoft 365 / Outlook',
     'microsoft_summary' => 'Microsoft 365 / Outlook: Lesen :ok, :queued Ereignisse eingereiht',
     'microsoft_intro' => 'Verbinde private Microsoft-Konten oder Arbeits- und Schulkonten. Wähle die Kalender für die Belegt-Prüfung und einen Zielkalender für Buchungen.',

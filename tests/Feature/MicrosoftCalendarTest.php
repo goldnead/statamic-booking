@@ -200,6 +200,9 @@ class MicrosoftCalendarTest extends TestCase
         $this->assertSame('refresh-3', $accounts[0]->refresh_token);
         $this->assertArrayNotHasKey('access_token', $accounts[0]->toArray());
         $this->assertArrayNotHasKey('refresh_token', $accounts[0]->toArray());
+        // A new account must not take over the bookings from before it on its own: the host confirms that.
+        $this->assertNotNull($accounts[0]->catch_up_since);
+        $this->assertNotNull($accounts[1]->catch_up_since);
         $this->assertSame('authorization_code', $this->requests('POST', '/token')[0]['grant_type']);
         $this->assertSame(['primary', 'primary'], MicrosoftCalendarEntry::reading()->pluck('calendar_id')->all());
         $this->assertNull(MicrosoftCalendarEntry::selected());

@@ -7,11 +7,13 @@ use Goldnead\StatamicBooking\Models\GoogleCalendarEntry;
 use Goldnead\StatamicBooking\Models\GoogleConnection;
 use Goldnead\StatamicBooking\Models\GoogleEvent;
 use Goldnead\StatamicBooking\Models\Host;
+use Goldnead\StatamicBooking\Native\Calendars\CalendarCatchUp;
 use Goldnead\StatamicBooking\Native\Calendars\TargetCalendar;
 use Goldnead\StatamicBooking\Native\Google\GoogleClient;
 use Goldnead\StatamicBooking\Native\Google\GoogleException;
 use Goldnead\StatamicBooking\Native\Google\GoogleHealth;
 use Goldnead\StatamicBooking\Native\Google\GoogleSync;
+use Goldnead\StatamicBooking\Native\Google\GoogleWriter;
 use Goldnead\StatamicBooking\Support\Setup;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -93,6 +95,7 @@ class GoogleController extends CpController
             'writeError' => $target?->account->write_error,
             'writeFailedAt' => $target?->account->write_failed_at?->toIso8601String(),
             'eventCount' => $accounts->isEmpty() ? 0 : GoogleEvent::query()->count(),
+            'waiting' => CalendarCatchUp::waiting(app(GoogleWriter::class), GoogleCalendarEntry::targets()),
             'urls' => [
                 'connect' => cp_route('booking.google.connect'),
                 'update' => cp_route('booking.google.update'),
@@ -208,6 +211,8 @@ class GoogleController extends CpController
             'scope' => $tokens['scope'],
             'status' => GoogleConnection::STATUS_CONNECTED,
             'connected_at' => CarbonImmutable::now(),
+            // The bookings that exist now are not written into this calendar on their own (see `resync`).
+            'catch_up_since' => CarbonImmutable::now(),
         ])->save();
 
         $sync = app(GoogleSync::class);
@@ -252,6 +257,8 @@ class GoogleController extends CpController
         $this->authorize('manage booking setup');
         abort_if(GoogleConnection::accounts()->isEmpty(), 404);
 
+        // The host asked for it: this includes the bookings from before an account was connected.
+        GoogleConnection::query()->whereNotNull('catch_up_since')->update(['catch_up_since' => null]);
         Artisan::call('statamic:booking:google');
 
         return $this->answer(back(), 'statamic-booking::cp.google_resynced');
