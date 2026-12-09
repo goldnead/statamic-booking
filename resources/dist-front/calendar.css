@@ -28,6 +28,7 @@
 .booking-calendar__month { position: relative; }
 .booking-calendar__navigation { position: absolute; inset: 0 0 auto auto; display: flex; gap: .25rem; }
 .booking-calendar__times { display: flex; flex-wrap: wrap; gap: var(--booking-time-gap, .5rem); }
+[data-slot-list][aria-busy=true] { opacity: .4; pointer-events: none; }
 .booking-calendar__trap { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .booking-calendar--no-counts [data-day] small { display: none; }
 .booking-calendar__steps { display: flex; align-items: center; gap: .5em; margin: 0 0 calc(var(--_g) * 1.5); padding: 0; list-style: none; }

@@ -1,19 +1,4 @@
-import { checkForm, clearFieldErrors, dayParts, durationChoice, nextUrl, progress, seatNote, seatsOf, showFieldErrors, slotsUrl, timezones } from './booking-options.js';
-
-const iso = date => date.toISOString().slice(0, 10);
-const shift = (date, days) => new Date(+date + days * 86400000);
-const monthDate = (month, step = 0) => {
-	const date = new Date(month + '-01');
-	date.setUTCMonth(date.getUTCMonth() + step);
-	return date;
-};
-function dateIn(timeZone) {
-	const format = new Intl.DateTimeFormat('sv-SE', {
-		timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
-	});
-	return value => format.format(new Date(value));
-}
-const element = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
+import { checkForm, clearFieldErrors, dateIn, dayParts, durationChoice, element, iso, monthDate, nextUrl, pending, progress, seatNote, seatsOf, shift, showFieldErrors, slotsUrl, timezones } from './booking-options.js';
 
 for (const calendar of document.querySelectorAll('[data-booking-calendar]')) {
 	const data = calendar.dataset;
@@ -27,7 +12,7 @@ for (const calendar of document.querySelectorAll('[data-booking-calendar]')) {
 	const dateLabel = format({ dateStyle: 'full' });
 	const monthLabel = format({ month: 'long', year: 'numeric' });
 	let { month, selected } = data;
-	let unavailable, groups, busy, booked;
+	let unavailable, groups, busy, booked, latest = 0;
 	let seats = new Map();
 
 	function link(target, day) {
@@ -131,8 +116,13 @@ for (const calendar of document.querySelectorAll('[data-booking-calendar]')) {
 		zone.disabled = busy || booked;
 	}
 	async function load(target, day, focus, message = '', refresh = false) {
-		const [first, last] = bounds(target);
+		const [first, last] = bounds(target), run = ++latest;
 		controls(true);
+		if (day && target === month) { // the click counts at once: new day gold, old times parked until the data is there
+			selected = day;
+			selection();
+			pending(list, dateLabel(new Date(day)));
+		}
 		status.textContent = message || data.loading;
 		try {
 			const redraw = !groups || month !== target || message || refresh;
@@ -140,6 +130,7 @@ for (const calendar of document.querySelectorAll('[data-booking-calendar]')) {
 				const response = await fetch(slotsUrl(data.slots, form, iso(first), iso(last)), { cache: 'no-store' });
 				if (!response.ok) throw Error();
 				const { timezone, slots, unavailable: blocked } = await response.json();
+				if (run !== latest) return true; // an older answer: the newer click renders
 				const scheduleDay = dateIn(timezone);
 				groups = new Map();
 				seats = seatsOf(slots);
@@ -160,14 +151,16 @@ for (const calendar of document.querySelectorAll('[data-booking-calendar]')) {
 			steps();
 			rove(days().find(cell => cell.dataset.day === (focus || selected)) || days()[0], !!focus);
 			history.replaceState(history.state, '', link(month, selected));
-			// What the guest sees (date, times) is announced by the times list itself (aria-live); no count here.
 			status.textContent = message || (unavailable ? data.unavailable : '');
 			return true;
 		} catch {
 			status.textContent = data.error;
 			return false;
 		} finally {
-			controls(false);
+			if (run === latest) {
+				list.removeAttribute('aria-busy');
+				controls(false);
+			}
 		}
 	}
 
@@ -204,7 +197,7 @@ for (const calendar of document.querySelectorAll('[data-booking-calendar]')) {
 		}
 	});
 
-	form.noValidate = true; // server messages, not the browser's bubble
+	form.noValidate = true;
 	form.addEventListener('submit', async event => {
 		event.preventDefault();
 		if (submit.disabled) return;

@@ -241,6 +241,13 @@ class CalendarTagTest extends TestCase
         $this->assertStringContainsString("form.addEventListener('input', update)", $options);
         $this->assertStringContainsString("form.addEventListener('change', update)", $options);
         $this->assertStringContainsString('checkValidity()', $options);
+        // A day click counts at once (old times parked, aria-busy) and only the newest answer is rendered.
+        $calendar = file_get_contents(__DIR__.'/../../resources/dist-front/calendar.js');
+        $this->assertStringContainsString('export function pending(list, heading)', $options);
+        $this->assertStringContainsString("list.setAttribute('aria-busy', 'true')", $options);
+        $this->assertStringContainsString('pending(list, dateLabel(new Date(day)))', $calendar);
+        $this->assertStringContainsString('if (run !== latest) return true;', $calendar);
+        $this->assertStringContainsString('[data-slot-list][aria-busy=true]', file_get_contents(__DIR__.'/../../resources/dist-front/calendar.css'));
         // Empty submit marks every invalid field with its own message; a valid field loses mark and message at once.
         $this->assertStringContainsString('export function checkForm(form, messages)', $options);
         $this->assertStringContainsString("field.removeAttribute('aria-invalid')", $options);

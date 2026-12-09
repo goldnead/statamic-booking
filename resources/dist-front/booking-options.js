@@ -1,3 +1,19 @@
+export const iso = date => date.toISOString().slice(0, 10);
+export const shift = (date, days) => new Date(+date + days * 86400000);
+export const monthDate = (month, step = 0) => {
+	const date = new Date(month + '-01');
+	date.setUTCMonth(date.getUTCMonth() + step);
+	return date;
+};
+export function dateIn(timeZone) {
+	const format = new Intl.DateTimeFormat('sv-SE', {
+		timeZone, year: 'numeric', month: '2-digit', day: '2-digit',
+	});
+	return value => format.format(new Date(value));
+}
+export const element = (tag, text) => Object.assign(document.createElement(tag), { textContent: text });
+
+
 export function timezones(form, onChange) {
     const field = form.elements.timezone;
     const host = field.value;
@@ -135,6 +151,13 @@ export function checkForm(form, messages) {
         first ??= field;
     }
     return first;
+}
+
+// A day was clicked and its times are still on the way: the old times can neither be chosen nor read as the new day's.
+export function pending(list, heading) {
+    list.setAttribute('aria-busy', 'true');
+    for (const input of list.querySelectorAll('input')) input.disabled = true;
+    list.querySelector('legend')?.replaceChildren(heading);
 }
 
 export function nextUrl(result) {
