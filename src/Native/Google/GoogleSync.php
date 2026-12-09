@@ -99,6 +99,14 @@ class GoogleSync
             return false;
         }
 
+        // A successful but empty list is more likely a lost permission or a half answer than a wish
+        // to delete every calendar, with the target and the ticks. Keep what is stored and say so.
+        if ($listed === [] && GoogleCalendarEntry::query()->forAccount($account)->exists()) {
+            $account->forceFill(['last_error' => 'Google returned no calendars. The stored calendars were kept; check the account and connect it again if needed.'])->save();
+
+            return false;
+        }
+
         $first = ! GoogleCalendarEntry::query()->forAccount($account)->exists();
         $defaultTarget = null;
         $keep = [];

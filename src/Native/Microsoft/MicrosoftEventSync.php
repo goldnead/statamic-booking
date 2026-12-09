@@ -8,6 +8,7 @@ use Goldnead\StatamicBooking\Models\MicrosoftCalendarEntry;
 use Goldnead\StatamicBooking\Models\MicrosoftConnection;
 use Goldnead\StatamicBooking\Models\MicrosoftEvent;
 use Goldnead\StatamicBooking\Native\Calendars\BookingEventDetails;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 class MicrosoftEventSync
@@ -36,7 +37,8 @@ class MicrosoftEventSync
         }
 
         if ($mapping !== null && ! $this->sameCalendar($mapping, $target)) {
-            $this->remove($mapping);
+            // Like Google: an old account that cannot be reached (reauth, revoked) must not block the new target.
+            $this->remove($mapping, tolerant: true);
             $mapping = null;
         }
 
@@ -52,6 +54,10 @@ class MicrosoftEventSync
             'state_hash' => '',
             'pending_payload' => $payload,
         ]);
+        // A retry whose stored request was cleared after a definitive rejection sends the current state again.
+        if ($mapping->microsoft_event_id === null && $mapping->pending_payload === null) {
+            $mapping->update(['pending_payload' => $payload]);
+        }
         $id = $this->completeInsert($mapping, $account);
         $hash = $this->hash($payload);
         if ($mapping->state_hash !== $hash) {
@@ -85,13 +91,41 @@ class MicrosoftEventSync
     public function removePrevious(string $externalId): void
     {
         $mapping = MicrosoftEvent::query()->where('booking_external_id', $externalId)->first();
-        if ($mapping !== null) {
-            $this->remove($mapping);
+        if ($mapping === null) {
+            return;
+        }
+
+        try {
+            // The old provider is no longer the target: its account is not blamed for a failure.
+            $this->remove($mapping, recordErrors: false);
+        } catch (MicrosoftException $e) {
+            // An account that needs a new sign-in or lost its rights will not recover by itself.
+            // Keeping the mapping would retry every catch-up run for ever.
+            if (! $e instanceof MicrosoftReauthRequired && ! in_array($e->status, [401, 403], true)) {
+                throw $e;
+            }
+
+            Log::warning('statamic-booking: an old Outlook event could not be removed any more and was left behind.', [
+                'booking_external_id' => $externalId,
+                'status' => $e->status,
+            ]);
+            $mapping->delete();
         }
     }
 
-    private function remove(MicrosoftEvent $mapping): void
+    /**
+     * With `$tolerant` (the target moved) an old account that cannot be reached must not hold up
+     * the new event: it is reported and the old event is left behind, as Google does.
+     */
+    private function remove(MicrosoftEvent $mapping, bool $tolerant = false, bool $recordErrors = true): void
     {
+        if ($mapping->microsoft_event_id === null && $mapping->pending_payload === null) {
+            // The request was dropped after a definitive rejection: there is nothing to delete.
+            $mapping->delete();
+
+            return;
+        }
+
         $account = MicrosoftConnection::query()->find($mapping->microsoft_id);
         if ($account !== null) {
             try {
@@ -99,11 +133,21 @@ class MicrosoftEventSync
                 $id = $this->completeInsert($mapping, $account);
                 $this->client->deleteEvent($account, $id);
             } catch (MicrosoftException $e) {
-                $this->recordError($account, $e->getMessage());
+                if ($tolerant) {
+                    report($e);
+                    $mapping->delete();
+
+                    return;
+                }
+                if ($recordErrors) {
+                    $this->recordError($account, $e->getMessage());
+                }
 
                 throw $e;
             }
-            $this->clearError($account);
+            if ($recordErrors) {
+                $this->clearError($account);
+            }
         }
 
         $mapping->delete();
@@ -119,13 +163,26 @@ class MicrosoftEventSync
         try {
             $id = $this->client->insertEvent($account, $mapping->calendar_id, $payload + ['transactionId' => $mapping->transaction_id]);
         } catch (MicrosoftException $e) {
+            if ($e->retryable) {
+                throw $e;
+            }
+
             // A definitive rejection on the first attempt did not create an Outlook event.
             // When any earlier result could have been lost, keep the same transactionId.
             if ($mapping->wasRecentlyCreated && in_array($e->status, [400, 403, 404, 422], true)) {
                 $mapping->delete();
+
+                throw $e;
             }
 
-            throw $e;
+            // A retry that is rejected (a duplicate, say) may mean the lost first request did create the event.
+            $id = $e instanceof MicrosoftReauthRequired ? null : $this->findLostEvent($account, $mapping, $payload);
+            if ($id === null) {
+                // No guest data stays behind. The next run sends the current state again.
+                $mapping->update(['pending_payload' => null]);
+
+                throw $e;
+            }
         }
         $mapping->update([
             'microsoft_event_id' => $id,
@@ -135,6 +192,26 @@ class MicrosoftEventSync
         ]);
 
         return $id;
+    }
+
+    /**
+     * Graph documents `transactionId` as protection against duplicate creates after a client timeout,
+     * but not what a repeated POST answers. So after a rejected retry the event is looked up in the
+     * booking's time window and matched by its transactionId.
+     * https://learn.microsoft.com/graph/api/resources/event
+     *
+     * @param  array<string, mixed>  $payload
+     */
+    private function findLostEvent(MicrosoftConnection $account, MicrosoftEvent $mapping, array $payload): ?string
+    {
+        try {
+            $start = CarbonImmutable::parse($payload['start']['dateTime'], 'UTC');
+            $end = CarbonImmutable::parse($payload['end']['dateTime'], 'UTC');
+
+            return $this->client->findEventByTransaction($account, $mapping->calendar_id, $start->subMinute(), $end->addMinute(), $mapping->transaction_id);
+        } catch (MicrosoftException) {
+            return null;
+        }
     }
 
     /** @return array<string, mixed>|null */

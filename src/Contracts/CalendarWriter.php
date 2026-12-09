@@ -26,4 +26,12 @@ interface CalendarWriter
     public function mappedBookings(): iterable;
 
     public function remove(string $externalId): void;
+
+    /**
+     * Löscht nur die Zuordnungen (samt gespeicherter Anfrage) zu Buchungen, die es nicht mehr gibt.
+     * Der Kalendereintrag beim Anbieter bleibt unberührt.
+     *
+     * @param  list<string>  $externalIds
+     */
+    public function forget(array $externalIds): void;
 }

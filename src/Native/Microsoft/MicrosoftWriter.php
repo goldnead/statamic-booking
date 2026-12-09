@@ -65,4 +65,11 @@ class MicrosoftWriter implements CalendarWriter
             $this->events->removePrevious($externalId);
         }
     }
+
+    public function forget(array $externalIds): void
+    {
+        if ($externalIds !== [] && MicrosoftConnection::tablesExist()) {
+            MicrosoftEvent::query()->whereIn('booking_external_id', $externalIds)->delete();
+        }
+    }
 }

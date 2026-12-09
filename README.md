@@ -442,6 +442,12 @@ With a queue worker, temporary write failures are retried. With the synchronous 
 Tokens are encrypted. Disconnecting deletes local credentials and event links and leaves existing Outlook events in
 place. You can also remove the app's consent in your Microsoft account.
 
+Known limit: Microsoft documents `transactionId` as protection against duplicate creates after a client timeout, but not
+what Graph answers to a repeated create. After a rejected retry the addon therefore looks the event up by its
+`transactionId` in the booking's time window. If that finds nothing, the next run creates the event again, so after a
+lost request a rare duplicate in Outlook is possible. Pruning old bookings (`statamic:booking:prune`) also removes their
+calendar links; the events in your calendar stay.
+
 For another calendar provider, register a `Goldnead\StatamicBooking\Contracts\CalendarWriter` in
 `statamic-booking.calendar-writers`. The booking service queues the selected provider after commit. A busy source
 that needs a fresh cache at booking time can implement `RefreshesBusySource` alongside `BlockingBusySource`.

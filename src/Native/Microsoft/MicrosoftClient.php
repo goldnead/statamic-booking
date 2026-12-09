@@ -131,6 +131,24 @@ class MicrosoftClient
         return $busy;
     }
 
+    /** The id of the event that carries this transactionId in the window, if there is one. */
+    public function findEventByTransaction(MicrosoftConnection $account, string $calendarId, CarbonImmutable $from, CarbonImmutable $to, string $transactionId): ?string
+    {
+        // https://learn.microsoft.com/graph/api/user-list-calendarview
+        $query = [
+            'startDateTime' => $from->utc()->toIso8601ZuluString(),
+            'endDateTime' => $to->utc()->toIso8601ZuluString(),
+            '$select' => 'id,transactionId',
+        ];
+        foreach ($this->pages($account, '/me/calendars/'.rawurlencode($calendarId).'/calendarView', $query) as $item) {
+            if (($item['transactionId'] ?? null) === $transactionId && is_string($item['id'] ?? null) && $item['id'] !== '') {
+                return $item['id'];
+            }
+        }
+
+        return null;
+    }
+
     /** @param array<string, mixed> $event */
     public function insertEvent(MicrosoftConnection $account, string $calendarId, array $event): string
     {

@@ -29,6 +29,14 @@ class MicrosoftSync
             return false;
         }
 
+        // A successful but empty list is more likely a lost permission or a half answer than a wish
+        // to delete every calendar, with the target and the ticks. Keep what is stored and say so.
+        if ($listed === [] && MicrosoftCalendarEntry::query()->forAccount($account)->exists()) {
+            $account->update(['last_error' => __('statamic-booking::cp.microsoft_empty_calendar_list')]);
+
+            return false;
+        }
+
         $first = ! MicrosoftCalendarEntry::query()->forAccount($account)->exists();
         $defaultTarget = null;
         $keep = [];
