@@ -461,8 +461,11 @@ class BookingService
             if (isset($oldMeta['payment_id'])) {
                 $oldMeta['moved_to'] = $result['booking']->external_id;
             }
-            if ($oldMeta !== ($booking->meta ?? [])) {
-                $booking->update(['meta' => $oldMeta]);
+            // The link of a meeting the provider made for this appointment goes with it: a Zoom meeting now belongs to the new
+            // row, a Meet or Teams link dies with the old event. The closed row must not keep showing it. A fixed link stays.
+            $dropsLink = Conference::provider($booking) !== null && $booking->meeting_url !== null;
+            if ($oldMeta !== ($booking->meta ?? []) || $dropsLink) {
+                $booking->update(['meta' => $oldMeta] + ($dropsLink ? ['meeting_url' => null] : []));
             }
 
             BookingRescheduled::dispatch($result['booking'], [], $booking->external_id);

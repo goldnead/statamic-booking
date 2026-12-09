@@ -4,6 +4,7 @@ namespace Goldnead\StatamicBooking\Native\CalDav;
 
 use Carbon\CarbonImmutable;
 use DOMElement;
+use Exception;
 use Goldnead\StatamicBooking\Models\CalDavConnection;
 use Goldnead\StatamicBooking\Native\Feeds\HostGuard;
 use Goldnead\StatamicBooking\Native\Feeds\IcsBusy;
@@ -16,7 +17,6 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use LengthException;
 use RuntimeException;
-use Throwable;
 
 /**
  * CalDAV over Laravel's `Http`, no CalDAV library. Every method, header and property below comes from the
@@ -179,7 +179,9 @@ class CalDavClient
             try {
                 // The UIDs come from the parsed VEVENTs (folded lines, parameters), not from the raw text.
                 [$resource, $resourceRead, $resourceDropped] = $this->ics->parse($data, $from, $to, $ownUids);
-            } catch (Throwable) {
+            } catch (Exception) {
+                // A resource that cannot be read. An `Error` (a missing class, a type error) is a bug of ours, not of the
+                // server's data: it passes through and is reported, it must not pass for "none of the events could be read".
                 $read++;
                 $dropped++;
 

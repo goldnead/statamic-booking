@@ -429,6 +429,7 @@ class ConferenceTest extends TestCase
             && str_ends_with($request->url(), '/meetings/123456789012')
             && $request->data()['start_time'] === '2026-12-08T13:00:00Z');
         $this->assertArrayNotHasKey('conference', $old->fresh()->meta ?? []);
+        $this->assertNull($old->fresh()->meeting_url, 'the cancelled old row no longer shows the link that now belongs to the new one');
         Mail::assertQueued(BookingConfirmationMail::class, fn ($mail) => $mail->location === self::ZOOM_JOIN && $mail->hasTo('maria@example.com'));
     }
 

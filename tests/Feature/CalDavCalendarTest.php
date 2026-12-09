@@ -27,6 +27,7 @@ use Goldnead\StatamicBooking\Native\Calendars\BookingEventDetails;
 use Goldnead\StatamicBooking\Native\Calendars\TargetCalendar;
 use Goldnead\StatamicBooking\Native\Feeds\FeedHealth;
 use Goldnead\StatamicBooking\Native\Feeds\HostResolver;
+use Goldnead\StatamicBooking\Native\Feeds\IcsBusy;
 use Goldnead\StatamicBooking\Native\Google\GoogleClient;
 use Goldnead\StatamicBooking\Native\Mail\FeedBlockedMail;
 use Goldnead\StatamicBooking\Native\Microsoft\MicrosoftClient;
@@ -652,6 +653,26 @@ class CalDavCalendarTest extends TestCase
         $this->assertFalse(app(CalDavSync::class)->refresh($entry->account->fresh()));
         $this->assertSame($busy, $entry->fresh()->busy);
         $this->assertNotNull($entry->fresh()->last_error);
+    }
+
+    public function test_a_missing_class_is_a_bug_to_report_and_not_an_event_that_could_not_be_read(): void
+    {
+        $entry = $this->caldav();
+        $this->server();
+        $this->report = [$this->ics($this->vevent('one', "DTSTART:20261208T100000Z\r\nDTEND:20261208T110000Z"))];
+        // The parser class is not there (a vendor folder without sabre/vobject): that is an Error, not a bad calendar.
+        $this->app->bind(IcsBusy::class, fn () => new class extends IcsBusy
+        {
+            public function parse(string $body, CarbonImmutable $from, CarbonImmutable $to, array $skipUids = [], ?string $timezone = null): array
+            {
+                throw new \Error('Class "Sabre\VObject\Parser\MimeDir" not found');
+            }
+        });
+
+        $this->assertFalse(app(CalDavSync::class)->refresh($entry->account));
+
+        $this->assertNotSame(__('statamic-booking::cp.caldav_invalid_events'), $entry->fresh()->last_error, 'the server did nothing wrong');
+        $this->assertNotEmpty(array_filter($this->logged, fn (string $line) => str_contains($line, 'MimeDir')), 'the error reaches the log');
     }
 
     public function test_a_refused_login_while_reading_asks_for_a_new_password_and_stops_trying(): void

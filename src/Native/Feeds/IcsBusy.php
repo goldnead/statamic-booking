@@ -107,7 +107,7 @@ class IcsBusy
         $merged = [];
         foreach ($spans as [$from, $to]) {
             $last = array_key_last($merged);
-            if ($last !== null && $from < $merged[$last][1]) {
+            if ($last !== null && $from <= $merged[$last][1]) {
                 $merged[$last][1] = max($merged[$last][1], $to);
             } else {
                 $merged[] = [$from, $to];
