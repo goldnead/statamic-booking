@@ -8,7 +8,7 @@ use Goldnead\StatamicBooking\Integrations\Coaching\CoachingBridge;
 use Goldnead\StatamicBooking\Integrations\Payments\PaymentsBridge;
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\EventType;
-use Goldnead\StatamicBooking\Models\Schedule;
+use Goldnead\StatamicBooking\Models\Host;
 use Goldnead\StatamicBooking\Native\BookingService;
 use Goldnead\StatamicBooking\Native\CancelNotAllowedException;
 use Goldnead\StatamicBooking\Native\CheckoutFailedException;
@@ -43,7 +43,7 @@ class BookingController
             'from' => ['required', 'date_format:Y-m-d'],
             'to' => ['required', 'date_format:Y-m-d', 'after_or_equal:from'],
         ]);
-        $timezone = Schedule::current()->timezone;
+        $timezone = Host::siteTimezone();
         $from = CarbonImmutable::parse($dates['from'], $timezone);
         $to = CarbonImmutable::parse($dates['to'], $timezone);
 
@@ -73,7 +73,7 @@ class BookingController
         $request->headers->set('Accept', 'application/json');
         $event = $this->activeType($type)->forDuration($request->query('duration'));
         $month = $request->validate(['month' => ['required', 'date_format:Y-m']])['month'];
-        $timezone = Schedule::current()->timezone;
+        $timezone = Host::siteTimezone();
         $first = CarbonImmutable::parse($month.'-01', $timezone);
         $days = [];
 
@@ -227,7 +227,7 @@ class BookingController
         $booking = $this->byToken($token);
         $liveType = $booking->eventType;
         $type = $booking->snapshot($liveType);
-        $timezone = $booking->timezone ?? Schedule::current()->timezone;
+        $timezone = $booking->timezone ?? Host::siteTimezone();
         $canManage = $type !== null && $this->bookings->canManage($booking);
         $canCancel = $this->bookings->canCancel($booking);
         if ($confirmingCancellation && ! $canCancel) {
@@ -247,7 +247,7 @@ class BookingController
         $slots = [];
 
         if ($showSlots) {
-            $today = CarbonImmutable::now(Schedule::current()->timezone)->startOfDay();
+            $today = CarbonImmutable::now(Host::siteTimezone())->startOfDay();
             $slots = array_filter(
                 $this->slots->slots($type, $today, $today->addDays(13), ignore: $booking),
                 fn (array $slot) => ! $slot['start']->equalTo($booking->scheduled_at),

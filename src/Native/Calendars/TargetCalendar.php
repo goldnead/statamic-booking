@@ -36,7 +36,7 @@ class TargetCalendar
         }
         $selected = $writers[$provider] ?? throw new InvalidArgumentException('Unknown calendar provider: '.$provider);
 
-        Schedule::current();
+        Schedule::ensureLockRow();
 
         DB::transaction(function () use ($writers, $selected, $id, $onlyIfEmpty, $saveCalendars): void {
             Schedule::lockCurrent();

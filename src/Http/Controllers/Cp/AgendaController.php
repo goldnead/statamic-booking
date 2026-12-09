@@ -7,6 +7,7 @@ use Goldnead\StatamicBooking\Casts\UtcDateTime;
 use Goldnead\StatamicBooking\Models\Block;
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\EventType;
+use Goldnead\StatamicBooking\Models\Host;
 use Goldnead\StatamicBooking\Models\Override;
 use Goldnead\StatamicBooking\Models\Schedule;
 use Goldnead\StatamicBooking\Native\Conference\Conference;
@@ -28,7 +29,7 @@ class AgendaController extends CpController
             return $setup;
         }
 
-        $timezone = Schedule::current()->timezone;
+        $timezone = Host::siteTimezone();
         $date = Validator::make($request->query(), ['date' => 'required|date_format:Y-m-d']);
 
         return Inertia::render('statamic-booking::Agenda/Index', [
@@ -130,7 +131,7 @@ class AgendaController extends CpController
         $answers = $record->meta['answers'] ?? [];
         $type = $record->snapshot();
 
-        return response()->json($this->event($record, Schedule::current()->timezone) + [
+        return response()->json($this->event($record, Host::siteTimezone()) + [
             'email' => $record->email,
             'timezone' => $record->timezone,
             'duration_minutes' => $record->duration_minutes,

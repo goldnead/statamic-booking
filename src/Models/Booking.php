@@ -4,6 +4,7 @@ namespace Goldnead\StatamicBooking\Models;
 
 use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Casts\UtcDateTime;
+use Goldnead\StatamicBooking\Models\Concerns\BelongsToHost;
 use Goldnead\StatamicBooking\Native\TypeSnapshot;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -36,6 +37,8 @@ use Illuminate\Support\Carbon;
  */
 class Booking extends Model
 {
+    use BelongsToHost;
+
     public const STATUS_BOOKED = 'booked';
 
     public const STATUS_RESCHEDULED = 'rescheduled';

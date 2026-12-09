@@ -125,7 +125,7 @@ class AvailabilityController extends CpController
             $blocks[] = ['starts_at' => $start, 'ends_at' => $end, 'note' => $row['note'] ?? null];
         }
 
-        Schedule::current();
+        Schedule::ensureLockRow();
         DB::transaction(function () use ($values, $weekly, $overrides, $blocks): void {
             $schedule = Schedule::lockCurrent();
             $now = CarbonImmutable::now($schedule->timezone);

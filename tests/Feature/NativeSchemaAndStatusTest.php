@@ -17,7 +17,9 @@ class NativeSchemaAndStatusTest extends TestCase
 
         try {
             $schedule = Schedule::current();
-            $this->assertStringStartsWith('insert', DB::getQueryLog()[0]['query']);
+            // The first query on the schedule table is the insert (the default host is looked up before it).
+            $first = collect(DB::getQueryLog())->first(fn (array $query) => str_contains($query['query'], '_schedule'));
+            $this->assertStringStartsWith('insert', $first['query']);
             $this->assertTrue($schedule->is(Schedule::current()));
         } finally {
             DB::disableQueryLog();

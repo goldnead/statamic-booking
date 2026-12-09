@@ -4,6 +4,7 @@ namespace Goldnead\StatamicBooking\Models;
 
 use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Casts\UtcDateTime;
+use Goldnead\StatamicBooking\Models\Concerns\BelongsToHost;
 use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
@@ -32,6 +33,8 @@ use Illuminate\Support\Facades\Schema;
  */
 class CalDavConnection extends Model
 {
+    use BelongsToHost;
+
     public const STATUS_CONNECTED = 'connected';
 
     /** The server refused the login: the host has to enter the password again. */

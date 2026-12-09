@@ -4,7 +4,7 @@ namespace Goldnead\StatamicBooking\Native\Feeds;
 
 use Carbon\CarbonImmutable;
 use DateTimeZone;
-use Goldnead\StatamicBooking\Models\Schedule;
+use Goldnead\StatamicBooking\Models\Host;
 use Illuminate\Support\Facades\Log;
 use InvalidArgumentException;
 use RuntimeException;
@@ -37,7 +37,7 @@ class IcsBusy
             throw new RuntimeException;
         }
 
-        $zone = new DateTimeZone(Schedule::current()->timezone);
+        $zone = new DateTimeZone(Host::siteTimezone());
         $start = $from->setTimezone($zone);
         $end = $to->setTimezone($zone);
 

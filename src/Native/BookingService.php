@@ -16,6 +16,7 @@ use Goldnead\StatamicBooking\Integrations\Payments\PaymentsBridge;
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Models\Feed;
+use Goldnead\StatamicBooking\Models\Host;
 use Goldnead\StatamicBooking\Models\Schedule;
 use Goldnead\StatamicBooking\Models\SingleLink;
 use Goldnead\StatamicBooking\Native\Calendars\ExternalCalendars;
@@ -51,7 +52,7 @@ class BookingService
         $type->forDuration($duration);
         $validated = GuestValidation::validate($type, $guest);
         CoachingBridge::requireCredit($type, $validated['email']);
-        Schedule::current();
+        Schedule::ensureLockRow();
         if (Feed::query()->where('active', true)->exists()) {
             $this->feeds->refreshStale(60);
         }
@@ -145,7 +146,7 @@ class BookingService
 
     public function paymentPaid(string $externalId, int|string $paymentId): void
     {
-        Schedule::current();
+        Schedule::ensureLockRow();
 
         DB::transaction(function () use ($externalId, $paymentId): void {
             Schedule::lockCurrent();
@@ -243,7 +244,7 @@ class BookingService
 
     public function paymentRefunded(string $externalId, int|string $paymentId): void
     {
-        Schedule::current();
+        Schedule::ensureLockRow();
         DB::transaction(function () use ($externalId, $paymentId): void {
             Schedule::lockCurrent();
             $booking = $this->lockNativeBooking($externalId);
@@ -404,7 +405,7 @@ class BookingService
     /** @return array{booking: Booking, token: string} */
     public function reschedule(Booking $b, CarbonImmutable $newStartUtc, ?CarbonImmutable $now = null): array
     {
-        Schedule::current();
+        Schedule::ensureLockRow();
         if (Feed::query()->where('active', true)->exists()) {
             $this->feeds->refreshStale(60);
         }
@@ -598,6 +599,7 @@ class BookingService
             'endpoint' => Str::substr('native:'.$type->handle, 0, 64),
             'external_id' => (string) Str::uuid(),
             'event_type_id' => $type->id,
+            'host_id' => $type->host_id ?? Host::default()->id,
             'scheduled_at' => $start->utc(),
             'duration_minutes' => $type->duration_minutes,
             'type_snapshot' => TypeSnapshot::capture($type, Language::forNew($type, $language)),

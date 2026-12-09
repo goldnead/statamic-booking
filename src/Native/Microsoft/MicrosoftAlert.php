@@ -4,8 +4,8 @@ namespace Goldnead\StatamicBooking\Native\Microsoft;
 
 use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Integrations\BrandContext\BookingMailer;
+use Goldnead\StatamicBooking\Models\Host;
 use Goldnead\StatamicBooking\Models\MicrosoftCalendarEntry;
-use Goldnead\StatamicBooking\Models\Schedule;
 use Goldnead\StatamicBooking\Native\Feeds\FeedHealth;
 use Goldnead\StatamicBooking\Native\Mail\FeedBlockedMail;
 use Illuminate\Support\Facades\Cache;
@@ -60,7 +60,7 @@ class MicrosoftAlert
         }
 
         $since = MicrosoftHealth::since($now);
-        $timezone = Schedule::current()->timezone;
+        $timezone = Host::siteTimezone();
 
         try {
             return $this->mailer->queueForHost($recipient, new FeedBlockedMail(

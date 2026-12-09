@@ -5,7 +5,7 @@ namespace Goldnead\StatamicBooking\Native\Google;
 use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Integrations\BrandContext\BookingMailer;
 use Goldnead\StatamicBooking\Models\GoogleCalendarEntry;
-use Goldnead\StatamicBooking\Models\Schedule;
+use Goldnead\StatamicBooking\Models\Host;
 use Goldnead\StatamicBooking\Native\Feeds\FeedHealth;
 use Goldnead\StatamicBooking\Native\Mail\FeedBlockedMail;
 use Illuminate\Support\Facades\Cache;
@@ -58,7 +58,7 @@ class GoogleAlert
         }
 
         $since = GoogleHealth::since($now);
-        $timezone = Schedule::current()->timezone;
+        $timezone = Host::siteTimezone();
 
         try {
             return $this->mailer->queueForHost($recipient, new FeedBlockedMail(

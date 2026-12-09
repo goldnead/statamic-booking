@@ -2,6 +2,7 @@
 
 namespace Goldnead\StatamicBooking\Models;
 
+use Goldnead\StatamicBooking\Models\Concerns\BelongsToHost;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Validation\ValidationException;
@@ -36,6 +37,8 @@ use Illuminate\Validation\ValidationException;
  */
 class EventType extends Model
 {
+    use BelongsToHost;
+
     public const COACHING_TRACK = 'track';
 
     public const COACHING_CREDIT = 'credit';

@@ -4,6 +4,7 @@ namespace Goldnead\StatamicBooking\Models;
 
 use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Casts\UtcDateTime;
+use Goldnead\StatamicBooking\Models\Concerns\BelongsToHost;
 use Illuminate\Database\Eloquent\Model;
 
 /**
@@ -20,6 +21,8 @@ use Illuminate\Database\Eloquent\Model;
  */
 class Feed extends Model
 {
+    use BelongsToHost;
+
     protected $guarded = [];
 
     protected $hidden = ['url'];

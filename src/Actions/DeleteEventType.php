@@ -43,7 +43,7 @@ class DeleteEventType extends Action
 
     public function run($items, $values): void
     {
-        Schedule::current();
+        Schedule::ensureLockRow();
         DB::transaction(function () use ($items): void {
             Schedule::lockCurrent();
             $type = $items->first();

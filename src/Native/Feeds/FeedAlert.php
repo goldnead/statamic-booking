@@ -5,7 +5,7 @@ namespace Goldnead\StatamicBooking\Native\Feeds;
 use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Integrations\BrandContext\BookingMailer;
 use Goldnead\StatamicBooking\Models\Feed;
-use Goldnead\StatamicBooking\Models\Schedule;
+use Goldnead\StatamicBooking\Models\Host;
 use Goldnead\StatamicBooking\Native\Mail\FeedBlockedMail;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
@@ -66,7 +66,7 @@ class FeedAlert
         }
 
         $since = FeedHealth::since($feed, $now);
-        $timezone = Schedule::current()->timezone;
+        $timezone = Host::siteTimezone();
 
         try {
             return $this->mailer->queueForHost($recipient, new FeedBlockedMail(
