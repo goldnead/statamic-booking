@@ -581,7 +581,7 @@ class BookingService
      */
     private function reserve(EventType $type, CarbonImmutable $start, array $guest, ?CarbonImmutable $now, bool $hold = false, ?string $language = null): array
     {
-        if ($type->isGroup() && $type->coaching_session_type_id !== null) {
+        if (($type->isGroup() || $type->isCollective()) && $type->coaching_session_type_id !== null) {
             // A coaching credit is for one-to-one sessions. The event type form refuses the pair; this is the server's own refusal for one that got in anyway.
             throw new LogicException('a group event type cannot be bound to coaching');
         }
@@ -608,7 +608,7 @@ class BookingService
             'endpoint' => Str::substr('native:'.$type->handle, 0, 64),
             'external_id' => (string) Str::uuid(),
             'event_type_id' => $type->id,
-            'host_id' => $type->host_id ?? Host::default()->id,
+            'host_id' => $type->resolveHost()->id,
             'session_id' => $session?->id,
             'scheduled_at' => $start->utc(),
             'duration_minutes' => $type->duration_minutes,
@@ -618,6 +618,14 @@ class BookingService
             'status' => $type->requires_confirmation ? Booking::STATUS_REQUESTED : Booking::STATUS_BOOKED,
             'token_hash' => hash('sha256', $token),
         ]);
+
+        if ($type->isCollective()) {
+            // Everybody who sits in it: the required hosts (all free, or isFree() would have said no) and the optional ones that are free.
+            $ids = $type->hosts()->get()->filter(fn (Host $host) => $host->isRequired())->pluck('id')
+                ->merge(collect($this->slots->freeOptionalHosts($type, $start, $now))->pluck('id'))
+                ->push($booking->host_id)->unique()->sort()->values()->all();
+            $booking->hosts()->attach($ids);
+        }
 
         return ['booking' => $booking, 'token' => $token];
     }
@@ -734,15 +742,16 @@ class BookingService
             // mails go out as they are and a follow-up mail brings the link once the queue has it.
             ImmediateAttempt::run($booking);
 
-            $host = $this->hostEmail($booking, $type);
+            $hosts = $this->hostEmails($booking, $type);
+            $host = $hosts[0] ?? null;
             $manageUrl = $token === null ? null : $this->manageUrl($token);
 
             if ($booking->email !== null) {
                 $this->queueMail($booking, $booking->email, new BookingConfirmationMail($booking, $type, $host, $manageUrl));
             }
 
-            if ($host !== null) {
-                $this->queueMail($booking, $host, new HostNotificationMail($booking, $type));
+            foreach ($hosts as $recipient) {
+                $this->queueMail($booking, $recipient, new HostNotificationMail($booking, $type));
             }
         });
     }
@@ -750,7 +759,8 @@ class BookingService
     private function notifyCancellation(Booking $booking, EventType $type, bool $tellGuestAboutRefund = false): void
     {
         $this->afterCommitForBrand($booking, function () use ($booking, $type, $tellGuestAboutRefund): void {
-            $host = $this->hostEmail($booking, $type);
+            $hosts = $this->hostEmails($booking, $type);
+            $host = $hosts[0] ?? null;
             if ($booking->email !== null) {
                 $this->queueMail($booking, $booking->email, new BookingCancelledMail(
                     $booking, $type, $host,
@@ -758,8 +768,8 @@ class BookingService
                 ));
             }
 
-            if ($host !== null) {
-                $this->queueMail($booking, $host, new BookingCancelledMail($booking, $type, $host, (bool) ($booking->meta['refund_due'] ?? false)));
+            foreach ($hosts as $recipient) {
+                $this->queueMail($booking, $recipient, new BookingCancelledMail($booking, $type, $host, (bool) ($booking->meta['refund_due'] ?? false)));
             }
         });
     }
@@ -808,6 +818,40 @@ class BookingService
     private function manageUrl(string $token): string
     {
         return route('statamic-booking.native.manage', ['token' => $token]);
+    }
+
+    /**
+     * Who is told about the booking: every host who sits in it (all participants of a collective booking), each at
+     * their own address. The default host keeps using `native.host_email` as before; another host uses their own
+     * address and falls back to it. The organiser comes first.
+     *
+     * @return list<string>
+     */
+    private function hostEmails(Booking $booking, EventType $type): array
+    {
+        $hosts = $booking->hosts()->get();
+        if ($hosts->isEmpty() && $booking->host_id !== null) {
+            $hosts = Host::query()->whereKey($booking->host_id)->get();
+        }
+
+        $configured = trim((string) config('statamic-booking.native.host_email'));
+        $defaultId = Host::default()->id;
+        $emails = [];
+        foreach ($hosts->sortBy(fn (Host $host) => $host->id === $booking->host_id ? 0 : 1) as $host) {
+            $own = trim((string) $host->email);
+            $email = $host->id === $defaultId ? ($configured !== '' ? $configured : $own) : ($own !== '' ? $own : $configured);
+            if ($email !== '') {
+                $emails[mb_strtolower($email)] = $email;
+            }
+        }
+
+        if ($emails === []) {
+            $fallback = $this->hostEmail($booking, $type);
+
+            return $fallback === null ? [] : [$fallback];
+        }
+
+        return array_values($emails);
     }
 
     private function hostEmail(Booking $booking, EventType $type): ?string

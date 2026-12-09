@@ -107,9 +107,24 @@ class EventType extends Model
         return $this->kind === self::KIND_COLLECTIVE;
     }
 
-    /** Who takes this appointment: the host the type names, else the site's default host. */
+    /**
+     * Who takes this appointment: the host the type names, else the site's default host. For a collective type the
+     * organiser, who is the first required host (lowest id) unless the type names one.
+     */
     public function resolveHost(): Host
     {
+        if ($this->isCollective()) {
+            // A new row gets the default host in `host_id`, which need not take part: the organiser is the named host
+            // only when that host is one of the participants.
+            $participants = $this->hosts()->get();
+            $organiser = $participants->firstWhere('id', $this->host_id)
+                ?? $participants->first(fn (Host $host) => $host->isRequired())
+                ?? $participants->first();
+            if ($organiser !== null) {
+                return $organiser;
+            }
+        }
+
         return ($this->host_id === null ? null : Host::query()->find($this->host_id)) ?? Host::default();
     }
 

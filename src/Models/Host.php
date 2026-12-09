@@ -4,6 +4,7 @@ namespace Goldnead\StatamicBooking\Models;
 
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\HasOne;
+use Illuminate\Database\Eloquent\Relations\Pivot;
 
 /**
  * One person who takes appointments. Identity only (name, address, optional link to a Statamic user);
@@ -17,6 +18,7 @@ use Illuminate\Database\Eloquent\Relations\HasOne;
  * @property string|null $email
  * @property string|null $user_id
  * @property bool $active
+ * @property Pivot|null $pivot Set when the host comes through EventType::hosts().
  */
 class Host extends Model
 {
@@ -38,6 +40,12 @@ class Host extends Model
      * The host every row without a `host_id` belongs to, and the one the single-host code paths mean:
      * the oldest. Created on first use for a site that never had one.
      */
+    /** Whether this host must be free for a collective type (read off the pivot of EventType::hosts()). */
+    public function isRequired(): bool
+    {
+        return (bool) $this->pivot?->getAttribute('required');
+    }
+
     public static function default(): self
     {
         $host = static::query()->orderBy('id')->first();

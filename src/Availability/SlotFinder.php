@@ -13,6 +13,7 @@ use Goldnead\StatamicBooking\Models\GroupSession;
 use Goldnead\StatamicBooking\Models\Host;
 use Goldnead\StatamicBooking\Models\Override;
 use Goldnead\StatamicBooking\Models\Schedule;
+use Illuminate\Database\Eloquent\Builder;
 
 class SlotFinder
 {
@@ -33,7 +34,88 @@ class SlotFinder
      */
     public function slots(EventType $type, CarbonImmutable $fromDate, CarbonImmutable $toDate, ?CarbonImmutable $now = null, ?Booking $ignore = null): array
     {
-        return $this->slotsForHost($type->resolveHost(), $type, $fromDate, $toDate, $now, $ignore);
+        return $type->isCollective()
+            ? $this->collectiveSlots($type, $fromDate, $toDate, $now, $ignore)
+            : $this->slotsForHost($type->resolveHost(), $type, $fromDate, $toDate, $now, $ignore);
+    }
+
+    /**
+     * A collective type: only starts at which every required host is free, each with their own hours, zone, calendars
+     * and buffers. Every host is computed alone on a fine grid (every start the host could take, in UTC), the sets are
+     * cut down to the common starts, and those are thinned to the type's own interval counted on the organiser's
+     * clock (a one-hour interval means on the hour, whatever the other hosts' zones are). The intersection is
+     * made in UTC only, so a daylight-saving change in one zone cannot shift it.
+     *
+     * @return list<array{start: CarbonImmutable, end: CarbonImmutable}>
+     */
+    private function collectiveSlots(EventType $type, CarbonImmutable $fromDate, CarbonImmutable $toDate, ?CarbonImmutable $now, ?Booking $ignore): array
+    {
+        $interval = $type->slot_interval_minutes ?? $type->duration_minutes;
+        $required = $type->hosts()->get()->filter(fn (Host $host) => $host->isRequired());
+
+        // A required host that is switched off, or no required host at all: nothing to offer.
+        if ($interval <= 0 || $required->isEmpty() || $required->contains(fn (Host $host) => ! $host->active)) {
+            return [];
+        }
+
+        $fine = clone $type;
+        $fine->kind = EventType::KIND_SINGLE;
+        $fine->slot_interval_minutes = $this->gcd($interval, 15);
+
+        $common = null;
+        foreach ($required as $host) {
+            $starts = [];
+            foreach ($this->slotsForHost($host, $fine, $fromDate, $toDate, $now, $ignore) as $slot) {
+                $starts[$slot['start']->getTimestamp()] = $slot;
+            }
+            $common = $common === null ? $starts : array_intersect_key($common, $starts);
+
+            if ($common === []) {
+                return [];
+            }
+        }
+
+        $organiserZone = Schedule::forHost($type->resolveHost())->timezone;
+        $slots = [];
+        foreach ($common as $timestamp => $slot) {
+            $local = $slot['start']->setTimezone($organiserZone);
+            if ((($local->hour * 60) + $local->minute) % $interval === 0) {
+                $slots[] = $slot;
+            }
+        }
+
+        return $slots;
+    }
+
+    /** The optional hosts of a collective type that are free at this start (the required ones are known to be). @return list<Host> */
+    public function freeOptionalHosts(EventType $type, CarbonImmutable $start, ?CarbonImmutable $now = null): array
+    {
+        $fine = clone $type;
+        $fine->kind = EventType::KIND_SINGLE;
+        $fine->slot_interval_minutes = $this->gcd($type->slot_interval_minutes ?? $type->duration_minutes, 15);
+        $free = [];
+
+        foreach ($type->hosts()->get() as $host) {
+            if ($host->isRequired() || ! $host->active) {
+                continue;
+            }
+
+            $day = $start->setTimezone(Schedule::forHost($host)->timezone);
+            foreach ($this->slotsForHost($host, $fine, $day, $day, $now, null) as $slot) {
+                if ($slot['start']->equalTo($start)) {
+                    $free[] = $host;
+
+                    break;
+                }
+            }
+        }
+
+        return $free;
+    }
+
+    private function gcd(int $a, int $b): int
+    {
+        return $b === 0 ? max(1, $a) : $this->gcd($b, $a % $b);
     }
 
     /** @return list<array{start: CarbonImmutable, end: CarbonImmutable, seats_left?: int, capacity?: int}> */
@@ -145,10 +227,9 @@ class SlotFinder
 
     public function isFree(EventType $type, CarbonImmutable $start, ?CarbonImmutable $now = null): bool
     {
-        $host = $type->resolveHost();
-        $day = $start->setTimezone(Schedule::forHost($host)->timezone);
+        $day = $start->setTimezone($type->hostTimezone());
 
-        foreach ($this->slotsForHost($host, $type, $day, $day, $now, null) as $slot) {
+        foreach ($this->slots($type, $day, $day, $now) as $slot) {
             if ($slot['start']->equalTo($start)) {
                 return true;
             }
@@ -189,7 +270,10 @@ class SlotFinder
         $maxAfter = (int) $buffers->max('buffer_after_minutes');
 
         $bookings = Booking::query()
-            ->forHost($host)
+            // The host's own bookings, and the collective ones the host sits in without being the organiser.
+            ->where(fn (Builder $query) => $query->forHost($host)->orWhereIn('id', function ($sub) use ($host): void {
+                $sub->select('booking_id')->from(Booking::tableName().'_booking_hosts')->where('host_id', $host->id);
+            }))
             // Look back for the longest appointment (see self::MAX_DURATION_MINUTES) plus the longest
             // after-buffer, and ahead for the longest before-buffer.
             ->where('scheduled_at', '>=', UtcDateTime::format($from->subMinutes(self::MAX_DURATION_MINUTES + $maxAfter)))
