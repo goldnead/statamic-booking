@@ -6,11 +6,12 @@ use Carbon\CarbonImmutable;
 use DateTimeZone;
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\EventType;
+use Goldnead\StatamicBooking\Native\Conference\Conference;
 use LogicException;
 
 class Ics
 {
-    public static function render(Booking $booking, EventType $type, ?string $host, bool $cancelled = false, ?CarbonImmutable $now = null): string
+    public static function render(Booking $booking, EventType $type, ?string $host, bool $cancelled = false, ?CarbonImmutable $now = null, int $sequence = 0): string
     {
         $start = $booking->scheduled_at?->toImmutable()->utc()
             ?? throw new LogicException('A calendar attachment needs a start date.');
@@ -32,13 +33,20 @@ class Ics
             ...$zoneLines,
             'BEGIN:VEVENT',
             'UID:'.self::uid($booking),
-            'SEQUENCE:'.($cancelled ? '1' : '0'),
+            // RFC 5546: a changed event (here: the meeting link arrived later) has the same UID and a higher SEQUENCE.
+            'SEQUENCE:'.($cancelled ? max(1, $sequence) : $sequence),
             'DTSTAMP:'.($now ?? CarbonImmutable::now())->utc()->format($format),
             ...$dateLines,
             'SUMMARY:'.self::escape($type->title),
             'DESCRIPTION:'.self::escape($description),
-            'LOCATION:'.self::escape($booking->meeting_url ?? $type->location_value ?? ''),
+            'LOCATION:'.self::escape(Conference::location($booking, $type) ?? ''),
         ];
+
+        if (preg_match('#^https?://#i', (string) $booking->meeting_url) === 1) {
+            // RFC 5545 3.8.4.6: the web page of the meeting, so calendars show a join button.
+            // A URI value is not TEXT: commas and semicolons stay as they are, whitespace and control characters go.
+            $lines[] = 'URL:'.preg_replace('/[\x00-\x20\x7F]/', '', (string) $booking->meeting_url);
+        }
 
         if ($cancelled) {
             $lines[] = 'STATUS:CANCELLED';

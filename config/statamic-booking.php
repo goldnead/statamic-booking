@@ -113,6 +113,22 @@ return [
             'include_guest_email' => true,
             'timeout_seconds' => 10,
         ],
+        // Zoom meetings per booking (event type: Conference = Zoom). Create a Server-to-Server OAuth app
+        // in the Zoom Marketplace (scopes meeting:write:meeting:admin, meeting:update:meeting:admin,
+        // meeting:delete:meeting:admin) and copy its three values here.
+        'zoom' => [
+            'account_id' => env('BOOKING_ZOOM_ACCOUNT_ID'),
+            'client_id' => env('BOOKING_ZOOM_CLIENT_ID'),
+            'client_secret' => env('BOOKING_ZOOM_CLIENT_SECRET'),
+            // The Zoom user who hosts the meetings: an e-mail address or user id. `me` is for user-level apps.
+            'user' => env('BOOKING_ZOOM_USER', 'me'),
+            'timeout_seconds' => 10,
+            // Guests wait in the waiting room until the host lets them in. Turn `join_before_host` on only
+            // together with `waiting_room` off (Zoom ignores join_before_host while the waiting room is on).
+            'waiting_room' => true,
+            'join_before_host' => false,
+        ],
+
         // CalDAV (iCloud, Fastmail, Nextcloud, any server) uses the same feed health policy and the same
         // address checks as a calendar subscription: https only, no private addresses unless
         // `feeds.allow_private_hosts` is on. The login goes to the server the host entered (host and port),

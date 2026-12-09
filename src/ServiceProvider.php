@@ -5,6 +5,7 @@ namespace Goldnead\StatamicBooking;
 use Goldnead\BrandContext\Settings\SettingsRegistry;
 use Goldnead\StatamicBooking\Availability\SlotFinder;
 use Goldnead\StatamicBooking\Commands\CalDavSyncCommand;
+use Goldnead\StatamicBooking\Commands\ConferencesCommand;
 use Goldnead\StatamicBooking\Commands\GoogleSyncCommand;
 use Goldnead\StatamicBooking\Commands\MicrosoftSyncCommand;
 use Goldnead\StatamicBooking\Commands\RefreshFeedsCommand;
@@ -122,6 +123,7 @@ class ServiceProvider extends AddonServiceProvider
         $schedule->command(GoogleSyncCommand::class)->everyTenMinutes()->withoutOverlapping(15);
         $schedule->command(MicrosoftSyncCommand::class)->everyTenMinutes()->withoutOverlapping(15);
         $schedule->command(CalDavSyncCommand::class)->everyTenMinutes()->withoutOverlapping(15);
+        $schedule->command(ConferencesCommand::class)->everyTenMinutes()->withoutOverlapping(15);
         $schedule->command(SendRemindersCommand::class)->everyFiveMinutes()->withoutOverlapping(10);
     }
 

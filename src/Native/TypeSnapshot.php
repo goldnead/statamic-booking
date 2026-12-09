@@ -11,6 +11,7 @@ final class TypeSnapshot
         'handle', 'title', 'description', 'duration_minutes', 'price_cents', 'currency',
         'location_type', 'location_value', 'buffer_before_minutes', 'buffer_after_minutes',
         'cancel_cutoff_hours', 'requires_confirmation', 'reminder_minutes_before', 'questions', 'redirect_url',
+        'conference_provider',
     ];
 
     /** @return array<string, mixed> */

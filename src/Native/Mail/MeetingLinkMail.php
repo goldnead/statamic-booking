@@ -1,0 +1,32 @@
+<?php
+
+namespace Goldnead\StatamicBooking\Native\Mail;
+
+use Goldnead\StatamicBooking\Models\Booking;
+use Goldnead\StatamicBooking\Models\EventType;
+
+/**
+ * "Your meeting link": sent to the guest when the link of a video meeting arrives after the confirmation went out.
+ * The attached calendar file has the same UID as the confirmation and a higher SEQUENCE, so the guest's calendar
+ * updates the appointment instead of adding a second one.
+ */
+class MeetingLinkMail extends BookingMail
+{
+    public readonly ?string $meetingUrl;
+
+    public function __construct(Booking $booking, EventType $type, ?string $host)
+    {
+        parent::__construct($booking, $type);
+
+        $this->meetingUrl = $booking->meeting_url;
+        $this->calendar($booking, $type, $host, sequence: 1);
+    }
+
+    public function build(): self
+    {
+        $this->calendarMime('REQUEST');
+
+        return $this->subject(__('statamic-booking::native.meeting_link_subject', ['title' => $this->title]))
+            ->markdown('statamic-booking::mail.meeting-link');
+    }
+}

@@ -8,11 +8,14 @@ use Goldnead\StatamicBooking\Models\MicrosoftCalendarEntry;
 use Goldnead\StatamicBooking\Models\MicrosoftConnection;
 use Goldnead\StatamicBooking\Models\MicrosoftEvent;
 use Goldnead\StatamicBooking\Native\Calendars\BookingEventDetails;
+use Goldnead\StatamicBooking\Native\Conference\Conference;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
 
 class MicrosoftEventSync
 {
+    private const TEAMS_FIELDS = ['isOnlineMeeting' => true, 'onlineMeetingProvider' => 'teamsForBusiness'];
+
     public function __construct(private readonly MicrosoftClient $client) {}
 
     public function sync(string $externalId): void
@@ -46,20 +49,24 @@ class MicrosoftEventSync
         // and payload even if the booking changed since then. A return to a previous target
         // gets a fresh ID because the old mapping was removed with its event.
         // https://learn.microsoft.com/graph/api/resources/event
+        // The Teams request rides along with the create call (and is stored with it, so a retry sends the same).
+        $needsTeams = Conference::needsLink($booking, Conference::TEAMS);
+        $created = $payload + ($needsTeams ? self::TEAMS_FIELDS : []);
         $mapping ??= MicrosoftEvent::create([
             'booking_external_id' => $externalId,
             'microsoft_id' => $account->id,
             'calendar_id' => $target->calendar_id,
             'transaction_id' => (string) Str::uuid(),
             'state_hash' => '',
-            'pending_payload' => $payload,
+            'pending_payload' => $created,
         ]);
         // A retry whose stored request was cleared after a definitive rejection sends the current state again.
         if ($mapping->microsoft_event_id === null && $mapping->pending_payload === null) {
-            $mapping->update(['pending_payload' => $payload]);
+            $mapping->update(['pending_payload' => $created]);
         }
         $id = $this->completeInsert($mapping, $account);
         $hash = $this->hash($payload);
+        $gone = false;
         if ($mapping->state_hash !== $hash) {
             try {
                 $this->client->patchEvent($account, $id, $payload);
@@ -68,12 +75,43 @@ class MicrosoftEventSync
                 if (! in_array($e->status, [404, 410], true)) {
                     throw $e;
                 }
+                $gone = true;
             }
 
             $mapping->update(['state_hash' => $hash, 'synced_at' => CarbonImmutable::now()]);
         }
 
+        if ($needsTeams && ! $gone) {
+            $this->finishTeams($booking, $account, $id);
+        }
+
         $this->clearError($account);
+    }
+
+    /**
+     * Teams through the event: `isOnlineMeeting: true` with `onlineMeetingProvider: "teamsForBusiness"` on create
+     * (https://learn.microsoft.com/graph/api/user-post-events) or update (https://learn.microsoft.com/graph/api/event-update);
+     * the join link is `onlineMeeting.joinUrl` of the event (https://learn.microsoft.com/graph/api/resources/event).
+     * Graph sets `onlineMeeting` once and does not change it again, so the fields are only ever sent while no link is known.
+     * A personal Microsoft account cannot make a Teams meeting with `teamsForBusiness`: that is not verified here
+     * (no such account was at hand); it shows as `teams_unavailable` when Graph answers without a join link.
+     */
+    private function finishTeams(Booking $booking, MicrosoftConnection $account, string $id): void
+    {
+        $info = $this->client->onlineMeeting($account, $id);
+        if ($info['join_url'] === null && ! $info['enabled']) {
+            // The event exists without an online meeting (made while the booking was only requested).
+            $this->client->patchEvent($account, $id, self::TEAMS_FIELDS);
+            $info = $this->client->onlineMeeting($account, $id);
+        }
+
+        if ($info['join_url'] !== null) {
+            Conference::record($booking, ['provider' => Conference::TEAMS, 'status' => 'ok', 'error' => null], $info['join_url']);
+        } elseif ($info['enabled']) {
+            Conference::record($booking, ['provider' => Conference::TEAMS, 'status' => 'pending', 'error' => null]);
+        } else {
+            Conference::record($booking, ['provider' => Conference::TEAMS, 'status' => 'failed', 'error' => 'teams_unavailable']);
+        }
     }
 
     public function isCurrent(Booking $booking, ?MicrosoftEvent $mapping, MicrosoftCalendarEntry $target): bool
@@ -85,6 +123,7 @@ class MicrosoftEventSync
         }
 
         return $mapping !== null && $mapping->microsoft_event_id !== null
+            && ! Conference::needsLink($booking, Conference::TEAMS)
             && $this->sameCalendar($mapping, $target) && $mapping->state_hash === $this->hash($payload);
     }
 
@@ -245,7 +284,8 @@ class MicrosoftEventSync
     /** @param array<string, mixed> $payload */
     private function hash(array $payload): string
     {
-        return sha1((string) json_encode($payload));
+        // The Teams fields are sent once, with the create call: they are not part of the state.
+        return sha1((string) json_encode(array_diff_key($payload, self::TEAMS_FIELDS)));
     }
 
     private function sameCalendar(MicrosoftEvent $mapping, MicrosoftCalendarEntry $target): bool

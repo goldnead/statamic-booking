@@ -19,6 +19,8 @@ use Goldnead\StatamicBooking\Models\Feed;
 use Goldnead\StatamicBooking\Models\Schedule;
 use Goldnead\StatamicBooking\Models\SingleLink;
 use Goldnead\StatamicBooking\Native\Calendars\ExternalCalendars;
+use Goldnead\StatamicBooking\Native\Conference\Conference;
+use Goldnead\StatamicBooking\Native\Conference\ImmediateAttempt;
 use Goldnead\StatamicBooking\Native\Feeds\FeedFetcher;
 use Goldnead\StatamicBooking\Native\Mail\BookingCancelledMail;
 use Goldnead\StatamicBooking\Native\Mail\BookingConfirmationMail;
@@ -422,20 +424,41 @@ class BookingService
             }
 
             $type = $booking->snapshot($type) ?? $type;
+            if ($booking->type_snapshot !== null) {
+                // A booking made before video providers existed keeps "none", whatever the event type says today.
+                $type->conference_provider = $booking->type_snapshot['conference_provider'] ?? null;
+            }
             $this->close($booking, Booking::STATUS_CANCELLED, $now);
+
+            // Only a Zoom meeting moves with the appointment (same link, new time). A Meet or Teams link belongs to
+            // the calendar event, which is a new one for the new row: it gets its own link.
+            $keepsMeeting = Conference::provider($booking) === Conference::ZOOM && isset(Conference::state($booking)['id']);
+            $meta = array_replace($booking->meta ?? [], ['moved_from' => $booking->external_id]);
+            if (! $keepsMeeting) {
+                unset($meta['conference']);
+            }
             $snapshot = $booking->type_snapshot === null ? [] : [
-                'meeting_url' => $booking->meeting_url,
+                // A booking without a meeting of its own (still pending or failed) starts afresh on the new row.
+                'meeting_url' => Conference::provider($booking) !== null && ! $keepsMeeting ? null : $booking->meeting_url,
                 'type_snapshot' => $booking->type_snapshot,
             ];
             $result = $this->reserve($type, $newStartUtc, [
                 'name' => $booking->name,
                 'email' => $booking->email,
                 'timezone' => $booking->timezone,
-                'meta' => array_replace($booking->meta ?? [], ['moved_from' => $booking->external_id]),
+                'meta' => $meta,
             ] + $snapshot, $now);
 
-            if (isset($booking->meta['payment_id'])) {
-                $booking->update(['meta' => array_replace($booking->meta ?? [], ['moved_to' => $result['booking']->external_id])]);
+            $oldMeta = $booking->meta ?? [];
+            if ($keepsMeeting) {
+                // The meeting now belongs to the new row: the old one must not delete it when it is closed.
+                unset($oldMeta['conference']);
+            }
+            if (isset($oldMeta['payment_id'])) {
+                $oldMeta['moved_to'] = $result['booking']->external_id;
+            }
+            if ($oldMeta !== ($booking->meta ?? [])) {
+                $booking->update(['meta' => $oldMeta]);
             }
 
             BookingRescheduled::dispatch($result['booking'], [], $booking->external_id);
@@ -577,7 +600,8 @@ class BookingService
             'scheduled_at' => $start->utc(),
             'duration_minutes' => $type->duration_minutes,
             'type_snapshot' => TypeSnapshot::capture($type, $language ?? app()->getLocale()),
-            'meeting_url' => $type->location_type === 'link' ? $type->location_value : null,
+            // A video provider makes its own link after the commit (Native/Conference); only a fixed link is known now.
+            'meeting_url' => $type->location_type === 'link' && ! in_array($type->conference_provider, Conference::API, true) ? $type->location_value : null,
             'status' => $type->requires_confirmation ? Booking::STATUS_REQUESTED : Booking::STATUS_BOOKED,
             'token_hash' => hash('sha256', $token),
         ]);
@@ -603,6 +627,10 @@ class BookingService
     private function notify(Booking $booking, EventType $type, ?string $token): void
     {
         $this->afterCommitForBrand($booking, function () use ($booking, $type, $token): void {
+            // One try, at most five seconds, so the link is in this very mail. It never throws; without a link the
+            // mails go out as they are and a follow-up mail brings the link once the queue has it.
+            ImmediateAttempt::run($booking);
+
             $host = $this->hostEmail($booking, $type);
             $manageUrl = $token === null ? null : $this->manageUrl($token);
 

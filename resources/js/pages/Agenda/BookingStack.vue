@@ -83,6 +83,10 @@ function displayTime(instant, zone) {
                             <dt class="font-medium">{{ __('statamic-booking::cp.location_value') }}</dt>
                             <dd>{{ detail.location }}</dd>
                         </div>
+                        <div v-if="detail.conference_note">
+                            <dt class="font-medium">{{ __('statamic-booking::cp.conference_provider') }}</dt>
+                            <dd role="status">{{ detail.conference_note }}</dd>
+                        </div>
                         <div v-if="detail.price_cents !== null && detail.currency">
                             <dt class="font-medium">{{ __('statamic-booking::cp.price') }}</dt>
                             <dd>{{ new Intl.NumberFormat(locale, { style: 'currency', currency: detail.currency }).format(detail.price_cents / 100) }}</dd>

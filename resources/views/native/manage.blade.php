@@ -22,8 +22,17 @@
     @if ($booking->scheduled_at)
         <p><time datetime="{{ $booking->scheduled_at->toIso8601String() }}">{{ $formatDate($booking->scheduled_at) }}</time></p>
     @endif
-    @if ($location = $booking->meeting_url ?? $type?->location_value)
+    @if ($location = \Goldnead\StatamicBooking\Native\Conference\Conference::location($booking, $type))
         <p>{{ $t('reminder_location', ['location' => $location]) }}</p>
+    @endif
+    @php
+        $standing = ! $booking->isCancelled() && in_array($booking->status, [\Goldnead\StatamicBooking\Models\Booking::STATUS_BOOKED, \Goldnead\StatamicBooking\Models\Booking::STATUS_RESCHEDULED], true);
+        $videoWanted = \Goldnead\StatamicBooking\Native\Conference\Conference::wants($booking) !== null;
+    @endphp
+    @if ($standing && preg_match('#^https?://#i', (string) $booking->meeting_url) === 1)
+        <p><a href="{{ $booking->meeting_url }}" rel="noopener noreferrer">{{ $t('manage_join') }}</a></p>
+    @elseif ($videoWanted)
+        <p>{{ $t('manage_link_pending') }}</p>
     @endif
     <p><strong>{{ $t('status_label') }}</strong> {{ $t('status_'.($booking->isExpiredHold() ? 'expired' : $booking->status)) }}</p>
     @if ($booking->status === \Goldnead\StatamicBooking\Models\Booking::STATUS_CANCELLED)
