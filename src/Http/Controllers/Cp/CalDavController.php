@@ -6,6 +6,7 @@ use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Models\CalDavCalendarEntry;
 use Goldnead\StatamicBooking\Models\CalDavConnection;
 use Goldnead\StatamicBooking\Models\CalDavEvent;
+use Goldnead\StatamicBooking\Models\Host;
 use Goldnead\StatamicBooking\Native\CalDav\CalDavClient;
 use Goldnead\StatamicBooking\Native\CalDav\CalDavException;
 use Goldnead\StatamicBooking\Native\CalDav\CalDavHealth;
@@ -44,13 +45,16 @@ class CalDavController extends CpController
         }
 
         $accounts = CalDavConnection::accounts()->load('calendars');
+        $defaultHostId = Host::default()->id;
 
         return Inertia::render('statamic-booking::CalDav/Index', [
             'title' => $title,
+            'hosts' => Host::choices(),
             'currentTarget' => TargetCalendar::current(),
             'presets' => $this->presets(),
             'accounts' => $accounts->map(fn (CalDavConnection $account) => [
                 'id' => $account->id,
+                'hostId' => $account->host_id ?? $defaultHostId,
                 'name' => $account->displayName(),
                 'username' => $account->username,
                 'serverUrl' => $account->server_url,
@@ -60,6 +64,7 @@ class CalDavController extends CpController
                 'writeError' => $account->write_error,
                 'writeFailedAt' => $account->write_failed_at?->toIso8601String(),
                 'urls' => [
+                    'host' => cp_route('booking.accounts.host', ['provider' => 'caldav', 'account' => $account->id]),
                     'refresh' => cp_route('booking.caldav.calendars.refresh', $account->id),
                     'disconnect' => cp_route('booking.caldav.disconnect', $account->id),
                 ],

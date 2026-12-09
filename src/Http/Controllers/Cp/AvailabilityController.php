@@ -188,8 +188,18 @@ class AvailabilityController extends CpController
         $note = SetupBlueprint::field('note', 'text', ['validate' => ['nullable', 'string', 'max:255']]);
         $datetime = ['time_enabled' => true, 'time_seconds_enabled' => true, 'format' => 'Y-m-d\TH:i:sP', 'validate' => ['required']];
 
+        // The screen is about one host at a time; with more than one the person picks whose hours these are.
+        $switcher = $host !== null && Host::query()->count() > 1 ? [
+            SetupBlueprint::field('host_switcher', 'host_switcher', [
+                'options' => Host::choices(),
+                'selected' => $host->id,
+                'url' => cp_route('booking.availability'),
+            ]),
+        ] : [];
+
         return SetupBlueprint::make([
             'availability' => [
+                ...$switcher,
                 SetupBlueprint::field('timezone', 'select', ['options' => array_combine($zones, $zones), 'validate' => ['required', 'timezone:all']]),
                 SetupBlueprint::field('weekly', 'grid', $grid + ['fields' => [
                     SetupBlueprint::field('day', 'select', ['options' => SetupBlueprint::options(self::DAYS), 'validate' => ['required', 'in:'.implode(',', self::DAYS)]]),

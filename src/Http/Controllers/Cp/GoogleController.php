@@ -6,6 +6,7 @@ use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Models\GoogleCalendarEntry;
 use Goldnead\StatamicBooking\Models\GoogleConnection;
 use Goldnead\StatamicBooking\Models\GoogleEvent;
+use Goldnead\StatamicBooking\Models\Host;
 use Goldnead\StatamicBooking\Native\Calendars\TargetCalendar;
 use Goldnead\StatamicBooking\Native\Google\GoogleClient;
 use Goldnead\StatamicBooking\Native\Google\GoogleException;
@@ -50,14 +51,17 @@ class GoogleController extends CpController
 
         $accounts = GoogleConnection::accounts()->load('calendars');
         $target = GoogleCalendarEntry::target();
+        $defaultHostId = Host::default()->id;
 
         return Inertia::render('statamic-booking::Google/Index', [
             'title' => $title,
+            'hosts' => Host::choices(),
             'currentTarget' => TargetCalendar::current(),
             'configured' => $this->google()->configured(),
             'redirectUri' => $this->google()->redirectUri(),
             'accounts' => $accounts->map(fn (GoogleConnection $account) => [
                 'id' => $account->id,
+                'hostId' => $account->host_id ?? $defaultHostId,
                 'email' => $account->email,
                 'status' => $account->status,
                 'lastError' => $account->last_error,
@@ -65,6 +69,7 @@ class GoogleController extends CpController
                 'canRead' => $account->grants(GoogleClient::SCOPE_FREEBUSY),
                 'canWrite' => $account->grants(GoogleClient::SCOPE_EVENTS),
                 'urls' => [
+                    'host' => cp_route('booking.accounts.host', ['provider' => 'google', 'account' => $account->id]),
                     'refresh' => cp_route('booking.google.calendars.refresh', $account->id),
                     'disconnect' => cp_route('booking.google.disconnect', $account->id),
                 ],

@@ -7,14 +7,19 @@ use Goldnead\StatamicBooking\Casts\UtcDateTime;
 use Goldnead\StatamicBooking\Models\Block;
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\EventType;
+use Goldnead\StatamicBooking\Models\GroupSession;
 use Goldnead\StatamicBooking\Models\Host;
 use Goldnead\StatamicBooking\Models\Override;
 use Goldnead\StatamicBooking\Models\Schedule;
+use Goldnead\StatamicBooking\Native\BookingService;
 use Goldnead\StatamicBooking\Native\Conference\Conference;
 use Goldnead\StatamicBooking\Native\TypeSnapshot;
 use Goldnead\StatamicBooking\Support\Setup;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Http\JsonResponse;
+use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
+use Illuminate\Support\Collection as SupportCollection;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Validation\ValidationException;
 use Inertia\Inertia;
@@ -36,6 +41,10 @@ class AgendaController extends CpController
             'agendaUrl' => cp_route('booking.agenda'),
             'eventsUrl' => cp_route('booking.agenda.events'),
             'bookingUrl' => cp_route('booking.agenda.booking', ['booking' => 'BOOKING_ID']),
+            'sessionUrl' => cp_route('booking.agenda.session', ['session' => 'SESSION_ID']),
+            // The filter only shows with more than one host; `host` is the one chosen (null: all of them).
+            'hosts' => Host::choices(),
+            'host' => $request->filled('host') && Host::query()->whereKey((int) $request->query('host'))->exists() ? (int) $request->query('host') : null,
             'timezone' => $timezone,
             'view' => $request->query('view') === 'month' ? 'month' : 'week',
             'date' => $date->passes() ? $date->validated()['date'] : CarbonImmutable::now($timezone)->toDateString(),
@@ -85,8 +94,8 @@ class AgendaController extends CpController
         $longest = (int) Booking::query()->max('duration_minutes');
         $bookings = $query->where('scheduled_at', '>=', UtcDateTime::format($first->utc()->subMinutes($longest)))
             ->with('eventType')->orderBy('scheduled_at')->orderBy('id')->get()
-            ->filter(fn (Booking $booking) => $booking->scheduled_at >= $first || $this->bookingEnd($booking) > $first)
-            ->map(fn (Booking $booking) => $this->event($booking, $zone))->values();
+            ->filter(fn (Booking $booking) => $booking->scheduled_at >= $first || $this->bookingEnd($booking) > $first);
+        $bookings = $this->entries($bookings, $zone);
 
         $blocks = Block::query()->when($filtered, fn ($query) => $query->forHost($host))->where('starts_at', '<', $to)->where('ends_at', '>', $from)
             ->orderBy('starts_at')->get()->map(fn (Block $block) => [
@@ -151,6 +160,92 @@ class AgendaController extends CpController
         ])->header('Cache-Control', 'private, no-store');
     }
 
+    /** One group session with its guests: the seats, who sits in them, and what cancelling the session would do. */
+    public function session(string $session): JsonResponse
+    {
+        if ($this->setup()) {
+            return $this->unavailable();
+        }
+
+        $record = GroupSession::query()->with('eventType')->findOrFail($session);
+        $zone = Host::siteTimezone();
+        $guests = $record->bookings()->orderBy('id')->get();
+        $first = $guests->first();
+        $type = $first?->snapshot($record->eventType) ?? $record->eventType;
+        $end = $record->starts_at->utc()->addMinutes((int) ($first->duration_minutes ?? $type->duration_minutes ?? 0));
+
+        return response()->json([
+            'kind' => 'session',
+            'id' => $record->id,
+            'event_type' => $type?->title,
+            'status' => $record->status,
+            'start' => $record->starts_at->setTimezone($zone)->toIso8601String(),
+            'end' => $end->setTimezone($zone)->toIso8601String(),
+            'capacity' => $record->capacity,
+            'seats_taken' => $record->seatsTaken(),
+            'host' => $record->host?->name,
+            'guests' => $guests->map(fn (Booking $guest) => [
+                'id' => $guest->id,
+                'name' => $guest->name,
+                'email' => $guest->email,
+                'status' => $guest->status,
+            ])->values(),
+            'can_cancel' => $record->status === GroupSession::STATUS_OPEN && (bool) request()->user()?->can('manage bookings'),
+            'cancel_url' => cp_route('booking.agenda.session.cancel', $record->id),
+        ])->header('Cache-Control', 'private, no-store');
+    }
+
+    public function cancelSession(string $session): RedirectResponse
+    {
+        $record = GroupSession::query()->findOrFail($session);
+        if ($record->status !== GroupSession::STATUS_OPEN) {
+            return back()->with('error', __('statamic-booking::cp.agenda.session_cancel_failed'));
+        }
+
+        $count = app(BookingService::class)->cancelSession($record);
+
+        return back()->with('success', __('statamic-booking::cp.agenda.session_cancelled', ['count' => $count]));
+    }
+
+    /**
+     * The calendar entries of some bookings: one per single or collective booking, and one per group session
+     * (the guests of a session are not drawn one by one). Sorted by start.
+     *
+     * @param  Collection<int, Booking>  $bookings
+     * @return SupportCollection<int, array<string, mixed>>
+     */
+    private function entries(Collection $bookings, string $zone): SupportCollection
+    {
+        $sessions = GroupSession::query()->whereIn('id', $bookings->pluck('session_id')->filter()->unique()->all())->get()->keyBy('id');
+        $events = $bookings->filter(fn (Booking $booking) => ! $sessions->has($booking->session_id))
+            ->map(fn (Booking $booking) => $this->event($booking, $zone));
+
+        foreach ($bookings->filter(fn (Booking $booking) => $sessions->has($booking->session_id))->groupBy('session_id') as $id => $guests) {
+            $session = $sessions->get($id);
+            $first = $guests->first();
+            $title = $first->snapshot()->title ?? $first->meta['title'] ?? $first->eventType?->title;
+            $taken = $session->seatsTaken();
+            $status = $session->status === GroupSession::STATUS_CANCELLED ? Booking::STATUS_CANCELLED
+                : collect(Booking::statuses())->first(fn (string $status) => $guests->contains('status', $status), $first->status);
+            $events->push([
+                'id' => 's'.$session->id,
+                'session_id' => $session->id,
+                'external_id' => null,
+                'name' => __('statamic-booking::cp.agenda.session_title', ['title' => $title, 'taken' => $taken, 'capacity' => $session->capacity]),
+                'status' => $status,
+                'start' => $session->starts_at->setTimezone($zone)->toIso8601String(),
+                'end' => $this->bookingEnd($first)?->setTimezone($zone)->toIso8601String(),
+                'event_type' => $title,
+                'endpoint' => $first->endpoint,
+                'seats_taken' => $taken,
+                'capacity' => $session->capacity,
+                'guests' => $guests->map(fn (Booking $guest) => ['id' => $guest->id, 'name' => $guest->name, 'status' => $guest->status])->values(),
+            ]);
+        }
+
+        return $events->sortBy(fn (array $event) => strtotime($event['start']))->values();
+    }
+
     /** What the host should know about the video meeting of a booking, or null when there is nothing to say. */
     private function conferenceNote(Booking $booking): ?string
     {
@@ -179,6 +274,8 @@ class AgendaController extends CpController
             (new Schedule)->getTable(),
             (new Override)->getTable(),
             (new Block)->getTable(),
+            (new GroupSession)->getTable(),
+            (new Host)->getTable(),
         );
     }
 

@@ -1,12 +1,18 @@
 <script setup>
 import { computed, ref, watch } from 'vue';
-import { Alert, Badge, Button, Card, Panel, PanelHeader, Skeleton, Stack, Text } from '@statamic/cms/ui';
+import { router } from '@statamic/cms/inertia';
+import { Alert, Badge, Button, Card, ConfirmationModal, Panel, PanelHeader, Skeleton, Stack, Text } from '@statamic/cms/ui';
 import { agendaKey, fetchJson, formatInstant, statusClasses, statusColor, statusKey, statusSymbol } from './helpers';
 
-const props = defineProps(['bookingId', 'bookingUrl', 'timezone', 'locale']);
-const emit = defineEmits(['close']);
+const props = defineProps(['bookingId', 'bookingUrl', 'sessionUrl', 'timezone', 'locale']);
+const emit = defineEmits(['close', 'changed']);
 const detail = ref(null);
 const failed = ref(false);
+const confirming = ref(false);
+const busy = ref(false);
+
+// A group session is `s<id>` in the calendar (its guests are not drawn one by one); a booking is its number.
+const isSession = (id) => typeof id === 'string' && id.startsWith('s');
 
 watch(() => props.bookingId, async (id, _, cleanup) => {
     if (id === null) return;
@@ -16,12 +22,27 @@ watch(() => props.bookingId, async (id, _, cleanup) => {
     failed.value = false;
 
     try {
-        const result = await fetchJson(props.bookingUrl.replace('BOOKING_ID', id), request.signal);
+        const url = isSession(id) ? props.sessionUrl.replace('SESSION_ID', id.slice(1)) : props.bookingUrl.replace('BOOKING_ID', id);
+        const result = await fetchJson(url, request.signal);
         if (!request.signal.aborted) detail.value = result;
     } catch {
         if (!request.signal.aborted) failed.value = true;
     }
 });
+
+function cancelSession() {
+    router.post(detail.value.cancel_url, {}, {
+        preserveScroll: true,
+        preserveState: true,
+        onStart: () => (busy.value = true),
+        onSuccess: () => emit('changed'),
+        onFinish: () => {
+            busy.value = false;
+            confirming.value = false;
+            emit('close');
+        },
+    });
+}
 
 const videoUrl = computed(() => {
     try {
@@ -46,13 +67,53 @@ function displayTime(instant, zone) {
     <Stack :open="bookingId !== null" size="narrow" :title="__(agendaKey('details'))" icon="calendar"
         @update:open="!$event && emit('close')">
         <Panel>
-            <PanelHeader :title="detail?.name || __(agendaKey('details'))" />
+            <PanelHeader :title="detail?.name || detail?.event_type || __(agendaKey('details'))" />
             <Card>
                 <Alert v-if="failed" variant="error" :text="__(agendaKey('detail_error'))" />
                 <div v-else-if="!detail" role="status" class="space-y-2">
                     <Text variant="subtle" :text="__(agendaKey('detail_loading'))" />
                     <Skeleton class="h-24 w-full rounded-lg" />
                 </div>
+                <template v-else-if="detail.kind === 'session'">
+                    <dl class="mb-4 space-y-3 break-words text-sm">
+                        <div>
+                            <dt class="font-medium">{{ __(agendaKey('event_type')) }}</dt>
+                            <dd>{{ detail.event_type }}</dd>
+                        </div>
+                        <div v-if="detail.host">
+                            <dt class="font-medium">{{ __(agendaKey('host')) }}</dt>
+                            <dd>{{ detail.host }}</dd>
+                        </div>
+                        <div v-if="displayTime(detail.start, timezone)">
+                            <dt class="font-medium">{{ __(agendaKey('host_timezone'), { zone: timezone }) }}</dt>
+                            <dd>{{ __(agendaKey('time_range'), { start: displayTime(detail.start, timezone), end: displayTime(detail.end, timezone) }) }}</dd>
+                        </div>
+                        <div>
+                            <dt class="font-medium">{{ __(agendaKey('session_guests')) }}</dt>
+                            <dd>{{ __(agendaKey('session_seats'), { taken: detail.seats_taken, capacity: detail.capacity }) }}</dd>
+                        </div>
+                    </dl>
+                    <Text v-if="!detail.guests.length" variant="subtle" :text="__(agendaKey('session_no_guests'))" />
+                    <ul v-else class="mb-4 divide-y divide-gray-200 text-sm dark:divide-gray-700">
+                        <li v-for="guest in detail.guests" :key="guest.id" class="flex items-center justify-between gap-3 py-2">
+                            <span class="min-w-0 break-words">{{ guest.name || __(agendaKey('unnamed')) }}</span>
+                            <Badge pill :color="statusColor(guest.status)" :class="statusClasses(guest.status)">
+                                <span aria-hidden="true">{{ statusSymbol(guest.status) }}</span>
+                                <span>{{ __(statusKey(guest.status)) }}</span>
+                            </Badge>
+                        </li>
+                    </ul>
+                    <Button v-if="detail.can_cancel" variant="danger" :text="__(agendaKey('cancel_session'))" @click="confirming = true" />
+                    <ConfirmationModal
+                        v-model:open="confirming"
+                        :title="__(agendaKey('cancel_session'))"
+                        :body-text="__(agendaKey('cancel_session_confirm'))"
+                        :button-text="__(agendaKey('cancel_session'))"
+                        :busy="busy"
+                        danger
+                        @confirm="cancelSession"
+                    />
+                </template>
                 <template v-else>
                     <Badge pill :color="statusColor(detail.status)" :class="statusClasses(detail.status)">
                         <span aria-hidden="true">{{ statusSymbol(detail.status) }}</span>
