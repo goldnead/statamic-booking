@@ -224,7 +224,7 @@ class MicrosoftEventSync
         }
 
         $requested = $booking->status === Booking::STATUS_REQUESTED;
-        $details = (new BookingEventDetails)->forBooking($booking, $requested);
+        $details = (new BookingEventDetails)->forBooking($booking, $requested, 'microsoft');
         $start = $start->utc();
         $end = $start->addMinutes($booking->duration_minutes ?? 0);
 

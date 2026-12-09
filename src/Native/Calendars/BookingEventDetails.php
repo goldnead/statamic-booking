@@ -8,8 +8,12 @@ use Goldnead\StatamicBooking\Native\TypeSnapshot;
 class BookingEventDetails
 {
     /** @return array{summary: string, description: string, location: string|null} */
-    public function forBooking(Booking $booking, bool $requested): array
+    public function forBooking(Booking $booking, bool $requested, string $provider = 'google'): array
     {
+        // A shared calendar shows the description to everyone who can read it: whether the guest's address
+        // goes in is a decision per provider (`native.<provider>.include_guest_email`).
+        $withEmail = (bool) config('statamic-booking.native.'.$provider.'.include_guest_email', $provider !== 'caldav');
+
         // Der Snapshot haelt Titel, Ort und Fragen so, wie der Gast sie gebucht hat.
         $type = $booking->snapshot();
         $title = $type !== null ? $type->title : __('statamic-booking::native.google_event_fallback');
@@ -20,7 +24,9 @@ class BookingEventDetails
 
         $location = $booking->meeting_url ?? ($type !== null && $type->location_type !== 'link' ? $type->location_value : null);
 
-        $description = [__('statamic-booking::native.google_event_guest', ['name' => $this->line((string) $booking->name), 'email' => $this->line((string) $booking->email)])];
+        $description = [$withEmail
+            ? __('statamic-booking::native.google_event_guest', ['name' => $this->line((string) $booking->name), 'email' => $this->line((string) $booking->email)])
+            : __('statamic-booking::native.google_event_guest_without_email', ['name' => $this->line((string) $booking->name)])];
         foreach (TypeSnapshot::answers($booking) as $answer) {
             $text = $this->line(TypeSnapshot::answerText($answer['value']));
             if ($text !== '') {

@@ -7,6 +7,7 @@
 
 import AgendaIndex from './pages/Agenda/Index.vue';
 import BookingsIndex from './pages/Bookings/Index.vue';
+import CalDavIndex from './pages/CalDav/Index.vue';
 import CalendarSubscription from './CalendarSubscription.vue';
 import GoogleIndex from './pages/Google/Index.vue';
 import MicrosoftIndex from './pages/Microsoft/Index.vue';
@@ -20,6 +21,7 @@ Statamic.booting(() => {
     Statamic.$inertia.register('statamic-booking::Bookings/Index', BookingsIndex);
     Statamic.$inertia.register('statamic-booking::Google/Index', GoogleIndex);
     Statamic.$inertia.register('statamic-booking::Microsoft/Index', MicrosoftIndex);
+    Statamic.$inertia.register('statamic-booking::CalDav/Index', CalDavIndex);
     Statamic.$inertia.register('statamic-booking::Agenda/Index', AgendaIndex);
     Statamic.$inertia.register('statamic-booking::SetupRequired', SetupRequired);
     Statamic.$inertia.register('statamic-booking::SingleLinks/Index', SingleLinksIndex);

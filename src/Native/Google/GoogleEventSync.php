@@ -211,7 +211,7 @@ class GoogleEventSync
             return null;
         }
 
-        $details = (new BookingEventDetails)->forBooking($booking, $status === 'tentative');
+        $details = (new BookingEventDetails)->forBooking($booking, $status === 'tentative', 'google');
 
         $payload = [
             'summary' => $details['summary'],

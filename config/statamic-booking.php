@@ -96,6 +96,10 @@ return [
             // this calendar.
             'mark_busy' => false,
 
+            // Whether the guest's email address is written into the event description. On by default;
+            // turn it off when the calendar is shared with people who should not see it.
+            'include_guest_email' => true,
+
             'timeout_seconds' => 10,
         ],
         // Microsoft Graph uses the same feed health policy. The common tenant accepts
@@ -106,7 +110,22 @@ return [
             'tenant' => env('BOOKING_MICROSOFT_TENANT', 'common'),
             'horizon_days' => 90,
             'mark_busy' => false,
+            'include_guest_email' => true,
             'timeout_seconds' => 10,
+        ],
+        // CalDAV (iCloud, Fastmail, Nextcloud, any server) uses the same feed health policy and the same
+        // address checks as a calendar subscription: https only, no private addresses unless
+        // `feeds.allow_private_hosts` is on. The login goes to the server the host entered (host and port),
+        // to pNN-caldav.icloud.com when the entered server is caldav.icloud.com, and to `allowed_hosts`.
+        'caldav' => [
+            'horizon_days' => 90,
+            'mark_busy' => false,
+            // Shared iCloud/Nextcloud calendars show the description to everyone with access: off by default.
+            'include_guest_email' => false,
+            'timeout_seconds' => 10,
+            'allowed_hosts' => [],
+            // Ports the server address may use (and a redirect may point to). 443 only by default.
+            'allowed_ports' => [443],
         ],
     ],
 
