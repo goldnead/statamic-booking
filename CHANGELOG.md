@@ -4,6 +4,8 @@
 
 ### Added
 
+- **Control Panel calendar view** with week and month grids, booking details, availability and schedule exceptions in the host timezone.
+
 - **Native appointments without Cal.com.** Event types (Control Panel: Bookings → Event types), a weekly schedule with date overrides and blocks (Availability), and iCal feeds as busy times (Calendars). Slots are computed by `SlotFinder`. Guests get confirmation, request, cancellation and reminder mails with an `.ics` attachment, the host gets a notification, and the manage page lets them cancel or reschedule. Run `php artisan migrate` first.
 - **Picker tag** `{{ booking:picker }}` renders the slot picker and booking form. Parameters: `type` (required, the handle of an active event type), `days` (default 14, range 1–42), `locale` (default: the site's locale) and `class`. The first page of slots and the form work without JavaScript.
 - **Routes** in `routes/web.php`: `/!/statamic-booking/native/{type}/slots`, `{type}/book`, `booked`, `manage/{token}` with its cancel and reschedule routes, and the picker assets. `routes/cp.php` adds the setup, availability and action routes under `booking.*`.

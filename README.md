@@ -1,5 +1,6 @@
 <!-- statamic:hide -->
 # Statamic Booking
+
 > Takes appointments on your own site, and records Cal.com bookings in Statamic — signed, idempotent, and out of your way.
 <!-- /statamic:hide -->
 
@@ -190,6 +191,10 @@ Viewing needs the `access bookings utility` permission; acting on native booking
 `manage bookings`, and event types, availability and calendars need `manage booking setup`. All three
 appear in Statamic's own permission list once the addon is installed. **This is the only place names and addresses are shown** — the Antlers
 tags, which anyone can drop into a public template, carry none of it.
+
+### Kalenderansicht im CP
+
+Unter **Buchungen → Kalenderansicht** zeigt die Wochen- oder Monatsansicht Buchungen, buchbare Zeitfenster und Sperren in der Gastgeber-Zeitzone. Ein Klick öffnet die Buchungsdetails mit einem Link zur Buchungsliste. Dort lassen sich Buchungen weiterhin bestätigen oder absagen. Die Ansicht benötigt das Recht `access bookings utility`.
 
 ## Configuration
 

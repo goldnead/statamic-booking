@@ -1,5 +1,6 @@
 <?php
 
+use Goldnead\StatamicBooking\Http\Controllers\Cp\AgendaController;
 use Goldnead\StatamicBooking\Http\Controllers\Cp\AvailabilityController;
 use Goldnead\StatamicBooking\Http\Controllers\Cp\BookingActionController;
 use Goldnead\StatamicBooking\Http\Controllers\Cp\CalendarsController;
@@ -8,6 +9,12 @@ use Goldnead\StatamicBooking\Http\Controllers\Cp\SetupActionController;
 use Illuminate\Support\Facades\Route;
 
 Route::prefix('booking')->name('booking.')->group(function () {
+    Route::middleware('can:access bookings utility')->group(function () {
+        Route::get('agenda', [AgendaController::class, 'index'])->name('agenda');
+        Route::get('agenda/events', [AgendaController::class, 'events'])->name('agenda.events');
+        Route::get('agenda/bookings/{booking}', [AgendaController::class, 'booking'])->whereNumber('booking')->name('agenda.booking');
+    });
+
     Route::middleware(['can:access bookings utility', 'can:manage bookings'])->group(function () {
         Route::post('bookings/actions', [BookingActionController::class, 'run'])->name('bookings.actions');
         Route::post('bookings/actions/list', [BookingActionController::class, 'bulkActions']);
