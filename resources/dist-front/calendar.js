@@ -12,6 +12,7 @@ for (const calendar of document.querySelectorAll('[data-booking-calendar]')) {
 	const dateLabel = format({ dateStyle: 'full' });
 	const monthLabel = format({ month: 'long', year: 'numeric' });
 	let { month, selected } = data;
+	let wanted = month; // the month last asked for: steps count from here, not from what is drawn yet
 	let unavailable, groups, busy, booked, latest = 0;
 	let seats = new Map();
 
@@ -31,7 +32,7 @@ for (const calendar of document.querySelectorAll('[data-booking-calendar]')) {
 	function navigation() {
 		const arrows = [...find('nav').children];
 		for (const control of arrows) {
-			const target = iso(monthDate(month, +control.dataset.step)).slice(0, 7);
+			const target = iso(monthDate(wanted, +control.dataset.step)).slice(0, 7);
 			control.dataset.target = target;
 			if (inRange(target)) control.href = link(target);
 			else control.removeAttribute('href');
@@ -117,6 +118,8 @@ for (const calendar of document.querySelectorAll('[data-booking-calendar]')) {
 	}
 	async function load(target, day, focus, message = '', refresh = false) {
 		const [first, last] = bounds(target), run = ++latest;
+		wanted = target;
+		navigation();
 		controls(true);
 		list.setAttribute('aria-busy', 'true');
 		if (day && target === month) { // the click counts at once: new day gold, old times parked until the data is there
@@ -192,7 +195,7 @@ for (const calendar of document.querySelectorAll('[data-booking-calendar]')) {
 		}
 		if (['PageUp', 'PageDown'].includes(event.key)) {
 			event.preventDefault();
-			const next = monthDate(month, event.key === 'PageUp' ? -1 : 1);
+			const next = monthDate(wanted, event.key === 'PageUp' ? -1 : 1);
 			const target = iso(next).slice(0, 7);
 			const day = Math.min(+cell.dataset.day.slice(8), shift(monthDate(target, 1), -1).getUTCDate());
 			if (!booked && inRange(target)) load(target, null, iso(shift(next, day - 1)));

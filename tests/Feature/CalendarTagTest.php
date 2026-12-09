@@ -248,6 +248,9 @@ class CalendarTagTest extends TestCase
         $this->assertStringContainsString('if (booked || !anchor.href) return;', $calendar, 'the grid is never locked while data loads');
         $this->assertStringContainsString('pending(list, dateLabel(new Date(day)))', $calendar);
         $this->assertStringContainsString('if (run !== latest) return true;', $calendar);
+        // Month steps (arrows, PageUp/PageDown) count from the month last requested, not from the one drawn so far.
+        $this->assertStringContainsString('monthDate(wanted, +control.dataset.step)', $calendar);
+        $this->assertStringContainsString("monthDate(wanted, event.key === 'PageUp' ? -1 : 1)", $calendar);
         $this->assertStringContainsString('[data-slot-list][aria-busy=true]', file_get_contents(__DIR__.'/../../resources/dist-front/calendar.css'));
         // Empty submit marks every invalid field with its own message; a valid field loses mark and message at once.
         $this->assertStringContainsString('export function checkForm(form, messages)', $options);
