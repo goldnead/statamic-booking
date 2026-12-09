@@ -5,6 +5,11 @@ namespace Goldnead\StatamicBooking\Native\Calendars;
 use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Contracts\RefreshesBusySource;
 use Goldnead\StatamicBooking\Models\Booking;
+use Goldnead\StatamicBooking\Native\Conference\Conference;
+use Goldnead\StatamicBooking\Native\Conference\SyncZoomMeeting;
+use Goldnead\StatamicBooking\Native\Conference\ZoomMeetingSync;
+use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -21,18 +26,19 @@ class ExternalCalendars
 
         DB::afterCommit(function () use ($externalId): void {
             try {
+                // A Zoom meeting follows the booking as well (made, moved, deleted), whatever the calendar target is.
+                $current = Booking::query()->where('external_id', $externalId)->first();
+                if ($current !== null && (Conference::provider($current) === Conference::ZOOM || (Conference::state($current)['provider'] ?? null) === Conference::ZOOM)
+                    && ! ZoomMeetingSync::isCurrent($current)) {
+                    self::queue(new SyncZoomMeeting($externalId));
+                }
+
                 foreach (TargetCalendar::writers() as $writer) {
                     if (! $writer->writes()) {
                         continue;
                     }
 
-                    $pending = dispatch($writer->job($externalId));
-                    if (config('queue.connections.'.config('queue.default').'.driver') === 'sync' && ! app()->runningInConsole()) {
-                        $pending->afterResponse();
-                    }
-
-                    // PendingDispatch dispatches in its destructor. Catch dispatch errors here too.
-                    unset($pending);
+                    self::queue($writer->job($externalId));
 
                     return;
                 }
@@ -43,6 +49,24 @@ class ExternalCalendars
                 ]);
             }
         });
+    }
+
+    /** The lock every sync job of one booking shares (calendar writers and the Zoom meeting), also taken by the immediate attempt. */
+    public static function lockKey(string $externalId): string
+    {
+        // The key Laravel's `WithoutOverlapping($externalId)->shared()` takes with its default prefix.
+        return (new WithoutOverlapping($externalId))->shared()->getLockKey(new \stdClass);
+    }
+
+    public static function queue(ShouldQueue $job): void
+    {
+        $pending = dispatch($job);
+        if (config('queue.connections.'.config('queue.default').'.driver') === 'sync' && ! app()->runningInConsole()) {
+            $pending->afterResponse();
+        }
+
+        // PendingDispatch dispatches in its destructor. Catch dispatch errors here too.
+        unset($pending);
     }
 
     /** Total seconds a guest request waits for providers; later ones fall back to their cache and health rule. */

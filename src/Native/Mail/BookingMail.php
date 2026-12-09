@@ -5,6 +5,7 @@ namespace Goldnead\StatamicBooking\Native\Mail;
 use Goldnead\StatamicBooking\Integrations\EmailTemplates\BookingTemplates;
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\EventType;
+use Goldnead\StatamicBooking\Native\Conference\Conference;
 use Goldnead\StatamicBooking\Native\Ics;
 use Goldnead\StatamicBooking\Native\TypeSnapshot;
 use Illuminate\Mail\Mailable;
@@ -40,7 +41,7 @@ abstract class BookingMail extends Mailable
         $this->guestName = $booking->name;
         $this->guestEmail = $booking->email;
         $this->timezone = $booking->timezone ?? 'UTC';
-        $this->location = $booking->meeting_url ?? $type->location_value;
+        $this->location = Conference::location($booking, $type);
         $this->answers = TypeSnapshot::answers($booking);
     }
 
@@ -80,9 +81,9 @@ abstract class BookingMail extends Mailable
 
     protected ?string $calendarData = null;
 
-    protected function calendar(Booking $booking, EventType $type, ?string $host, bool $cancelled = false): void
+    protected function calendar(Booking $booking, EventType $type, ?string $host, bool $cancelled = false, int $sequence = 0): void
     {
-        $this->calendarData = Ics::render($booking, $type, $host, $cancelled);
+        $this->calendarData = Ics::render($booking, $type, $host, $cancelled, sequence: $sequence);
     }
 
     protected function calendarMime(string $method): void

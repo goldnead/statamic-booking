@@ -3,6 +3,7 @@
 namespace Goldnead\StatamicBooking\Http\Controllers\Cp;
 
 use Goldnead\StatamicBooking\Models\EventType;
+use Goldnead\StatamicBooking\Native\Conference\Conference;
 use Goldnead\StatamicBooking\Support\Setup;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Http\Request;
@@ -100,6 +101,11 @@ class EventTypesController extends SetupListingController
             )->validate();
         }
 
+        $values['conference_provider'] = ($values['conference_provider'] ?? null) ?: Conference::NONE;
+        if ($values['conference_provider'] === Conference::LINK && ! (($values['location_type'] ?? null) === 'link' && filled($values['location_value'] ?? null))) {
+            throw ValidationException::withMessages(['conference_provider' => __('statamic-booking::cp.conference_link_needs_value')]);
+        }
+
         $price = Arr::pull($values, 'price');
         $values['price_cents'] = $price === null || $price === '' ? null : (int) round((float) $price * 100);
         $durations = array_values(Arr::pull($values, 'durations') ?? []);
@@ -149,7 +155,15 @@ class EventTypesController extends SetupListingController
 
     private function setup(): ?Response
     {
-        return Setup::guardColumns(__('statamic-booking::cp.event-types'), $this->model()->getTable(), 'durations', 'redirect_url');
+        return Setup::guardColumns(__('statamic-booking::cp.event-types'), $this->model()->getTable(), 'durations', 'redirect_url', 'conference_provider');
+    }
+
+    /** What the providers need, with a warning for each one that is not ready (the form saves anyway: bookings then run without a link). */
+    private function conferenceInstructions(): string
+    {
+        $warnings = array_filter(array_map(Conference::hint(...), Conference::API));
+
+        return trim(__('statamic-booking::cp.conference_instructions').' '.implode(' ', $warnings));
     }
 
     private function form(EventType $record, string $title): PublishForm
@@ -186,6 +200,12 @@ class EventTypesController extends SetupListingController
             SetupBlueprint::field('description', 'textarea', ['validate' => ['nullable', 'string']]),
             SetupBlueprint::field('location_type', 'select', ['options' => $locations, 'validate' => ['required', (string) Rule::in(array_keys($locations))]]),
             SetupBlueprint::field('location_value', 'text', ['validate' => ['nullable', 'string', 'max:255']]),
+            SetupBlueprint::field('conference_provider', 'select', [
+                'options' => SetupBlueprint::options(Conference::providers()),
+                'default' => Conference::NONE,
+                'instructions' => $this->conferenceInstructions(),
+                'validate' => ['nullable', (string) Rule::in(Conference::providers())],
+            ]),
             SetupBlueprint::field('redirect_url', 'text', [
                 'instructions' => __('statamic-booking::cp.redirect_url_instructions'),
                 'validate' => ['nullable', 'string', 'max:2048', 'url:http,https'],

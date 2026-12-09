@@ -21,6 +21,7 @@ use Illuminate\Validation\ValidationException;
  * @property string|null $description
  * @property string $location_type
  * @property string|null $location_value
+ * @property string|null $conference_provider
  * @property int|null $price_cents
  * @property string $currency
  * @property int|null $reminder_minutes_before

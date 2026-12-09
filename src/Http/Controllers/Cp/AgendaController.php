@@ -9,6 +9,7 @@ use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Models\Override;
 use Goldnead\StatamicBooking\Models\Schedule;
+use Goldnead\StatamicBooking\Native\Conference\Conference;
 use Goldnead\StatamicBooking\Native\TypeSnapshot;
 use Goldnead\StatamicBooking\Support\Setup;
 use Illuminate\Http\JsonResponse;
@@ -135,11 +136,31 @@ class AgendaController extends CpController
             'duration_minutes' => $record->duration_minutes,
             'answers' => is_array($answers) ? array_filter($answers, 'is_scalar') : [],
             'labelled_answers' => TypeSnapshot::answers($record),
-            'location' => $record->meeting_url ?? $type?->location_value,
+            'location' => Conference::location($record, $type),
+            'conference_note' => $this->conferenceNote($record),
             'price_cents' => $type?->price_cents,
             'currency' => $type?->currency,
             'listing_url' => cp_route('utilities.bookings', ['search' => $record->external_id]),
         ])->header('Cache-Control', 'private, no-store');
+    }
+
+    /** What the host should know about the video meeting of a booking, or null when there is nothing to say. */
+    private function conferenceNote(Booking $booking): ?string
+    {
+        if (Conference::wants($booking) === null) {
+            return null;
+        }
+
+        $state = Conference::state($booking);
+        $error = (string) ($state['error'] ?? '');
+        $status = $state['status'] ?? 'pending';
+
+        return match (true) {
+            $status === 'failed' => __('statamic-booking::cp.agenda_conference_failed', ['error' => $error]),
+            $error !== '' => __('statamic-booking::cp.agenda_conference_update_failed', ['error' => $error]),
+            $status === 'pending' || blank($booking->meeting_url) => __('statamic-booking::cp.agenda_conference_pending'),
+            default => null,
+        };
     }
 
     private function setup(): ?Response

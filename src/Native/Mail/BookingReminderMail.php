@@ -4,6 +4,7 @@ namespace Goldnead\StatamicBooking\Native\Mail;
 
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\EventType;
+use Goldnead\StatamicBooking\Native\Conference\Conference;
 use Illuminate\Mail\Mailables\Content;
 
 class BookingReminderMail extends BookingMail
@@ -17,7 +18,7 @@ class BookingReminderMail extends BookingMail
         parent::__construct($booking, $type);
 
         $type = $booking->snapshot($type) ?? $type;
-        $this->meetingUrl = $booking->meeting_url ?? ($type->location_type === 'link' ? $type->location_value : null);
+        $this->meetingUrl = $booking->meeting_url ?? ($type->location_type === 'link' && Conference::provider($booking) === null ? $type->location_value : null);
         $this->locationLabel = $type->location_type === 'link' ? null : $type->location_value;
     }
 

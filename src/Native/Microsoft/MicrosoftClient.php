@@ -4,6 +4,7 @@ namespace Goldnead\StatamicBooking\Native\Microsoft;
 
 use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Models\MicrosoftConnection;
+use Goldnead\StatamicBooking\Native\Conference\ConferenceBudget;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
@@ -163,6 +164,22 @@ class MicrosoftClient
     {
         // https://learn.microsoft.com/graph/api/event-update
         $this->call($account, 'PATCH', self::API.'/me/events/'.rawurlencode($id), body: $event);
+    }
+
+    /**
+     * Whether the event is an online meeting and its join link. Graph fills `onlineMeeting` once `isOnlineMeeting` is set
+     * on create or update: https://learn.microsoft.com/graph/api/resources/event (the property cannot be changed again
+     * afterwards).
+     *
+     * @return array{enabled: bool, join_url: string|null}
+     */
+    public function onlineMeeting(MicrosoftConnection $account, string $id): array
+    {
+        // https://learn.microsoft.com/graph/api/event-get
+        $response = $this->call($account, 'GET', self::API.'/me/events/'.rawurlencode($id), ['$select' => 'isOnlineMeeting,onlineMeeting']);
+        $join = $response->json('onlineMeeting.joinUrl');
+
+        return ['enabled' => (bool) $response->json('isOnlineMeeting', false), 'join_url' => is_string($join) && $join !== '' ? $join : null];
     }
 
     public function deleteEvent(MicrosoftConnection $account, string $id): void
@@ -388,6 +405,6 @@ class MicrosoftClient
 
     private function timeout(): int
     {
-        return max(1, (int) config('statamic-booking.native.microsoft.timeout_seconds', 10));
+        return ConferenceBudget::timeout(max(1, (int) config('statamic-booking.native.microsoft.timeout_seconds', 10)));
     }
 }

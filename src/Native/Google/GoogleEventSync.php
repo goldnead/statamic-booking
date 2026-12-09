@@ -8,6 +8,7 @@ use Goldnead\StatamicBooking\Models\GoogleCalendarEntry;
 use Goldnead\StatamicBooking\Models\GoogleConnection;
 use Goldnead\StatamicBooking\Models\GoogleEvent;
 use Goldnead\StatamicBooking\Native\Calendars\BookingEventDetails;
+use Goldnead\StatamicBooking\Native\Conference\Conference;
 use Illuminate\Support\Facades\Log;
 
 /**
@@ -43,7 +44,7 @@ class GoogleEventSync
         $mapping = GoogleEvent::query()->where('booking_external_id', $externalId)->first();
         $payload = $booking === null ? null : $this->payload($booking);
 
-        if ($payload === null) {
+        if ($booking === null || $payload === null) {
             if ($mapping !== null) {
                 $this->remove($mapping, $connection);
             }
@@ -60,7 +61,16 @@ class GoogleEventSync
             $mapping = null;
         }
 
+        // A Meet link is asked for in the same call that writes the event and is not part of the state hash:
+        // once it is there, the event is not written again for it.
+        $needsMeet = Conference::needsLink($booking, Conference::MEET);
+        $conference = $needsMeet ? $this->meetRequest($externalId) : [];
+
         if ($mapping !== null && $mapping->state_hash === $hash) {
+            if ($needsMeet) {
+                $this->finishMeet($booking, $connection, $mapping->calendar_id, $mapping->google_event_id, [], sent: false);
+            }
+
             return;
         }
 
@@ -68,7 +78,7 @@ class GoogleEventSync
             $eventId = GoogleClient::eventId($externalId);
 
             try {
-                $this->client->insertEvent($connection, $calendarId, ['id' => $eventId] + $payload);
+                $event = $this->client->insertEvent($connection, $calendarId, ['id' => $eventId] + $payload + $conference, $needsMeet);
             } catch (GoogleException $e) {
                 // 409: a previous attempt got through (or the host deleted that event in Google
                 // and the id is still taken). Bringing the event to the wanted state fits the first case.
@@ -77,7 +87,7 @@ class GoogleEventSync
                 }
 
                 try {
-                    $this->client->patchEvent($connection, $calendarId, $eventId, $payload);
+                    $event = $this->client->patchEvent($connection, $calendarId, $eventId, $payload + $conference, $needsMeet);
                 } catch (GoogleException $gone) {
                     // Deleted in Google: the id stays reserved, so the event goes in under a fresh one.
                     if (! in_array($gone->status, [404, 410], true)) {
@@ -85,7 +95,7 @@ class GoogleEventSync
                     }
 
                     $eventId = GoogleClient::eventId($externalId, 1);
-                    $this->client->insertEvent($connection, $calendarId, ['id' => $eventId] + $payload);
+                    $event = $this->client->insertEvent($connection, $calendarId, ['id' => $eventId] + $payload + $conference, $needsMeet);
                 }
             }
 
@@ -96,20 +106,80 @@ class GoogleEventSync
                 'state_hash' => $hash,
                 'synced_at' => CarbonImmutable::now(),
             ]);
+            if ($needsMeet) {
+                $this->finishMeet($booking, $connection, $calendarId, $eventId, $event, sent: true);
+            }
         } else {
+            $event = [];
+            $gone = false;
             try {
-                $this->client->patchEvent($connection, $mapping->calendar_id, $mapping->google_event_id, $payload);
+                $event = $this->client->patchEvent($connection, $mapping->calendar_id, $mapping->google_event_id, $payload + $conference, $needsMeet);
             } catch (GoogleException $e) {
                 // The host removed the event in Google on purpose: do not put it back on every change.
                 if (! in_array($e->status, [404, 410], true)) {
                     throw $e;
                 }
+                $gone = true;
             }
 
             $mapping->update(['state_hash' => $hash, 'synced_at' => CarbonImmutable::now()]);
+            if ($needsMeet && ! $gone) {
+                $this->finishMeet($booking, $connection, $mapping->calendar_id, $mapping->google_event_id, $event, sent: true);
+            }
         }
 
         $this->clearError($connection);
+    }
+
+    /**
+     * Google Meet through the event: `conferenceData.createRequest` with `conferenceSolutionKey.type = hangoutsMeet`
+     * and the request parameter `conferenceDataVersion=1`. The `requestId` is derived from the booking: Google
+     * ignores a request whose id matches the previous one, so a retry does not make a second conference.
+     * https://developers.google.com/workspace/calendar/api/guides/create-events#conferencing
+     * https://developers.google.com/workspace/calendar/api/v3/reference/events (createRequest.requestId)
+     *
+     * @return array<string, mixed>
+     */
+    private function meetRequest(string $externalId): array
+    {
+        return ['conferenceData' => ['createRequest' => [
+            'requestId' => 'booking-'.$externalId,
+            'conferenceSolutionKey' => ['type' => 'hangoutsMeet'],
+        ]]];
+    }
+
+    /**
+     * Reads the Meet link from Google's answer and writes the outcome onto the booking. The link comes from
+     * `hangoutLink` or the `video` entry point; `createRequest.status.statusCode` is `pending` while Google is
+     * still making it (read the event again then, the catch-up does) and `failure` when it cannot.
+     *
+     * @param  array<string, mixed>  $event  Google's answer to the call that wrote the event (empty: not known).
+     */
+    private function finishMeet(Booking $booking, GoogleConnection $connection, string $calendarId, string $eventId, array $event, bool $sent): void
+    {
+        if (! isset($event['conferenceData']) && ! isset($event['hangoutLink'])) {
+            $event = $this->client->getEvent($connection, $calendarId, $eventId);
+            if (! $sent && ! isset($event['conferenceData']) && ! isset($event['hangoutLink'])) {
+                // The event exists without a conference (made while the booking was only requested).
+                $event = $this->client->patchEvent($connection, $calendarId, $eventId, $this->meetRequest($booking->external_id), true);
+            }
+        }
+
+        $link = is_string($event['hangoutLink'] ?? null) ? $event['hangoutLink'] : null;
+        foreach ((array) ($event['conferenceData']['entryPoints'] ?? []) as $entry) {
+            if ($link === null && ($entry['entryPointType'] ?? null) === 'video' && is_string($entry['uri'] ?? null)) {
+                $link = $entry['uri'];
+            }
+        }
+        $status = $event['conferenceData']['createRequest']['status']['statusCode'] ?? null;
+
+        if ($link !== null) {
+            Conference::record($booking, ['provider' => Conference::MEET, 'status' => 'ok', 'error' => null], $link);
+        } elseif ($status === 'failure') {
+            Conference::record($booking, ['provider' => Conference::MEET, 'status' => 'failed', 'error' => 'google_meet_failed']);
+        } else {
+            Conference::record($booking, ['provider' => Conference::MEET, 'status' => 'pending', 'error' => null]);
+        }
     }
 
     /** Whether Google already shows this booking the way it should (no job needed). */
@@ -122,6 +192,7 @@ class GoogleEventSync
         }
 
         return $mapping !== null
+            && ! Conference::needsLink($booking, Conference::MEET)
             && $this->sameCalendar($mapping, $target)
             && $mapping->state_hash === $this->hash($payload, $target);
     }

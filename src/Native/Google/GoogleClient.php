@@ -4,6 +4,7 @@ namespace Goldnead\StatamicBooking\Native\Google;
 
 use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Models\GoogleConnection;
+use Goldnead\StatamicBooking\Native\Conference\ConferenceBudget;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
@@ -259,18 +260,36 @@ class GoogleClient
         return $result;
     }
 
-    /** @param array<string, mixed> $event */
-    public function insertEvent(GoogleConnection $connection, string $calendarId, array $event): void
+    /**
+     * `$conference` sets `conferenceDataVersion=1`, without which Google ignores `conferenceData` on the event
+     * (https://developers.google.com/workspace/calendar/api/guides/create-events#conferencing).
+     *
+     * @param  array<string, mixed>  $event
+     * @return array<string, mixed>
+     */
+    public function insertEvent(GoogleConnection $connection, string $calendarId, array $event, bool $conference = false): array
     {
-        $this->call($connection, 'POST', '/calendars/'.rawurlencode($calendarId).'/events', $event, ['sendUpdates' => 'none']);
+        return (array) $this->call($connection, 'POST', '/calendars/'.rawurlencode($calendarId).'/events', $event, ['sendUpdates' => 'none'] + ($conference ? ['conferenceDataVersion' => '1'] : []))->json();
     }
 
     /**
      * @param  array<string, mixed>  $event
+     * @return array<string, mixed>
      */
-    public function patchEvent(GoogleConnection $connection, string $calendarId, string $eventId, array $event): void
+    public function patchEvent(GoogleConnection $connection, string $calendarId, string $eventId, array $event, bool $conference = false): array
     {
-        $this->call($connection, 'PATCH', '/calendars/'.rawurlencode($calendarId).'/events/'.rawurlencode($eventId), $event, ['sendUpdates' => 'none']);
+        return (array) $this->call($connection, 'PATCH', '/calendars/'.rawurlencode($calendarId).'/events/'.rawurlencode($eventId), $event, ['sendUpdates' => 'none'] + ($conference ? ['conferenceDataVersion' => '1'] : []))->json();
+    }
+
+    /**
+     * One event, read again: Google fills in the Meet link asynchronously (`createRequest.status.statusCode`
+     * is `pending` until it is ready): https://developers.google.com/workspace/calendar/api/v3/reference/events
+     *
+     * @return array<string, mixed>
+     */
+    public function getEvent(GoogleConnection $connection, string $calendarId, string $eventId): array
+    {
+        return (array) $this->call($connection, 'GET', '/calendars/'.rawurlencode($calendarId).'/events/'.rawurlencode($eventId))->json();
     }
 
     public function deleteEvent(GoogleConnection $connection, string $calendarId, string $eventId): void
@@ -402,7 +421,7 @@ class GoogleClient
 
     private function timeout(): int
     {
-        return max(1, (int) config('statamic-booking.native.google.timeout_seconds', 10));
+        return ConferenceBudget::timeout(max(1, (int) config('statamic-booking.native.google.timeout_seconds', 10)));
     }
 
     private function clientId(): string

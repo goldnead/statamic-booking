@@ -5,6 +5,7 @@ namespace Goldnead\StatamicBooking\Native;
 use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Casts\UtcDateTime;
 use Goldnead\StatamicBooking\Models\Booking;
+use Goldnead\StatamicBooking\Native\Conference\Conference;
 
 final class IcsFeed
 {
@@ -59,6 +60,10 @@ final class IcsFeed
             default => '',
         };
 
+        $url = preg_match('#^https?://#i', (string) $booking->meeting_url) === 1
+            ? ['URL:'.preg_replace('/[\x00-\x20\x7F]/', '', (string) $booking->meeting_url)]
+            : [];
+
         return [
             'BEGIN:VEVENT',
             'UID:'.Ics::uid($booking),
@@ -69,7 +74,8 @@ final class IcsFeed
             'STATUS:'.($suffix === '' ? 'CONFIRMED' : 'TENTATIVE'),
             'SUMMARY:'.Ics::escape($summary.$suffix),
             'DESCRIPTION:',
-            'LOCATION:'.Ics::escape($booking->meeting_url ?? $type->location_value ?? ''),
+            'LOCATION:'.Ics::escape(Conference::location($booking, $type) ?? ''),
+            ...$url,
             'END:VEVENT',
         ];
     }

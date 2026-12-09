@@ -3,6 +3,7 @@
 namespace Goldnead\StatamicBooking\Native\Calendars;
 
 use Goldnead\StatamicBooking\Models\Booking;
+use Goldnead\StatamicBooking\Native\Conference\Conference;
 use Goldnead\StatamicBooking\Native\TypeSnapshot;
 
 class BookingEventDetails
@@ -23,6 +24,14 @@ class BookingEventDetails
         }
 
         $location = $booking->meeting_url ?? ($type !== null && $type->location_type !== 'link' ? $type->location_value : null);
+        // Google shows its own Meet entry and Outlook its Teams join button: the link is not copied into the location again.
+        if (($booking->meeting_url ?? '') !== '' && match (Conference::provider($booking)) {
+            Conference::MEET => $provider === 'google',
+            Conference::TEAMS => $provider === 'microsoft',
+            default => false,
+        }) {
+            $location = null;
+        }
 
         $description = [$withEmail
             ? __('statamic-booking::native.google_event_guest', ['name' => $this->line((string) $booking->name), 'email' => $this->line((string) $booking->email)])

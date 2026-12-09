@@ -614,6 +614,40 @@ the server you entered (host and port), to `pNN-caldav.icloud.com` when you ente
 listed in `native.caldav.allowed_hosts`. Only the ports in `native.caldav.allowed_ports` (default `443`) are used. Disconnecting removes the saved login, the list and the event links, but leaves the
 events in the calendar; revoke the app-specific password with the provider as well.
 
+## Video conferencing
+
+Each event type chooses a **Conference** (Control Panel: Bookings, Event types): *None* (the location above), *Video or
+meeting link* (the fixed link from "Meeting details", as before), *Zoom*, *Google Meet* or *Microsoft Teams*. The last
+three make a meeting of their own for every booking. Its join link is stored as the booking's meeting URL and shows in
+the confirmation and reminder mails, the manage page (a join link), the `.ics` attachment (`LOCATION` and `URL`), the
+calendar subscription, the Google, Outlook and CalDAV events and the booking details in the Control Panel. The provider is
+remembered with the booking, so changing the event type later does not change appointments that were already booked.
+
+Everything happens **after the booking is committed**. The addon tries once right away, for at most five seconds in total,
+so the link can be in the first mail. If that does not work out the booking stands, the mails go out without a link, the
+queue retries (30 s, 2 min, 10 min, 30 min, 1 h) and, when the link arrives, the guest gets one short mail ("Your meeting
+link") whose calendar file has the same UID and a higher `SEQUENCE`, so the calendar entry is updated, not duplicated.
+`php please statamic:booking:conferences` (scheduled every ten minutes) catches up what a queue missed. After three
+hours without a link, or at once when the provider is refused for good, the booking is marked (`meta.conference.error`,
+shown in the booking details) and the host gets a mail. A request that needs confirmation gets its meeting once you
+confirm it, a held (unpaid) booking never gets one, a cancelled or rejected booking loses it.
+
+**Zoom** (Server-to-Server OAuth, `account_credentials`). In the [Zoom App Marketplace](https://marketplace.zoom.us/)
+create a *Server-to-Server OAuth* app, add the granular scopes `meeting:write:meeting:admin`,
+`meeting:update:meeting:admin` and `meeting:delete:meeting:admin`, activate it, and set `BOOKING_ZOOM_ACCOUNT_ID`,
+`BOOKING_ZOOM_CLIENT_ID` and `BOOKING_ZOOM_CLIENT_SECRET` (plus `BOOKING_ZOOM_USER`, the host's e-mail address or user id,
+default `me`). Meetings have a waiting room and no join-before-host (`native.zoom.*`). A rescheduled appointment moves
+the same meeting to the new time, so the link stays; cancelling deletes the meeting. Zoom has no request id to make a
+create call safe to repeat: the meeting id is saved the moment Zoom answers and a retry only updates it, but when an answer
+is lost on the way a second meeting can be made, and the first one stays in the host's Zoom account (its agenda holds the
+booking id, `statamic-booking:<id>`).
+
+**Google Meet** is requested on the Google calendar event (`conferenceData.createRequest`, type `hangoutsMeet`), so the
+Google calendar has to be the **target calendar** for bookings (Bookings, Google calendar). **Microsoft Teams** is
+requested on the Outlook event (`isOnlineMeeting`, `teamsForBusiness`) and needs the **Microsoft 365** calendar as the
+target; Teams meetings need a work or school account. Without the matching target the form warns you and bookings run
+without a link. A rescheduled booking is a new calendar event, so Meet and Teams links change with it.
+
 ## Configuration
 
 Every key lives in `config/statamic-booking.php`.
