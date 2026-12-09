@@ -82,7 +82,10 @@ class PickerAssetController
     {
         $version = $file === 'embed.js'
             ? max(filemtime(self::path($file)), ...array_map(
-                fn (string $language) => (int) @filemtime(__DIR__.'/../../../../lang/'.$language.'/native.php'),
+                fn (string $language) => max(
+                    (int) @filemtime(__DIR__.'/../../../../lang/'.$language.'/native.php'),
+                    (int) @filemtime(lang_path('vendor/statamic-booking/'.$language.'/native.php')),
+                ),
                 Language::available(),
             ))
             : filemtime(self::path($file));
