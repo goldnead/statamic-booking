@@ -62,11 +62,20 @@ class SlotFinder
         $fine->kind = EventType::KIND_SINGLE;
         $fine->slot_interval_minutes = $this->gcd($interval, 15);
 
+        // The days are the organiser's. Another host's calendar day covers other UTC hours, so each host is asked for a
+        // day more on both sides and the result is cut back to the organiser's window.
+        $organiserZone = Schedule::forHost($type->resolveHost())->timezone;
+        $windowStart = CarbonImmutable::parse($fromDate->toDateString(), $organiserZone)->utc()->getTimestamp();
+        $windowEnd = CarbonImmutable::parse($toDate->toDateString(), $organiserZone)->addDay()->utc()->getTimestamp();
+
         $common = null;
         foreach ($required as $host) {
             $starts = [];
-            foreach ($this->slotsForHost($host, $fine, $fromDate, $toDate, $now, $ignore) as $slot) {
-                $starts[$slot['start']->getTimestamp()] = $slot;
+            foreach ($this->slotsForHost($host, $fine, $fromDate->subDay(), $toDate->addDay(), $now, $ignore, align: true) as $slot) {
+                $timestamp = $slot['start']->getTimestamp();
+                if ($timestamp >= $windowStart && $timestamp < $windowEnd) {
+                    $starts[$timestamp] = $slot;
+                }
             }
             $common = $common === null ? $starts : array_intersect_key($common, $starts);
 
@@ -75,7 +84,6 @@ class SlotFinder
             }
         }
 
-        $organiserZone = Schedule::forHost($type->resolveHost())->timezone;
         $slots = [];
         foreach ($common as $timestamp => $slot) {
             $local = $slot['start']->setTimezone($organiserZone);
@@ -101,7 +109,7 @@ class SlotFinder
             }
 
             $day = $start->setTimezone(Schedule::forHost($host)->timezone);
-            foreach ($this->slotsForHost($host, $fine, $day, $day, $now, null) as $slot) {
+            foreach ($this->slotsForHost($host, $fine, $day, $day, $now, null, align: true) as $slot) {
                 if ($slot['start']->equalTo($start)) {
                     $free[] = $host;
 
@@ -119,7 +127,7 @@ class SlotFinder
     }
 
     /** @return list<array{start: CarbonImmutable, end: CarbonImmutable, seats_left?: int, capacity?: int}> */
-    private function slotsForHost(Host $host, EventType $type, CarbonImmutable $fromDate, CarbonImmutable $toDate, ?CarbonImmutable $now, ?Booking $ignore): array
+    private function slotsForHost(Host $host, EventType $type, CarbonImmutable $fromDate, CarbonImmutable $toDate, ?CarbonImmutable $now, ?Booking $ignore, bool $align = false): array
     {
         $duration = $type->duration_minutes;
         $interval = $type->slot_interval_minutes ?? $duration;
@@ -177,7 +185,13 @@ class SlotFinder
                 $windowStart = CarbonImmutable::parse($date.' '.$opens, $zone)->utc();
                 $windowEnd = CarbonImmutable::parse($date.' '.$closes, $zone)->utc();
 
-                for ($start = $windowStart; $start <= $latest; $start = $start->addMinutes($interval)) {
+                $start = $windowStart;
+                if ($align && ($rest = $start->getTimestamp() % ($interval * 60)) !== 0) {
+                    // Collective: starts lie on the wall clock grid (interval divides 15), not on this host's window start.
+                    $start = $start->addSeconds(($interval * 60) - $rest);
+                }
+
+                for (; $start <= $latest; $start = $start->addMinutes($interval)) {
                     $end = $start->addMinutes($duration);
                     if ($end > $windowEnd) {
                         break;
@@ -247,12 +261,23 @@ class SlotFinder
         $type = $booking->snapshot($type) ?? $type;
         $from = $booking->scheduled_at->subMinutes($type->buffer_before_minutes);
         $to = $booking->scheduled_at->addMinutes(($booking->duration_minutes ?? $type->duration_minutes) + $type->buffer_after_minutes);
-        $host = ($booking->host_id === null ? null : Host::query()->find($booking->host_id)) ?? Host::default();
-        [$busy, , $groups] = $this->bookingAvailability($host, $type, $from, $to, $now, $booking);
-        // The other guests of the booking's own session share its time; any other session of the host is in the way.
-        $busy = array_merge($busy, array_column(array_diff_key($groups, [$booking->scheduled_at->getTimestamp() => true]), 'interval'));
+        $hosts = $booking->hosts()->get();
+        if ($hosts->isEmpty()) {
+            $hosts = collect([($booking->host_id === null ? null : Host::query()->find($booking->host_id)) ?? Host::default()]);
+        }
 
-        return $this->overlaps($from, $to, array_merge($busy, $this->otherBusyTimes($host, $from, $to)));
+        // A collective booking is in the way when it collides for any of the hosts who sit in it.
+        foreach ($hosts as $host) {
+            [$busy, , $groups] = $this->bookingAvailability($host, $type, $from, $to, $now, $booking);
+            // The other guests of the booking's own session share its time; any other session of the host is in the way.
+            $busy = array_merge($busy, array_column(array_diff_key($groups, [$booking->scheduled_at->getTimestamp() => true]), 'interval'));
+
+            if ($this->overlaps($from, $to, array_merge($busy, $this->otherBusyTimes($host, $from, $to)))) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /**

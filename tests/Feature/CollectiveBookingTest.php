@@ -89,6 +89,45 @@ class CollectiveBookingTest extends TestCase
     }
 
     #[Test]
+    public function rescheduling_seats_the_current_circle_of_hosts_again(): void
+    {
+        $booking = $this->book('11:00')['booking'];
+
+        $result = app(BookingService::class)->reschedule($booking, CarbonImmutable::parse('2026-12-08T12:00:00Z'));
+
+        $this->assertEqualsCanonicalizing([$this->a->id, $this->b->id], $result['booking']->hosts()->get()->modelKeys());
+        $this->assertSame(['11:00'], $this->starts());
+    }
+
+    #[Test]
+    public function a_late_payment_conflicts_when_another_participant_was_taken_meanwhile(): void
+    {
+        $booking = $this->book('11:00')['booking'];
+        $booking->update(['status' => Booking::STATUS_CANCELLED, 'meta' => ['reason' => 'hold_expired']]);
+        // Only host B gets something else in the same hour while the first hold is gone.
+        Block::query()->create(['host_id' => $this->b->id, 'starts_at' => '2026-12-08 11:00:00', 'ends_at' => '2026-12-08 12:00:00']);
+
+        $this->assertTrue(app(SlotFinder::class)->overlapsBooking($booking->fresh(), $this->type, CarbonImmutable::now()));
+    }
+
+    #[Test]
+    public function slots_at_the_edge_of_the_day_survive_hosts_in_far_away_zones(): void
+    {
+        // Organiser Berlin works 00:00 to 02:00 on Wednesday; Sydney (UTC+11) works Wednesday 10:00 to 13:00 = Tuesday 23:00 to 02:00 UTC.
+        Schedule::forHost($this->a)->update(['timezone' => 'Europe/Berlin', 'weekly' => ['wed' => [['00:00', '02:00']]]]);
+        Schedule::forHost($this->b)->update(['timezone' => 'Australia/Sydney', 'weekly' => ['wed' => [['10:00', '13:00']]]]);
+
+        $day = CarbonImmutable::parse('2026-12-09');
+        $starts = array_map(
+            fn ($slot) => $slot['start']->utc()->format('Y-m-d H:i'),
+            app(SlotFinder::class)->slots($this->type->fresh(), $day, $day, CarbonImmutable::now()),
+        );
+
+        // Berlin Wed 00:00 to 02:00 is Tue 23:00 to Wed 01:00 UTC; with Sydney Tue 23:00 to Wed 02:00 UTC an hour fits at 23:00 and at 00:00.
+        $this->assertSame(['2026-12-08 23:00', '2026-12-09 00:00'], $starts);
+    }
+
+    #[Test]
     public function a_booking_of_one_host_alone_blocks_the_collective_slot(): void
     {
         $single = EventType::create([

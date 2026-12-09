@@ -116,10 +116,9 @@ class EventType extends Model
         if ($this->isCollective()) {
             // A new row gets the default host in `host_id`, which need not take part: the organiser is the named host
             // only when that host is one of the participants.
-            $participants = $this->hosts()->get();
-            $organiser = $participants->firstWhere('id', $this->host_id)
-                ?? $participants->first(fn (Host $host) => $host->isRequired())
-                ?? $participants->first();
+            // Only a required host can organise: an optional one may be away, and the type is closed without a required host.
+            $required = $this->hosts()->get()->filter(fn (Host $host) => $host->isRequired());
+            $organiser = $required->firstWhere('id', $this->host_id) ?? $required->first();
             if ($organiser !== null) {
                 return $organiser;
             }
