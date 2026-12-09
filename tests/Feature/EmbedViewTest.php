@@ -10,6 +10,7 @@ use Goldnead\StatamicBooking\Native\BookingService;
 use Goldnead\StatamicBooking\Tests\TestCase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Mail;
+use PHPUnit\Framework\Attributes\DataProvider;
 use Statamic\Facades\Antlers;
 
 /**
@@ -106,6 +107,37 @@ class EmbedViewTest extends TestCase
             ->assertSee('value="Maria"', false)
             ->assertSee('data-field-error="email"', false)
             ->assertSee('The email field is required.');
+    }
+
+    /** @return list<array{string}> */
+    public static function views(): array
+    {
+        return [['calendar'], ['list']];
+    }
+
+    #[DataProvider('views')]
+    public function test_the_duration_form_after_a_failed_submit_without_javascript_points_at_the_page_not_at_submit(string $view): void
+    {
+        $this->single->update(['durations' => [
+            ['minutes' => 60, 'price_cents' => null, 'label' => null],
+            ['minutes' => 30, 'price_cents' => null, 'label' => 'Short'],
+        ]]);
+        $query = $view === 'list' ? '?view=list' : '';
+        $page = $this->get(self::PREFIX.'embed/intro'.$query)->getContent();
+        preg_match('/name="_embed_proof" value="([^"]+)"/', $page, $proof);
+
+        $response = $this->post(self::PREFIX.'embed/intro/submit'.($query === '' ? '?booking_month=2026-12' : $query.'&booking_month=2026-12'), [
+            '_embed_proof' => $proof[1], 'name' => 'Maria', 'email' => 'maria@example.com', 'start' => 'nonsense',
+        ])->assertUnprocessable()->assertSee('data-duration-form', false);
+
+        preg_match('/<form method="get".*?<\/form>/s', $response->getContent(), $form);
+        $this->assertNotEmpty($form, 'the duration form is on the page');
+        $this->assertStringNotContainsString('/submit', $form[0], 'a GET to /submit would be a 405');
+        $this->assertStringContainsString('/embed/intro#', $form[0]);
+        // A GET form puts every field into the address bar: what the guest typed and the proof must stay out of it.
+        $this->assertStringNotContainsString('maria@example.com', $form[0]);
+        $this->assertStringNotContainsString('_embed_proof', $form[0]);
+        $this->assertStringNotContainsString('name="start"', $form[0]);
     }
 
     public function test_the_embed_script_passes_the_view_and_the_frame_listens_in_both_views(): void

@@ -1,6 +1,8 @@
 @if (count($event->durations ?? []) > 1)
-    <form method="get" class="{{ $durationClass ?? '' }}" action="{{ request()->url() }}#{{ $id }}" data-duration-form>
-        @foreach (request()->except(['booking_type', 'booking_duration']) as $key => $value)
+    {{-- The page's own address, not the request's: after a failed submit without JavaScript the page is the answer to a POST to .../submit.
+         Only the address bar's query goes on, never what the POST carried (name, email, proof). --}}
+    <form method="get" class="{{ $durationClass ?? '' }}" action="{{ ($durationAction ?? request()->url()) }}#{{ $id }}" data-duration-form>
+        @foreach (\Illuminate\Support\Arr::except(request()->query(), ['booking_type', 'booking_duration']) as $key => $value)
             @if (is_scalar($value))
                 <input type="hidden" name="{{ $key }}" value="{{ $value }}">
             @endif

@@ -274,6 +274,8 @@ class BookingPageController
             'embedLink' => $embedLink,
             'previousMonth' => ! $calendar && $month > $view['today']->startOfMonth() ? $pageUrl($month->subMonth()) : null,
             'nextMonth' => ! $calendar && $view['last'] < $view['limit'] ? $pageUrl($month->addMonth()) : null,
+            // Where the duration form (a GET form) goes: this page, whatever request it is the answer to.
+            'durationAction' => route($route, $embedded ? ['type' => $event->handle] : ['token' => $once]),
             'embedAction' => $embedded ? route('statamic-booking.native.embed.submit', $params + ['booking_month' => $month->format('Y-m')]) : null,
             'embedProof' => $proof,
             'once' => $once,
