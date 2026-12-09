@@ -180,6 +180,9 @@ depend on the scheduler.
 - **Redirect after booking.** An optional HTTP or HTTPS address receives the booking status,
   event type handle and UTC start time as query parameters for booked or requested appointments.
   The manage link stays in the guest email. Coaching bookings and checkouts follow their usual flow.
+  Paid event types never redirect: the guest goes to the payment page, so the address is not used there.
+- **Paid appointments are not moved by the guest.** The manage page offers cancelling only (with
+  refund); moving through the API is refused as well.
 
 ### Optional integrations
 

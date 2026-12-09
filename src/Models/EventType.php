@@ -146,6 +146,11 @@ class EventType extends Model
 
     public function forDuration(mixed $duration = null): self
     {
+        // Without several durations there is nothing to choose: a duration sent along anyway is ignored, as before.
+        if (! $this->durations) {
+            $duration = null;
+        }
+
         $options = $this->durations ?: [
             ['minutes' => $this->duration_minutes, 'price_cents' => $this->price_cents, 'label' => null],
         ];

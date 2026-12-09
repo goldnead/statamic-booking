@@ -15,7 +15,9 @@ use Goldnead\StatamicBooking\Native\Ics;
 use Goldnead\StatamicBooking\Native\Mail\BookingConfirmationMail;
 use Goldnead\StatamicBooking\Native\Mail\BookingReminderMail;
 use Goldnead\StatamicBooking\Native\Mail\HostNotificationMail;
+use Goldnead\StatamicBooking\Support\Language;
 use Goldnead\StatamicBooking\Tests\TestCase;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Event;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
@@ -236,6 +238,51 @@ class BookingFormTest extends TestCase
             ]))->assertOk()->assertJsonMissingPath('redirect_url');
             $this->assertStringContainsString('/manage/', $result->json('manage_url'));
         }
+    }
+
+    public function test_move_without_snapshot_keeps_the_old_booking_duration(): void
+    {
+        $booking = app(BookingService::class)->book($this->type, CarbonImmutable::parse(self::START), self::GUEST)['booking'];
+        $booking->update(['type_snapshot' => null]);
+        $this->type->update(['duration_minutes' => 60]);
+        $this->assertSame(30, $booking->refresh()->duration_minutes);
+
+        $moved = app(BookingService::class)->reschedule($booking, CarbonImmutable::parse('2026-12-08T10:30:00Z'))['booking'];
+        $this->assertSame(30, $moved->duration_minutes);
+        $this->assertSame(60, $this->type->refresh()->duration_minutes);
+    }
+
+    public function test_guest_language_only_applies_to_existing_language_folders(): void
+    {
+        $bad = app(BookingService::class)->book($this->type, CarbonImmutable::parse(self::START), self::GUEST + ['language' => 'xx'])['booking'];
+        $this->assertSame(Language::forType($this->type), $bad->snapshotLanguage());
+        $good = app(BookingService::class)->book($this->type, CarbonImmutable::parse('2026-12-08T10:30:00Z'), self::GUEST + ['language' => 'de-AT'])['booking'];
+        $this->assertSame('de', $good->snapshotLanguage());
+
+        Mail::assertQueued(BookingConfirmationMail::class, fn ($mail) => $mail->hasTo('guest@example.com') && $mail->locale === 'de');
+    }
+
+    public function test_reminder_query_skips_appointments_beyond_the_longest_lead(): void
+    {
+        $this->type->update(['reminder_minutes_before' => 60]);
+        $near = app(BookingService::class)->book($this->type, CarbonImmutable::parse(self::START), self::GUEST)['booking'];
+        $far = $near->replicate();
+        $far->fill(['external_id' => 'far', 'token_hash' => null, 'scheduled_at' => '2027-01-20 10:00:00'])->save();
+        $this->travelTo(CarbonImmutable::parse('2026-12-08T09:30:00Z'));
+
+        DB::enableQueryLog();
+        $this->artisan('statamic:booking:reminders')->assertSuccessful();
+        $bounded = collect(DB::getQueryLog())->contains(fn ($q) => str_contains($q['query'], 'scheduled_at') && in_array('2026-12-08 10:30:00', $q['bindings'], true));
+        $this->assertTrue($bounded);
+        $this->assertNotNull($near->refresh()->reminder_sent_at);
+        $this->assertNull($far->refresh()->reminder_sent_at);
+    }
+
+    public function test_duration_parameter_is_ignored_without_multiple_durations(): void
+    {
+        $this->getJson(self::PREFIX.'/slots?from=2026-12-08&to=2026-12-08&duration=45')->assertOk()->assertJsonPath('duration', 30);
+        $this->postJson(self::PREFIX.'/book', self::GUEST + ['duration' => 45])->assertOk();
+        $this->assertSame(30, Booking::query()->sole()->duration_minutes);
     }
 
     private function enableDurations(): void

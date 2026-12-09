@@ -250,9 +250,6 @@ class BookingService
         DB::transaction(function () use ($externalId, $paymentId): void {
             Schedule::lockCurrent();
             $booking = $this->lockNativeBooking($externalId);
-            while (is_string($next = $booking?->meta['moved_to'] ?? null)) {
-                $booking = $this->lockNativeBooking($next);
-            }
             if ($booking === null || (string) ($booking->meta['payment_id'] ?? '') !== (string) $paymentId) {
                 $this->paymentProblem($externalId, $paymentId, $booking === null ? 'not_found' : 'payment_mismatch', $booking);
 
@@ -423,11 +420,16 @@ class BookingService
                 throw new CancelNotAllowedException;
             }
 
-            if (! $this->canMovePayment($booking)) {
+            // A paid booking is not moved (money path: cancel and refund instead of a chain of rows).
+            if ($this->isPaid($booking)) {
                 throw new CancelNotAllowedException;
             }
 
             $type = $booking->snapshot($type) ?? $type;
+            if ($booking->duration_minutes !== null && $type->duration_minutes !== $booking->duration_minutes) {
+                // Without a snapshot the event type comes live: a copy with the duration of the old booking, the model stays untouched.
+                $type = (clone $type)->forceFill(['duration_minutes' => $booking->duration_minutes]);
+            }
             if ($booking->type_snapshot !== null) {
                 // A booking made before video providers existed keeps "none", whatever the event type says today.
                 $type->conference_provider = $booking->type_snapshot['conference_provider'] ?? null;
@@ -457,9 +459,6 @@ class BookingService
             if ($keepsMeeting) {
                 // The meeting now belongs to the new row: the old one must not delete it when it is closed.
                 unset($oldMeta['conference']);
-            }
-            if (isset($oldMeta['payment_id'])) {
-                $oldMeta['moved_to'] = $result['booking']->external_id;
             }
             // The link of a meeting the provider made for this appointment goes with it: a Zoom meeting now belongs to the new
             // row, a Meet or Teams link dies with the old event. The closed row must not keep showing it. A fixed link stays.
@@ -519,17 +518,10 @@ class BookingService
         return $forCancellation && CoachingBridge::noticeHours($type, $booking) !== null ? 0 : $booking->snapshot($type)?->cancel_cutoff_hours;
     }
 
-    public function canMovePayment(Booking $booking): bool
+    /** A booking with a price (as it was made) or a payment. A guest cannot move it by himself, only cancel it. */
+    public function isPaid(Booking $booking): bool
     {
-        if ($booking->snapshot()?->price_cents === null && ! isset($booking->meta['payment_id'])) {
-            return true;
-        }
-
-        return $booking->type_snapshot !== null
-            && isset($booking->meta['payment_id'])
-            && ! ($booking->meta['refunded'] ?? false)
-            && $booking->eventType !== null
-            && ! CoachingBridge::enabled($booking->eventType);
+        return $booking->snapshot()?->price_cents !== null || isset($booking->meta['payment_id']);
     }
 
     public function missesCoachingMoveDeadline(Booking $booking, ?CarbonImmutable $now = null): bool

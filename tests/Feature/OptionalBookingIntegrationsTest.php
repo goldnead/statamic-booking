@@ -160,6 +160,23 @@ class OptionalBookingIntegrationsTest extends TestCase
         }
     }
 
+    public function test_webhook_payload_carries_no_internal_snapshot_settings(): void
+    {
+        $booking = $this->booking();
+        $booking->update(['type_snapshot' => [
+            'title' => 'Consultation', 'duration_minutes' => 30, 'price_cents' => null, 'currency' => null,
+            'location_type' => 'link', 'location_value' => 'https://meeting.example.com', 'language' => 'en',
+            'redirect_url' => 'https://secret.example.com/thanks', 'cancel_cutoff_hours' => 5,
+            'questions' => [['handle' => 'topic', 'label' => 'Your topic', 'type' => 'text']],
+        ]]);
+        $booking->update(['meta' => ['answers' => ['topic' => 'Test']]]);
+
+        $payload = array_values(app('webhook-manager')->triggers)[0]['payload'](new BookingMade($booking));
+        $this->assertSame(['title', 'duration_minutes', 'price_cents', 'currency', 'location_type', 'location_value', 'language'], array_keys($payload['type_snapshot']));
+        $this->assertSame([['handle' => 'topic', 'label' => 'Your topic', 'value' => 'Test']], $payload['answers']);
+        $this->assertSame('single', $payload['kind']);
+    }
+
     public function test_managed_mail_uses_brand_sender_and_keeps_calendar_and_host_refund_notice(): void
     {
         $definitions = app('email-templates.registry')->definitions;

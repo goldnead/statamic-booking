@@ -6,8 +6,10 @@ use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Casts\UtcDateTime;
 use Goldnead\StatamicBooking\Integrations\BrandContext\BookingMailer;
 use Goldnead\StatamicBooking\Models\Booking;
+use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Native\Mail\BookingReminderMail;
 use Illuminate\Console\Command;
+use Illuminate\Database\Eloquent\Builder;
 use Throwable;
 
 class SendRemindersCommand extends Command
@@ -31,6 +33,7 @@ class SendRemindersCommand extends Command
             ->whereNull('cancelled_at')
             ->whereNull('reminder_sent_at')
             ->where('scheduled_at', '>', $timestamp);
+        $query->where('scheduled_at', '<=', UtcDateTime::format($now->addMinutes($this->longestLead($query))));
 
         foreach ((clone $query)->lazyById() as $booking) {
             $type = $booking->snapshot();
@@ -72,5 +75,25 @@ class SendRemindersCommand extends Command
         $this->line(__('statamic-booking::native.reminders_summary', ['due' => $due, 'sent' => $sent, 'failed' => $failed]));
 
         return $failed > 0 ? self::FAILURE : self::SUCCESS;
+    }
+
+    /**
+     * The longest reminder lead in minutes that an event type or the snapshot of a still open booking has.
+     * Later appointments are not due and need not be loaded. JSON maxima differ between MySQL and
+     * SQLite, so the snapshots are read as one column.
+     *
+     * @param  Builder<Booking>  $query
+     */
+    private function longestLead(Builder $query): int
+    {
+        $lead = (int) EventType::query()->max('reminder_minutes_before');
+
+        foreach ((clone $query)->whereNotNull('type_snapshot')->toBase()->pluck('type_snapshot') as $snapshot) {
+            $decoded = is_string($snapshot) ? json_decode($snapshot, true) : null;
+            $minutes = is_array($decoded) ? ($decoded['reminder_minutes_before'] ?? null) : null;
+            $lead = is_numeric($minutes) ? max($lead, (int) $minutes) : $lead;
+        }
+
+        return $lead;
     }
 }

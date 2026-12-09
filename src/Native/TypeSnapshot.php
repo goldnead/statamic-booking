@@ -61,6 +61,25 @@ final class TypeSnapshot
     }
 
     /**
+     * The payload for webhooks that leave the house: the same keys as `payload()`, but the snapshot
+     * carries only what the guest sees anyway. The question list, the redirect address and the
+     * internal settings (cancellation deadline, reminders, provider) stay inside.
+     *
+     * @return array<string, mixed>
+     */
+    public static function publicPayload(Booking $booking): array
+    {
+        $payload = self::payload($booking);
+        $snapshot = $payload['type_snapshot'];
+        $payload['type_snapshot'] = is_array($snapshot) ? array_intersect_key(
+            $snapshot,
+            array_flip(['title', 'duration_minutes', 'price_cents', 'currency', 'location_type', 'location_value', 'language']),
+        ) : null;
+
+        return $payload;
+    }
+
+    /**
      * The native part of a booking's event payload.
      *
      * `kind`, `session_id`, `seats_left`, `capacity` and `hosts` are appended

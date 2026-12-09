@@ -103,7 +103,7 @@ const statusColor = (status) => ({
                 <dl v-if="row.answers?.length" class="space-y-2 break-words text-sm">
                     <div v-for="{ handle, label, value } in row.answers" :key="handle">
                         <dt class="font-medium">{{ label }}</dt>
-                        <dd class="whitespace-pre-wrap">{{ typeof value === 'boolean' ? __('statamic-booking::native.answer_' + (value ? 'yes' : 'no')) : value }}</dd>
+                        <dd class="whitespace-pre-wrap">{{ typeof value === 'boolean' ? __('statamic-booking::cp.answer_' + (value ? 'yes' : 'no')) : value }}</dd>
                     </div>
                 </dl>
                 <span v-else>—</span>

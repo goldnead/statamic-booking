@@ -353,7 +353,7 @@ class PaidBookingTest extends TestCase
         app(BookingService::class)->reschedule($booking, CarbonImmutable::parse($start));
     }
 
-    public function test_duration_checkout_and_move_keep_the_selected_price_and_payment(): void
+    public function test_duration_checkout_keeps_the_selected_price_and_payment(): void
     {
         $this->type->update(['redirect_url' => 'https://example.test/thanks', 'durations' => [
             ['minutes' => 30, 'price_cents' => 2500, 'label' => null],
@@ -386,17 +386,42 @@ class PaidBookingTest extends TestCase
         $payment = $this->payment($booking);
         $this->paymentEvent('PaymentPaid', $payment);
         $this->assertSame('booked', $booking->refresh()->status);
-        $move = $this->postJson($url.'/reschedule', ['start' => '2026-12-08T11:00:00Z'])
-            ->assertOk()->assertJsonPath('status', 'booked')->json('manage_url');
-        $moved = Booking::query()->where('status', 'booked')->sole();
-        $this->assertSame($booking->type_snapshot, $moved->type_snapshot);
-        $this->assertSame(60, $moved->duration_minutes);
-        $this->assertSame($payment->getKey(), $moved->meta['payment_id']);
-        $this->postJson($move.'/cancel')->assertOk();
-        $this->assertTrue($moved->refresh()->meta['refund_due']);
+        $this->postJson($url.'/reschedule', ['start' => '2026-12-08T11:00:00Z'])->assertUnprocessable();
+        $this->assertDatabaseCount(Booking::tableName(), 1);
+        $this->assertArrayNotHasKey('moved_to', $booking->refresh()->meta);
+        $this->postJson($url.'/cancel')->assertOk();
+        $this->assertTrue($booking->refresh()->meta['refund_due']);
         $this->paymentEvent('PaymentRefunded', $payment, true);
-        $this->assertTrue($moved->refresh()->meta['refunded']);
-        $this->assertArrayNotHasKey('refund_due', $moved->meta);
+        $this->assertTrue($booking->refresh()->meta['refunded']);
+        $this->assertArrayNotHasKey('refund_due', $booking->meta);
+    }
+
+    /** Decision of 09.12.2026: a guest never moves a paid appointment himself, neither on the manage page nor through the API. */
+    public function test_a_guest_cannot_move_a_paid_booking_on_the_manage_page_or_through_the_api(): void
+    {
+        $booking = $this->reserve();
+        $this->paymentEvent('PaymentPaid', $this->payment($booking));
+        $url = $this->checkout->arguments[2];
+        $this->assertSame('booked', $booking->refresh()->status);
+
+        $page = $this->get($url)->assertOk();
+        $page->assertDontSee('reschedule=1', false);
+        $this->get($url.'?reschedule=1')->assertOk()->assertDontSee('/reschedule', false);
+        $this->postJson($url.'/reschedule', ['start' => '2026-12-08T11:00:00Z'])->assertUnprocessable();
+        $this->post($url.'/reschedule', ['start' => '2026-12-08T11:00:00Z'])->assertSessionHasErrors('start');
+
+        $this->assertDatabaseCount(Booking::tableName(), 1);
+        $this->assertSame('booked', $booking->refresh()->status);
+        $this->assertSame(self::START, $booking->scheduled_at->utc()->toIso8601ZuluString());
+    }
+
+    public function test_paid_snapshot_booking_is_not_movable_even_if_the_live_type_became_free(): void
+    {
+        $booking = $this->reserve();
+        $this->paymentEvent('PaymentPaid', $this->payment($booking));
+        $this->type->update(['price_cents' => null]);
+        $this->expectException(CancelNotAllowedException::class);
+        app(BookingService::class)->reschedule($booking->refresh(), CarbonImmutable::parse('2026-12-08T11:00:00Z'));
     }
 
     public static function busySources(): array

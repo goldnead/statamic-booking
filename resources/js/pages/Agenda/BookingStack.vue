@@ -158,7 +158,7 @@ function displayTime(instant, zone) {
                         <dl>
                             <div v-for="{ handle, label, value } in detail.labelled_answers" :key="handle">
                                 <dt>{{ label }}</dt>
-                                <dd class="whitespace-pre-wrap">{{ typeof value === 'boolean' ? __('statamic-booking::native.answer_' + (value ? 'yes' : 'no')) : value }}</dd>
+                                <dd class="whitespace-pre-wrap">{{ typeof value === 'boolean' ? __('statamic-booking::cp.answer_' + (value ? 'yes' : 'no')) : value }}</dd>
                             </div>
                         </dl>
                     </div>

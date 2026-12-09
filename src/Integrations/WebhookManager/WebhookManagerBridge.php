@@ -61,6 +61,6 @@ class WebhookManagerBridge
             'email' => $booking->email,
             'meeting_url' => $booking->meeting_url,
             'endpoint' => $booking->endpoint,
-        ] + ($booking->isNative() ? TypeSnapshot::payload($booking) : []);
+        ] + ($booking->isNative() ? TypeSnapshot::publicPayload($booking) : []);
     }
 }

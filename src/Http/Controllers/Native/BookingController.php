@@ -244,7 +244,7 @@ class BookingController
         $coachingNoticeHours = $type === null ? null : CoachingBridge::noticeHours($type, $booking);
         $coachingMoveClosed = $canCancel && $this->bookings->missesCoachingMoveDeadline($booking);
         $coachingCreditForfeited = $this->coachingCreditForfeited($booking);
-        $canReschedule = $canManage && $liveType?->active && $this->bookings->canMovePayment($booking);
+        $canReschedule = $canManage && $liveType?->active && ! $this->bookings->isPaid($booking);
         $showSlots = ! $confirmingCancellation && $canReschedule && $request->boolean('reschedule');
         $slots = [];
 
@@ -278,7 +278,7 @@ class BookingController
     public function reschedule(Request $request, string $token): JsonResponse|RedirectResponse
     {
         $booking = $this->byToken($token);
-        if (! $this->bookings->canMovePayment($booking)) {
+        if ($this->bookings->isPaid($booking)) {
             throw ValidationException::withMessages(['start' => __('statamic-booking::native.paid')]);
         }
 
