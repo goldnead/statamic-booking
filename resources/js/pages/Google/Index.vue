@@ -1,65 +1,65 @@
 <script setup>
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import { Head, router } from '@statamic/cms/inertia';
 import {
-    Alert, Badge, Button, Card, CommandPaletteItem, ConfirmationModal, Description,
-    DocsCallout, Dropdown, DropdownItem, DropdownMenu, Field, Header, Heading, Input, Panel, PanelHeader, Switch,
+    Alert, Badge, Button, Card, Checkbox, CommandPaletteItem, ConfirmationModal, Description,
+    DocsCallout, Dropdown, DropdownItem, DropdownMenu, Field, Header, Heading, Input, Panel, PanelHeader, Radio, RadioGroup,
 } from '@statamic/cms/ui';
 
 /**
- * Connect, set up and disconnect the host's Google calendar.
+ * Connect Google accounts, tick their calendars and choose where bookings are written.
  *
  * Page body in the shape of core's settings screens (Panel > PanelHeader > Card);
- * a destructive action lives in the header menu and asks in a ConfirmationModal.
+ * disconnecting asks in a ConfirmationModal. Several accounts can be connected: the ticks
+ * (busy times to respect) are per calendar, the target (where events go) is one for the whole site.
  */
 const props = defineProps({
     title: { type: String, required: true },
     configured: { type: Boolean, default: false },
     redirectUri: { type: String, required: true },
-    connected: { type: Boolean, default: false },
-    status: { type: String, default: null },
-    healthReason: { type: String, default: null },
-    calendarId: { type: String, default: 'primary' },
-    readBusy: { type: Boolean, default: true },
-    writeEvents: { type: Boolean, default: true },
-    canRead: { type: Boolean, default: true },
-    canWrite: { type: Boolean, default: true },
-    fetchedAt: { type: String, default: null },
-    lastError: { type: String, default: null },
+    accounts: { type: Array, default: () => [] },
     writeError: { type: String, default: null },
     writeFailedAt: { type: String, default: null },
-    connectedAt: { type: String, default: null },
     eventCount: { type: Number, default: 0 },
     urls: { type: Object, required: true },
 });
 
-const form = ref({
-    calendar_id: props.calendarId,
-    read_busy: props.readBusy,
-    write_events: props.writeEvents,
-});
+const entries = computed(() => props.accounts.flatMap((account) => account.calendars));
+const read = ref([]);
+// 0 stands for "write no events": a radio needs a value for that choice too.
+const target = ref(0);
 const saving = ref(false);
-const confirmingDisconnect = ref(false);
-const needsReauth = computed(() => props.status === 'reauth_required');
+const disconnecting = ref(null);
+
+function reset() {
+    read.value = entries.value.filter((entry) => entry.readBusy).map((entry) => entry.id);
+    target.value = entries.value.find((entry) => entry.isTarget)?.id ?? 0;
+}
+reset();
+watch(() => props.accounts, reset);
+
+const connected = computed(() => props.accounts.length > 0);
+const needsReauth = computed(() => props.accounts.some((account) => account.status === 'reauth_required'));
+const writableTargets = computed(() => entries.value.filter((entry) => entry.writable));
+
+function toggle(id, on) {
+    read.value = on ? [...new Set([...read.value, id])] : read.value.filter((value) => value !== id);
+}
 
 function save() {
-    router.patch(props.urls.update, form.value, {
+    router.patch(props.urls.update, { read: read.value, target: target.value || null }, {
         preserveScroll: true,
         onStart: () => (saving.value = true),
         onFinish: () => (saving.value = false),
     });
 }
 
-function resync() {
-    router.post(props.urls.resync, {}, { preserveScroll: true });
-}
+const resync = () => router.post(props.urls.resync, {}, { preserveScroll: true });
+const refreshList = (account) => router.post(account.urls.refresh, {}, { preserveScroll: true });
+const connect = () => router.visit(props.urls.connect);
 
 function disconnect() {
-    router.delete(props.urls.disconnect, { onFinish: () => (confirmingDisconnect.value = false) });
-}
-
-function connect() {
-    router.visit(props.urls.connect);
+    router.delete(disconnecting.value.urls.disconnect, { onFinish: () => (disconnecting.value = null) });
 }
 </script>
 
@@ -68,17 +68,6 @@ function connect() {
 
     <div class="max-w-page mx-auto" data-max-width-wrapper>
         <Header :title="title" icon="calendar">
-            <Dropdown v-if="connected">
-                <DropdownMenu>
-                    <DropdownItem
-                        variant="destructive"
-                        :text="__('statamic-booking::cp.google_disconnect')"
-                        icon="trash"
-                        @click="confirmingDisconnect = true"
-                    />
-                </DropdownMenu>
-            </Dropdown>
-
             <CommandPaletteItem
                 v-if="configured"
                 category="Actions"
@@ -100,91 +89,104 @@ function connect() {
         <Alert v-if="needsReauth" class="mb-6" variant="error" :live="false">
             {{ __('statamic-booking::cp.google_reauth_hint') }}
         </Alert>
+        <Alert v-if="writeError" class="mb-6" variant="warning" :live="false">
+            <strong>{{ __('statamic-booking::cp.google_write_error') }}:</strong> {{ writeError }}
+            <date-time v-if="writeFailedAt" :of="writeFailedAt" :options="{ relative: true }" />
+        </Alert>
 
-        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
-            <Panel>
-                <PanelHeader>
-                    <Heading>{{ __('statamic-booking::cp.google_setup_title') }}</Heading>
-                </PanelHeader>
-                <Card class="space-y-4">
-                    <Description>{{ __('statamic-booking::cp.google_setup_text') }}</Description>
-                    <Field :label="__('statamic-booking::cp.google_redirect_uri')" :id="'google-redirect-uri'">
-                        <Input id="google-redirect-uri" :model-value="redirectUri" read-only copyable />
-                    </Field>
-                </Card>
-            </Panel>
-
-            <Panel v-if="connected">
-                <PanelHeader>
-                    <Heading>{{ __('statamic-booking::cp.google_status') }}</Heading>
-                    <Badge
-                        pill
-                        :color="needsReauth || healthReason ? 'red' : 'green'"
-                        :text="__(needsReauth ? 'statamic-booking::cp.google_status_reauth' : 'statamic-booking::cp.google_status_connected')"
-                    />
-                </PanelHeader>
-                <Card class="space-y-3">
-                    <div class="flex flex-wrap items-center justify-between gap-2">
-                        <span class="text-sm text-gray-600 dark:text-gray-400">{{ __('statamic-booking::cp.google_last_read') }}</span>
-                        <date-time v-if="fetchedAt" :of="fetchedAt" :options="{ relative: true }" />
-                        <span v-else>{{ __('statamic-booking::cp.google_never') }}</span>
-                    </div>
-                    <div class="flex flex-wrap items-center justify-between gap-2">
-                        <span class="text-sm text-gray-600 dark:text-gray-400">{{ __('statamic-booking::cp.google_events') }}</span>
-                        <span class="tabular-nums">{{ eventCount }}</span>
-                    </div>
-                    <Alert v-if="lastError" variant="error" :live="false">
-                        <strong>{{ __('statamic-booking::cp.google_last_error') }}:</strong> {{ lastError }}
-                    </Alert>
-                    <Alert v-if="writeError" variant="warning" :live="false">
-                        <strong>{{ __('statamic-booking::cp.google_write_error') }}:</strong> {{ writeError }}
-                        <date-time v-if="writeFailedAt" :of="writeFailedAt" :options="{ relative: true }" />
-                    </Alert>
-                    <Button size="sm" :text="__('statamic-booking::cp.google_resync')" @click="resync" />
-                </Card>
-            </Panel>
-        </div>
-
-        <Panel v-if="connected" class="mt-6">
+        <Panel class="mb-6">
             <PanelHeader>
-                <Heading>{{ __('statamic-booking::cp.google_settings') }}</Heading>
+                <Heading>{{ __('statamic-booking::cp.google_setup_title') }}</Heading>
             </PanelHeader>
-            <Card class="space-y-6">
-                <Field
-                    :label="__('statamic-booking::cp.google_calendar_id')"
-                    :instructions="__('statamic-booking::cp.google_calendar_id_instructions')"
-                    id="google-calendar-id"
-                >
-                    <Input id="google-calendar-id" v-model="form.calendar_id" autocomplete="off" />
+            <Card class="space-y-4">
+                <Description>{{ __('statamic-booking::cp.google_setup_text') }}</Description>
+                <Field :label="__('statamic-booking::cp.google_redirect_uri')" :id="'google-redirect-uri'">
+                    <Input id="google-redirect-uri" :model-value="redirectUri" read-only copyable />
                 </Field>
-                <Field
-                    inline
-                    :label="__('statamic-booking::cp.google_read_busy')"
-                    :instructions="__('statamic-booking::cp.google_read_busy_instructions')"
-                    id="google-read-busy"
-                >
-                    <Switch id="google-read-busy" v-model="form.read_busy" :disabled="!canRead" />
-                </Field>
-                <Field
-                    inline
-                    :label="__('statamic-booking::cp.google_write_events')"
-                    :instructions="__('statamic-booking::cp.google_write_events_instructions')"
-                    id="google-write-events"
-                >
-                    <Switch id="google-write-events" v-model="form.write_events" :disabled="!canWrite" />
-                </Field>
-                <div>
-                    <Button variant="primary" :text="__('Save')" :loading="saving" @click="save" />
-                </div>
             </Card>
         </Panel>
 
+        <template v-if="connected">
+            <Description class="mb-4">{{ __('statamic-booking::cp.google_calendars_help') }}</Description>
+
+            <RadioGroup v-model="target" class="space-y-6">
+                <Panel v-for="account in accounts" :key="account.id">
+                    <PanelHeader>
+                        <Heading>{{ account.email || __('statamic-booking::cp.google_account') + ' ' + account.id }}</Heading>
+                        <Badge
+                            pill
+                            :color="account.status === 'reauth_required' ? 'red' : 'green'"
+                            :text="__(account.status === 'reauth_required' ? 'statamic-booking::cp.google_status_reauth' : 'statamic-booking::cp.google_status_connected')"
+                        />
+                        <Dropdown>
+                            <DropdownMenu>
+                                <DropdownItem :text="__('statamic-booking::cp.google_refresh_calendars')" icon="sync" @click="refreshList(account)" />
+                                <DropdownItem
+                                    variant="destructive"
+                                    :text="__('statamic-booking::cp.google_disconnect')"
+                                    icon="trash"
+                                    @click="disconnecting = account"
+                                />
+                            </DropdownMenu>
+                        </Dropdown>
+                    </PanelHeader>
+                    <Card class="space-y-4">
+                        <Alert v-if="account.lastError" variant="error" :live="false">{{ account.lastError }}</Alert>
+                        <Description v-if="!account.calendars.length">{{ __('statamic-booking::cp.google_no_calendars') }}</Description>
+
+                        <div v-for="entry in account.calendars" :key="entry.id" class="flex flex-wrap items-start justify-between gap-x-6 gap-y-2">
+                            <div class="min-w-0 space-y-1">
+                                <Checkbox
+                                    :model-value="read.includes(entry.id)"
+                                    :label="entry.summary"
+                                    :description="entry.calendarId !== entry.summary ? entry.calendarId : null"
+                                    :disabled="!account.canRead"
+                                    @update:model-value="toggle(entry.id, $event)"
+                                />
+                                <p v-if="read.includes(entry.id) && entry.lastError" class="text-sm text-red-600 dark:text-red-400">
+                                    {{ __('statamic-booking::cp.google_read_error') }}: {{ entry.lastError }}
+                                </p>
+                                <p v-else-if="read.includes(entry.id) && entry.healthReason" class="text-sm text-amber-700 dark:text-amber-400">
+                                    {{ __('statamic-booking::cp.google_unhealthy') }}
+                                </p>
+                                <p v-else-if="read.includes(entry.id) && entry.readBusy" class="text-sm text-gray-600 dark:text-gray-400">
+                                    {{ __('statamic-booking::cp.google_last_read') }}:
+                                    <date-time v-if="entry.fetchedAt" :of="entry.fetchedAt" :options="{ relative: true }" />
+                                    <span v-else>{{ __('statamic-booking::cp.google_never') }}</span>
+                                </p>
+                            </div>
+                            <Radio
+                                v-if="entry.writable"
+                                :value="entry.id"
+                                :label="__('statamic-booking::cp.google_calendars_target')"
+                                :disabled="!account.canWrite"
+                            />
+                        </div>
+                    </Card>
+                </Panel>
+
+                <Panel>
+                    <Card class="space-y-4">
+                        <Radio :value="0" :label="__('statamic-booking::cp.google_target_none')" />
+                        <div class="flex flex-wrap items-center gap-3">
+                            <Button variant="primary" :text="__('Save')" :loading="saving" @click="save" />
+                            <Button :text="__('statamic-booking::cp.google_resync')" @click="resync" />
+                            <span class="text-sm text-gray-600 dark:text-gray-400">
+                                {{ __('statamic-booking::cp.google_events') }}: <span class="tabular-nums">{{ eventCount }}</span>
+                            </span>
+                        </div>
+                    </Card>
+                </Panel>
+            </RadioGroup>
+        </template>
+
         <ConfirmationModal
-            v-model:open="confirmingDisconnect"
+            :open="disconnecting !== null"
             :title="__('statamic-booking::cp.google_disconnect')"
             :body-text="__('statamic-booking::cp.google_disconnect_confirm')"
             :button-text="__('statamic-booking::cp.google_disconnect')"
             danger
+            @update:open="(open) => open || (disconnecting = null)"
             @confirm="disconnect"
         />
 

@@ -4,8 +4,8 @@ namespace Goldnead\StatamicBooking\Native\Feeds;
 
 use Carbon\CarbonImmutable;
 use DateTimeInterface;
+use Goldnead\StatamicBooking\Contracts\BlockingBusySource;
 use Goldnead\StatamicBooking\Models\Feed;
-use Goldnead\StatamicBooking\Native\Google\GoogleHealth;
 
 /**
  * An active calendar is unhealthy when it never loaded or its last successful
@@ -60,7 +60,14 @@ class FeedHealth
             }
         }
 
-        return GoogleHealth::blocking($now);
+        // The other sources (Google, a CalDAV source later) judge themselves.
+        foreach (app()->tagged('statamic-booking.busy-sources') as $source) {
+            if ($source instanceof BlockingBusySource && $source->blocking($now)) {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     private static function createdAt(Feed $feed): ?CarbonImmutable

@@ -33,7 +33,8 @@ Route::prefix('booking')->name('booking.')->group(function () {
             Route::get('callback', 'callback')->name('callback');
             Route::patch('/', 'update')->name('update');
             Route::post('resync', 'resync')->name('resync');
-            Route::delete('/', 'disconnect')->name('disconnect');
+            Route::post('{account}/calendars/refresh', 'refreshCalendars')->whereNumber('account')->name('calendars.refresh');
+            Route::delete('{account}', 'disconnect')->whereNumber('account')->name('disconnect');
         });
 
         foreach (['event-types' => EventTypesController::class, 'calendars' => CalendarsController::class] as $path => $controller) {

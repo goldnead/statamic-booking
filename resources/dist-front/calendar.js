@@ -156,7 +156,7 @@ for (const calendar of document.querySelectorAll('[data-booking-calendar]')) {
 	rove(days().find(day => day.dataset.day === selected) || days()[0]);
 
 	calendar.addEventListener('click', event => {
-		const anchor = event.target.closest('a[data-day], a[data-step]');
+		const anchor = event.composedPath().find(node => node.matches?.('a[data-day], a[data-step]'));
 		if (!anchor || event.ctrlKey || event.metaKey || event.shiftKey) return;
 		event.preventDefault();
 		if (busy || booked || !anchor.href) return;

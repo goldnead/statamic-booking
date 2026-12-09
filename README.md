@@ -362,23 +362,31 @@ Unter **Buchungen → Kalenderansicht** zeigt die Wochen- oder Monatsansicht Buc
 
 ## Google Calendar
 
-Two-way link to the host's Google Calendar through OAuth (Control Panel: **Bookings → Google calendar**).
+Two-way link to the host's Google calendars through OAuth (Control Panel: **Bookings → Google calendar**). Connect
+as many Google accounts as you use (a business and a private one); tick the calendars of each account that count as
+"busy", and choose the one calendar that receives the bookings.
 Every site brings its own Google Cloud project, so no Google verification process is involved:
 
 1. In the [Google Cloud Console](https://console.cloud.google.com/) create a project, enable the **Google Calendar API**
    and create an OAuth client of type **Web application**.
 2. Register the redirect URI shown on the Control Panel page (`<cp>/booking/google/callback`).
 3. Put the client in your `.env`: `BOOKING_GOOGLE_CLIENT_ID` and `BOOKING_GOOGLE_CLIENT_SECRET`.
-4. Open the page and press **Connect to Google**. Keep the consent screen on **In production** with yourself as the
+4. Open the page and press **Connect a Google account**; repeat for every further account. Keep the consent screen on **In production** with yourself as the
    only user. In "Testing" Google ends the refresh token after seven days
    ([Google: refresh token expiration](https://developers.google.com/identity/protocols/oauth2#expiration)).
 
-The addon asks for two scopes, nothing broader: `calendar.freebusy` and `calendar.events.owned`.
+The addon asks for three scopes, nothing broader: `calendar.freebusy` (busy times), `calendar.events.owned` (write
+events) and `calendar.calendarlist.readonly` (list the account's calendars so you can tick them).
 
-- **Reading.** Busy times of the chosen calendar (`primary` or a calendar ID) are one more source next to the calendar
-  feeds. They are copied every ten minutes by `statamic:booking:google` (scheduled) and refreshed when they are older
+- **Accounts and calendars.** Each account lists its calendars. The first time an account is connected its primary
+  calendar is ticked for busy times, and (if no target exists yet) becomes the target. Per calendar you tick **Check busy**;
+  across all accounts exactly one calendar is the **target** (**Write bookings**), or none. Connecting an account that
+  is already connected renews it instead of adding a second one. Disconnect works per account.
+
+- **Reading.** Busy times of all ticked calendars (one call per account and time chunk) are one more source next to the
+  calendar feeds. They are copied every ten minutes by `statamic:booking:google` (scheduled) and refreshed when they are older
   than a minute while somebody books. The same health rule as for feeds applies: if Google cannot be read for
-  `native.feeds.max_age_minutes` or the link needs a new consent, `native.feeds.when_unhealthy` decides (`block` closes
+  `native.feeds.max_age_minutes` (for any one ticked calendar) or an account needs a new consent, `native.feeds.when_unhealthy` decides (`block` closes
   every slot and mails the host once, `ignore` keeps using the last copy).
 - **Writing.** Every new, confirmed, moved or cancelled booking is written as an event (`Guest name` in the title, the
   guest is not invited). This happens **after** the booking transaction has committed, in a queued job (`SyncGoogleEvent`,
@@ -392,8 +400,11 @@ The addon asks for two scopes, nothing broader: `calendar.freebusy` and `calenda
   per account and client) the connection switches to "new sign-in needed", reading falls under the health rule and the
   host is mailed. Connect again; the next run writes everything that is missing.
 
-Not verified against the live service while this was written (no Cloud project at hand): whether `primary` is accepted as
-a calendar ID by `freebusy.query` (documented for the events methods, not for freebusy), whether `calendar.freebusy` counts
+Another busy source (a CalDAV calendar for iCloud, say) plugs in next to Google: implement
+`Goldnead\StatamicBooking\Contracts\BlockingBusySource` (`busy()` plus `blocking()`) and tag the class
+`statamic-booking.busy-sources`; the booking page asks every such source whether it is unhealthy.
+
+Not verified against the live service while this was written (no Cloud project at hand): whether `calendar.freebusy` counts
 as a sensitive scope that Google wants verified, and the largest range one `freebusy` call takes (the sync asks in chunks
 of 31 days). Re-check against the first real connection.
 

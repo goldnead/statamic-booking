@@ -1,5 +1,6 @@
 <script setup>
 import { ref } from 'vue';
+import { Fieldtype } from '@statamic/cms';
 import { router } from '@statamic/cms/inertia';
 import { Button, ConfirmationModal, Input } from '@statamic/cms/ui';
 
@@ -10,7 +11,10 @@ import { Button, ConfirmationModal, Input } from '@statamic/cms/ui';
  * redirects back, the page loads again and shows the new address. The old one stops working
  * the moment the request is answered, hence the confirmation first.
  */
-const props = defineProps({ config: Object, id: String });
+const emit = defineEmits(Fieldtype.emits);
+const props = defineProps(Fieldtype.props);
+const { expose } = Fieldtype.use(emit, props);
+defineExpose(expose);
 const confirming = ref(false);
 const busy = ref(false);
 

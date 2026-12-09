@@ -4,7 +4,7 @@ namespace Goldnead\StatamicBooking\Native\Google;
 
 use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Integrations\BrandContext\BookingMailer;
-use Goldnead\StatamicBooking\Models\GoogleConnection;
+use Goldnead\StatamicBooking\Models\GoogleCalendarEntry;
 use Goldnead\StatamicBooking\Models\Schedule;
 use Goldnead\StatamicBooking\Native\Feeds\FeedHealth;
 use Goldnead\StatamicBooking\Native\Mail\FeedBlockedMail;
@@ -28,9 +28,9 @@ class GoogleAlert
     public function check(?CarbonImmutable $now = null): void
     {
         $now ??= CarbonImmutable::now();
-        $connection = GoogleConnection::current();
+        $problems = GoogleHealth::problems($now);
 
-        if (GoogleHealth::reason($connection, $now) === null) {
+        if ($problems === []) {
             Cache::forget(self::KEY);
 
             return;
@@ -41,12 +41,13 @@ class GoogleAlert
             return;
         }
 
-        if ($this->notify($connection, $now)) {
+        if ($this->notify($problems, $now)) {
             Cache::forever(self::KEY, $now->toIso8601String());
         }
     }
 
-    private function notify(?GoogleConnection $connection, CarbonImmutable $now): bool
+    /** @param  list<array{entry: GoogleCalendarEntry, reason: string}>  $problems */
+    private function notify(array $problems, CarbonImmutable $now): bool
     {
         $recipient = trim((string) config('statamic-booking.native.host_email'));
 
@@ -56,16 +57,16 @@ class GoogleAlert
             return false;
         }
 
-        $since = GoogleHealth::since($connection, $now);
+        $since = GoogleHealth::since($now);
         $timezone = Schedule::current()->timezone;
 
         try {
             return $this->mailer->queueForHost($recipient, new FeedBlockedMail(
                 'Google Calendar',
                 $since?->setTimezone($timezone)->format('Y-m-d H:i T'),
-                $connection?->status === GoogleConnection::STATUS_REAUTH
+                in_array(GoogleHealth::REAUTH, array_column($problems, 'reason'), true)
                     ? __('statamic-booking::cp.google_reauth_hint')
-                    : $this->withoutUrls($connection?->last_error),
+                    : $this->withoutUrls($problems[0]['entry']->last_error),
                 cp_route('booking.google.index'),
             ));
         } catch (Throwable $e) {

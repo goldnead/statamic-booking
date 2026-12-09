@@ -38,7 +38,16 @@ use Throwable;
  *   Google calendars you own") by events.insert/patch/delete. Nothing broader is asked for.
  * - freebusy.query: https://developers.google.com/workspace/calendar/api/v3/reference/freebusy/query
  *   POST /calendar/v3/freeBusy, body timeMin/timeMax (RFC 3339), items[].id, answer
- *   calendars.{id}.busy[] and calendars.{id}.errors[].
+ *   calendars.{id}.busy[] and calendars.{id}.errors[]. `calendarExpansionMax` is capped at 50,
+ *   so at most 50 calendars are asked per call.
+ * - calendarList.list (the calendars of one account, so the host can tick them):
+ *   https://developers.google.com/workspace/calendar/api/v3/reference/calendarList/list
+ *   GET /calendar/v3/users/me/calendarList with maxResults (at most 250), pageToken,
+ *   minAccessRole; scope `calendar.calendarlist.readonly` ("See the list of Google calendars
+ *   you're subscribed to", https://developers.google.com/workspace/calendar/api/auth). Fields
+ *   id, summary, summaryOverride, primary, accessRole:
+ *   https://developers.google.com/workspace/calendar/api/v3/reference/calendarList
+ *   The id of the primary calendar is the account's address.
  * - events.insert / patch / delete:
  *   https://developers.google.com/workspace/calendar/api/v3/reference/events/insert
  *   A caller-chosen event id is allowed: base32hex characters (a-v, 0-9), 5 to 1024 long,
@@ -68,6 +77,9 @@ class GoogleClient
 
     public const SCOPE_EVENTS = 'https://www.googleapis.com/auth/calendar.events.owned';
 
+    /** Needed to list the account's calendars (calendarList.list), so the host can tick them in the CP. */
+    public const SCOPE_CALENDAR_LIST = 'https://www.googleapis.com/auth/calendar.calendarlist.readonly';
+
     public function configured(): bool
     {
         return $this->clientId() !== '' && $this->clientSecret() !== '';
@@ -84,7 +96,7 @@ class GoogleClient
             'client_id' => $this->clientId(),
             'redirect_uri' => $this->redirectUri(),
             'response_type' => 'code',
-            'scope' => self::SCOPE_FREEBUSY.' '.self::SCOPE_EVENTS,
+            'scope' => implode(' ', [self::SCOPE_FREEBUSY, self::SCOPE_EVENTS, self::SCOPE_CALENDAR_LIST]),
             'access_type' => 'offline',
             'prompt' => 'consent',
             'state' => $state,
@@ -162,46 +174,95 @@ class GoogleClient
     }
 
     /**
-     * @return list<array{CarbonImmutable, CarbonImmutable}> UTC pairs
+     * The calendars of the account (calendarList.list, paged at 250).
+     *
+     * @return list<array{id: string, summary: string|null, primary: bool, writable: bool}>
      */
-    public function freeBusy(GoogleConnection $connection, CarbonImmutable $from, CarbonImmutable $to): array
+    public function listCalendars(GoogleConnection $account): array
     {
-        $id = $connection->calendar_id;
-        $response = $this->call($connection, 'POST', '/freeBusy', [
+        $found = [];
+        $page = null;
+
+        do {
+            $response = $this->call($account, 'GET', '/users/me/calendarList', null, array_filter([
+                'maxResults' => '250',
+                'minAccessRole' => 'freeBusyReader',
+                'pageToken' => $page,
+            ]));
+
+            foreach ((array) $response->json('items', []) as $item) {
+                if (! is_array($item) || ! is_string($item['id'] ?? null)) {
+                    continue;
+                }
+
+                $found[] = [
+                    'id' => $item['id'],
+                    'summary' => is_string($item['summaryOverride'] ?? $item['summary'] ?? null) ? ($item['summaryOverride'] ?? $item['summary']) : null,
+                    'primary' => (bool) ($item['primary'] ?? false),
+                    'writable' => in_array($item['accessRole'] ?? '', ['owner', 'writer'], true),
+                ];
+            }
+
+            $page = $response->json('nextPageToken');
+        } while (is_string($page) && $page !== '' && count($found) < 2000);
+
+        return $found;
+    }
+
+    /**
+     * Busy periods of several calendars of one account in one call.
+     *
+     * Per calendar either the UTC pairs or the error Google reported for it (notFound, forbidden ...),
+     * which is not the same as "no busy periods".
+     *
+     * @param  list<string>  $calendarIds
+     * @return array<string, array{busy: list<array{CarbonImmutable, CarbonImmutable}>, error: string|null}>
+     */
+    public function freeBusy(GoogleConnection $account, CarbonImmutable $from, CarbonImmutable $to, array $calendarIds): array
+    {
+        $response = $this->call($account, 'POST', '/freeBusy', [
             'timeMin' => $from->utc()->toIso8601ZuluString(),
             'timeMax' => $to->utc()->toIso8601ZuluString(),
             'timeZone' => 'UTC',
-            'items' => [['id' => $id]],
+            // The page documents a maximum of 50 for calendarExpansionMax: the caller sends at most that many.
+            'calendarExpansionMax' => min(50, count($calendarIds)),
+            'items' => array_map(fn (string $id) => ['id' => $id], $calendarIds),
         ]);
 
         // Not `json('calendars.'.$id)`: a calendar id is usually an address and its dots would be read as nesting.
         $calendars = (array) $response->json('calendars', []);
-        // One calendar was asked for, so a single answer under another key (an alias for `primary`) is the one.
-        $entry = $calendars[$id] ?? (count($calendars) === 1 ? reset($calendars) : null);
-        if (! is_array($entry)) {
-            throw new GoogleException('Google answered without the calendar that was asked for.');
+        $result = [];
+
+        foreach ($calendarIds as $id) {
+            $entry = $calendars[$id] ?? (count($calendarIds) === 1 && count($calendars) === 1 ? reset($calendars) : null);
+
+            if (! is_array($entry)) {
+                $result[$id] = ['busy' => [], 'error' => 'Google answered without this calendar.'];
+
+                continue;
+            }
+
+            $errors = $entry['errors'] ?? [];
+            if ($errors !== []) {
+                $result[$id] = ['busy' => [], 'error' => 'Google could not compute free/busy: '.(string) ($errors[0]['reason'] ?? 'unknown')];
+
+                continue;
+            }
+
+            $busy = [];
+            foreach ($entry['busy'] ?? [] as $period) {
+                $busy[] = [CarbonImmutable::parse($period['start'])->utc(), CarbonImmutable::parse($period['end'])->utc()];
+            }
+            $result[$id] = ['busy' => $busy, 'error' => null];
         }
 
-        // A calendar-level error (notFound, forbidden ...) is not "no busy periods".
-        $errors = $entry['errors'] ?? [];
-        if ($errors !== []) {
-            $reason = (string) ($errors[0]['reason'] ?? 'unknown');
-
-            throw new GoogleException('Google could not compute free/busy: '.$reason, retryable: $reason === 'internalError', reason: $reason);
-        }
-
-        $busy = [];
-        foreach ($entry['busy'] ?? [] as $period) {
-            $busy[] = [CarbonImmutable::parse($period['start'])->utc(), CarbonImmutable::parse($period['end'])->utc()];
-        }
-
-        return $busy;
+        return $result;
     }
 
     /** @param array<string, mixed> $event */
-    public function insertEvent(GoogleConnection $connection, array $event): void
+    public function insertEvent(GoogleConnection $connection, string $calendarId, array $event): void
     {
-        $this->call($connection, 'POST', '/calendars/'.rawurlencode($connection->calendar_id).'/events', $event, ['sendUpdates' => 'none']);
+        $this->call($connection, 'POST', '/calendars/'.rawurlencode($calendarId).'/events', $event, ['sendUpdates' => 'none']);
     }
 
     /**

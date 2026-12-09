@@ -3,18 +3,20 @@
 namespace Goldnead\StatamicBooking\Native\Google;
 
 use Carbon\CarbonImmutable;
+use Goldnead\StatamicBooking\Models\GoogleCalendarEntry;
 use Goldnead\StatamicBooking\Models\GoogleConnection;
 use Goldnead\StatamicBooking\Native\Feeds\FeedHealth;
 
 /**
- * Same rule as {@see FeedHealth} for a calendar feed, applied to the Google
- * connection: when its busy times cannot be trusted, the owner may be busy
+ * Same rule as {@see FeedHealth} for a calendar feed, applied to each Google calendar that
+ * is ticked for busy times: when its busy times cannot be trusted, the owner may be busy
  * anywhere, and `native.feeds.when_unhealthy` decides what that does to the slots
  * (`block` closes them, `ignore` keeps the last cached data).
  *
- * Unhealthy is: the connection reads busy times and either never loaded them, has
- * not loaded them for `native.feeds.max_age_minutes`, or needs a new consent. A
- * connection that only writes events has nothing to be unhealthy about.
+ * Unhealthy is: a ticked calendar that never loaded, has not loaded for
+ * `native.feeds.max_age_minutes`, or sits on an account that needs a new consent. One bad
+ * calendar is enough: it may be exactly the one that holds the appointment. Calendars that are
+ * not ticked, and an account that only writes events, have nothing to be unhealthy about.
  */
 class GoogleHealth
 {
@@ -25,39 +27,65 @@ class GoogleHealth
     public const REAUTH = 'reauth_required';
 
     /** @return 'never_fetched'|'stale'|'reauth_required'|null */
-    public static function reason(?GoogleConnection $connection, ?CarbonImmutable $now = null): ?string
+    public static function reason(GoogleCalendarEntry $entry, ?CarbonImmutable $now = null): ?string
     {
-        if ($connection === null || ! $connection->read_busy) {
+        if (! $entry->read_busy) {
             return null;
         }
 
-        if ($connection->status === GoogleConnection::STATUS_REAUTH) {
+        if ($entry->account->status === GoogleConnection::STATUS_REAUTH) {
             return self::REAUTH;
         }
 
-        if ($connection->fetched_at === null) {
+        if ($entry->fetched_at === null) {
             return self::NEVER_FETCHED;
         }
 
-        $minutes = max(0, (int) config('statamic-booking.native.feeds.max_age_minutes', 360));
-
-        return ($now ?? CarbonImmutable::now()) >= $connection->fetched_at->addMinutes($minutes) ? self::STALE : null;
+        return ($now ?? CarbonImmutable::now()) >= $entry->fetched_at->addMinutes(self::maxAgeMinutes()) ? self::STALE : null;
     }
 
-    /** The moment the connection became unhealthy, or null while it is healthy. */
-    public static function since(?GoogleConnection $connection, ?CarbonImmutable $now = null): ?CarbonImmutable
+    /** @return list<array{entry: GoogleCalendarEntry, reason: string}> */
+    public static function problems(?CarbonImmutable $now = null): array
     {
-        return match (self::reason($connection, $now)) {
-            self::NEVER_FETCHED => $connection?->connected_at,
-            self::STALE => $connection?->fetched_at?->addMinutes(max(0, (int) config('statamic-booking.native.feeds.max_age_minutes', 360))),
-            self::REAUTH => $connection?->getAttribute('updated_at') === null ? null : CarbonImmutable::instance($connection->getAttribute('updated_at')),
-            default => null,
-        };
+        $problems = [];
+
+        foreach (GoogleCalendarEntry::reading() as $entry) {
+            if (($reason = self::reason($entry, $now)) !== null) {
+                $problems[] = ['entry' => $entry, 'reason' => $reason];
+            }
+        }
+
+        return $problems;
     }
 
-    /** Whether an unhealthy connection currently keeps every slot closed. */
+    /** The moment the first of the unhealthy calendars became unhealthy, or null while all are healthy. */
+    public static function since(?CarbonImmutable $now = null): ?CarbonImmutable
+    {
+        $moments = [];
+
+        foreach (self::problems($now) as ['entry' => $entry, 'reason' => $reason]) {
+            $moment = match ($reason) {
+                self::NEVER_FETCHED => $entry->account->connected_at ?? $entry->updated_at,
+                self::STALE => $entry->fetched_at?->addMinutes(self::maxAgeMinutes()),
+                default => $entry->account->updated_at,
+            };
+
+            if ($moment !== null) {
+                $moments[] = CarbonImmutable::instance($moment);
+            }
+        }
+
+        return $moments === [] ? null : min($moments);
+    }
+
+    /** Whether an unhealthy calendar currently keeps every slot closed. */
     public static function blocking(?CarbonImmutable $now = null): bool
     {
-        return FeedHealth::blocks() && self::reason(GoogleConnection::current(), $now) !== null;
+        return FeedHealth::blocks() && self::problems($now) !== [];
+    }
+
+    private static function maxAgeMinutes(): int
+    {
+        return max(0, (int) config('statamic-booking.native.feeds.max_age_minutes', 360));
     }
 }

@@ -4,32 +4,30 @@ namespace Goldnead\StatamicBooking\Models;
 
 use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Casts\UtcDateTime;
+use Illuminate\Database\Eloquent\Collection;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Support\Facades\Schema;
 
 /**
- * The host's Google Calendar, connected through OAuth.
+ * One Google account of the host, connected through OAuth. A site can hold several
+ * (a business and a private one); each lists its calendars in {@see GoogleCalendarEntry}.
  *
- * One row per site. Both tokens are stored encrypted and are never serialised:
- * `$hidden` keeps them out of `toArray()` and out of any JSON a screen builds
- * from the model by accident.
+ * Both tokens are stored encrypted and are never serialised: `$hidden` keeps them out of
+ * `toArray()` and out of any JSON a screen builds from the model by accident.
  *
  * @property int $id
- * @property string $calendar_id
+ * @property string|null $email
  * @property string|null $access_token
  * @property CarbonImmutable|null $access_expires_at
  * @property string|null $refresh_token
  * @property string|null $scope
  * @property string $status
- * @property bool $read_busy
- * @property bool $write_events
- * @property list<array{string, string}>|null $busy
- * @property CarbonImmutable|null $fetched_at
- * @property CarbonImmutable|null $attempted_at
  * @property string|null $last_error
  * @property string|null $write_error
  * @property CarbonImmutable|null $write_failed_at
  * @property CarbonImmutable|null $connected_at
+ * @property CarbonImmutable|null $updated_at
  */
 class GoogleConnection extends Model
 {
@@ -39,45 +37,55 @@ class GoogleConnection extends Model
     public const STATUS_REAUTH = 'reauth_required';
 
     protected $fillable = [
-        'calendar_id', 'access_token', 'refresh_token', 'access_expires_at', 'scope', 'status',
-        'read_busy', 'write_events', 'busy', 'fetched_at', 'attempted_at', 'last_error',
-        'write_error', 'write_failed_at', 'connected_at',
+        'email', 'access_token', 'refresh_token', 'access_expires_at', 'scope', 'status',
+        'last_error', 'write_error', 'write_failed_at', 'connected_at',
     ];
 
     protected $hidden = ['access_token', 'refresh_token'];
 
-    protected $attributes = [
-        'calendar_id' => 'primary',
-        'status' => self::STATUS_CONNECTED,
-        'read_busy' => true,
-        'write_events' => true,
-    ];
+    protected $attributes = ['status' => self::STATUS_CONNECTED];
 
     public function getTable(): string
     {
         return Booking::tableName().'_google';
     }
 
-    public static function current(): ?self
+    /** @return HasMany<GoogleCalendarEntry, $this> */
+    public function calendars(): HasMany
     {
-        return self::tableExists() ? static::query()->orderBy('id')->first() : null;
+        return $this->hasMany(GoogleCalendarEntry::class, 'google_id')->orderByDesc('is_primary')->orderBy('summary')->orderBy('id');
     }
 
-    /** Whether new and changed bookings are to be written to Google right now. */
-    public static function writes(): bool
+    /** @return Collection<int, GoogleConnection> */
+    public static function accounts(): Collection
     {
-        return self::tableExists() && static::query()->where('write_events', true)->where('status', self::STATUS_CONNECTED)->exists();
+        /** @var Collection<int, GoogleConnection> $accounts */
+        $accounts = self::tablesExist() ? self::query()->orderBy('id')->get() : new Collection;
+
+        return $accounts;
     }
 
-    private static bool $tableKnown = false;
+    /** Which of the permissions Google granted at the last consent. */
+    public function grants(string $scope): bool
+    {
+        return in_array($scope, preg_split('/\s+/', trim((string) $this->scope)) ?: [], true);
+    }
+
+    public function isConnected(): bool
+    {
+        return $this->status === self::STATUS_CONNECTED;
+    }
+
+    private static bool $tablesKnown = false;
 
     /**
      * Asked before every read that can run inside a booking transaction: a query on a missing table
      * (addon updated, `migrate` not run yet) would poison that transaction on PostgreSQL.
      */
-    private static function tableExists(): bool
+    public static function tablesExist(): bool
     {
-        return self::$tableKnown = self::$tableKnown || Schema::hasTable((new self)->getTable());
+        return self::$tablesKnown = self::$tablesKnown
+            || (Schema::hasTable((new self)->getTable()) && Schema::hasTable((new GoogleCalendarEntry)->getTable()));
     }
 
     protected function casts(): array
@@ -85,12 +93,7 @@ class GoogleConnection extends Model
         return [
             'access_token' => 'encrypted',
             'refresh_token' => 'encrypted',
-            'read_busy' => 'boolean',
-            'write_events' => 'boolean',
-            'busy' => 'array',
             'access_expires_at' => UtcDateTime::class,
-            'fetched_at' => UtcDateTime::class,
-            'attempted_at' => UtcDateTime::class,
             'write_failed_at' => UtcDateTime::class,
             'connected_at' => UtcDateTime::class,
         ];

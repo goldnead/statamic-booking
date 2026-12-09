@@ -5,6 +5,7 @@ namespace Goldnead\StatamicBooking\Commands;
 use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Casts\UtcDateTime;
 use Goldnead\StatamicBooking\Models\Booking;
+use Goldnead\StatamicBooking\Models\GoogleCalendarEntry;
 use Goldnead\StatamicBooking\Models\GoogleConnection;
 use Goldnead\StatamicBooking\Models\GoogleEvent;
 use Goldnead\StatamicBooking\Native\Google\GoogleAlert;
@@ -30,20 +31,23 @@ class GoogleSyncCommand extends Command
 
     public function handle(GoogleSync $busy, GoogleAlert $alert, GoogleEventSync $events): int
     {
-        $connection = GoogleConnection::current();
-        if ($connection === null) {
+        $accounts = GoogleConnection::accounts();
+        if ($accounts->isEmpty()) {
             return self::SUCCESS;
         }
 
         $ok = true;
 
-        try {
-            if ($connection->read_busy && $connection->status === GoogleConnection::STATUS_CONNECTED) {
-                $ok = $busy->refresh($connection);
+        foreach ($accounts as $account) {
+            try {
+                if ($account->isConnected() && GoogleCalendarEntry::query()->forAccount($account)->where('read_busy', true)->exists()) {
+                    $ok = $busy->refresh($account) && $ok;
+                }
+            } catch (Throwable $e) {
+                // One account failing must not keep the others from being read.
+                report($e);
+                $ok = false;
             }
-        } catch (Throwable $e) {
-            report($e);
-            $ok = false;
         }
 
         try {
@@ -53,8 +57,8 @@ class GoogleSyncCommand extends Command
         }
 
         $queued = 0;
-        if ($connection->refresh()->write_events && $connection->status === GoogleConnection::STATUS_CONNECTED) {
-            $queued = $this->catchUp($events, $connection);
+        if (($target = GoogleCalendarEntry::target()) !== null) {
+            $queued = $this->catchUp($events, $target);
         }
 
         $this->line(__('statamic-booking::cp.google_summary', ['ok' => $ok ? 1 : 0, 'queued' => $queued]));
@@ -62,7 +66,7 @@ class GoogleSyncCommand extends Command
         return $ok ? self::SUCCESS : self::FAILURE;
     }
 
-    private function catchUp(GoogleEventSync $events, GoogleConnection $connection): int
+    private function catchUp(GoogleEventSync $events, GoogleCalendarEntry $target): int
     {
         $queued = 0;
         $seen = [];
@@ -78,7 +82,7 @@ class GoogleSyncCommand extends Command
         foreach ($query->lazyById() as $booking) {
             $seen[$booking->external_id] = true;
 
-            if ($events->isCurrent($booking, $mappings->get($booking->external_id), $connection)) {
+            if ($events->isCurrent($booking, $mappings->get($booking->external_id), $target)) {
                 continue;
             }
 
@@ -98,7 +102,7 @@ class GoogleSyncCommand extends Command
                     return $queued;
                 }
 
-                if (! $events->isCurrent($booking, $mappings->get($booking->external_id), $connection)) {
+                if (! $events->isCurrent($booking, $mappings->get($booking->external_id), $target)) {
                     SyncGoogleEvent::dispatch($booking->external_id);
                     $queued++;
                 }

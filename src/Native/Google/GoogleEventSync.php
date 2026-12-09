@@ -4,6 +4,7 @@ namespace Goldnead\StatamicBooking\Native\Google;
 
 use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Models\Booking;
+use Goldnead\StatamicBooking\Models\GoogleCalendarEntry;
 use Goldnead\StatamicBooking\Models\GoogleConnection;
 use Goldnead\StatamicBooking\Models\GoogleEvent;
 
@@ -27,11 +28,14 @@ class GoogleEventSync
 
     public function sync(string $externalId): void
     {
-        $connection = GoogleConnection::current();
-        if ($connection === null || ! $connection->write_events || $connection->status !== GoogleConnection::STATUS_CONNECTED) {
-            // Nothing to do now. `statamic:booking:google` catches up after a new connection.
+        $target = GoogleCalendarEntry::target();
+        if ($target === null) {
+            // Nothing to do now. `statamic:booking:google` catches up once a target calendar is chosen.
             return;
         }
+
+        $connection = $target->account;
+        $calendarId = $target->calendar_id;
 
         $booking = Booking::query()->where('external_id', $externalId)->first();
         $mapping = GoogleEvent::query()->where('booking_external_id', $externalId)->first();
@@ -39,20 +43,18 @@ class GoogleEventSync
 
         if ($payload === null) {
             if ($mapping !== null) {
-                $this->client->deleteEvent($connection, $mapping->calendar_id, $mapping->google_event_id);
-                $mapping->delete();
+                $this->remove($mapping, $connection);
             }
             $this->clearError($connection);
 
             return;
         }
 
-        $hash = sha1((string) json_encode([$payload, $connection->calendar_id]));
+        $hash = $this->hash($payload, $target);
 
-        if ($mapping !== null && $mapping->calendar_id !== $connection->calendar_id) {
+        if ($mapping !== null && ! $this->sameCalendar($mapping, $target)) {
             // The host chose another calendar: take the event out of the old one first.
-            $this->client->deleteEvent($connection, $mapping->calendar_id, $mapping->google_event_id);
-            $mapping->delete();
+            $this->remove($mapping, $connection, tolerant: true);
             $mapping = null;
         }
 
@@ -64,7 +66,7 @@ class GoogleEventSync
             $eventId = GoogleClient::eventId($externalId);
 
             try {
-                $this->client->insertEvent($connection, ['id' => $eventId] + $payload);
+                $this->client->insertEvent($connection, $calendarId, ['id' => $eventId] + $payload);
             } catch (GoogleException $e) {
                 // 409: a previous attempt got through (or the host deleted that event in Google
                 // and the id is still taken). Bringing the event to the wanted state fits the first case.
@@ -73,7 +75,7 @@ class GoogleEventSync
                 }
 
                 try {
-                    $this->client->patchEvent($connection, $connection->calendar_id, $eventId, $payload);
+                    $this->client->patchEvent($connection, $calendarId, $eventId, $payload);
                 } catch (GoogleException $gone) {
                     // Deleted in Google: the id stays reserved, so the event goes in under a fresh one.
                     if (! in_array($gone->status, [404, 410], true)) {
@@ -81,13 +83,14 @@ class GoogleEventSync
                     }
 
                     $eventId = GoogleClient::eventId($externalId, 1);
-                    $this->client->insertEvent($connection, ['id' => $eventId] + $payload);
+                    $this->client->insertEvent($connection, $calendarId, ['id' => $eventId] + $payload);
                 }
             }
 
             GoogleEvent::query()->updateOrCreate(['booking_external_id' => $externalId], [
+                'google_id' => $connection->id,
                 'google_event_id' => $eventId,
-                'calendar_id' => $connection->calendar_id,
+                'calendar_id' => $calendarId,
                 'state_hash' => $hash,
                 'synced_at' => CarbonImmutable::now(),
             ]);
@@ -108,7 +111,7 @@ class GoogleEventSync
     }
 
     /** Whether Google already shows this booking the way it should (no job needed). */
-    public function isCurrent(Booking $booking, ?GoogleEvent $mapping, GoogleConnection $connection): bool
+    public function isCurrent(Booking $booking, ?GoogleEvent $mapping, GoogleCalendarEntry $target): bool
     {
         $payload = $this->payload($booking);
 
@@ -117,8 +120,43 @@ class GoogleEventSync
         }
 
         return $mapping !== null
-            && $mapping->calendar_id === $connection->calendar_id
-            && $mapping->state_hash === sha1((string) json_encode([$payload, $connection->calendar_id]));
+            && $this->sameCalendar($mapping, $target)
+            && $mapping->state_hash === $this->hash($payload, $target);
+    }
+
+    private function sameCalendar(GoogleEvent $mapping, GoogleCalendarEntry $target): bool
+    {
+        return $mapping->google_id === $target->google_id && $mapping->calendar_id === $target->calendar_id;
+    }
+
+    /** @param  array<string, mixed>  $payload */
+    private function hash(array $payload, GoogleCalendarEntry $target): string
+    {
+        return sha1((string) json_encode([$payload, $target->google_id, $target->calendar_id]));
+    }
+
+    /**
+     * Delete the event where it lives, which may be another account than the current target's.
+     * With `$tolerant` (the target moved) an old account that cannot be reached any more must not
+     * hold up the new event: the old one is left behind then, the way events stay after a disconnect.
+     */
+    private function remove(GoogleEvent $mapping, GoogleConnection $current, bool $tolerant = false): void
+    {
+        $owner = $mapping->google_id === null || $mapping->google_id === $current->id ? $current : GoogleConnection::query()->find($mapping->google_id);
+
+        if ($owner !== null) {
+            try {
+                $this->client->deleteEvent($owner, $mapping->calendar_id, $mapping->google_event_id);
+            } catch (GoogleException $e) {
+                if (! $tolerant) {
+                    throw $e;
+                }
+
+                report($e);
+            }
+        }
+
+        $mapping->delete();
     }
 
     /**

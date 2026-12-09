@@ -3,7 +3,7 @@
 namespace Goldnead\StatamicBooking\Native\Google;
 
 use Carbon\CarbonImmutable;
-use Goldnead\StatamicBooking\Models\GoogleConnection;
+use Goldnead\StatamicBooking\Models\GoogleCalendarEntry;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -88,7 +88,7 @@ class SyncGoogleEvent implements ShouldQueue
         ]);
 
         try {
-            GoogleConnection::current()?->forceFill([
+            GoogleCalendarEntry::target()?->account->forceFill([
                 'write_error' => mb_substr($message, 0, 500),
                 'write_failed_at' => CarbonImmutable::now(),
             ])->save();

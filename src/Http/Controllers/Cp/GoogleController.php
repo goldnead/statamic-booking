@@ -3,6 +3,7 @@
 namespace Goldnead\StatamicBooking\Http\Controllers\Cp;
 
 use Carbon\CarbonImmutable;
+use Goldnead\StatamicBooking\Models\GoogleCalendarEntry;
 use Goldnead\StatamicBooking\Models\GoogleConnection;
 use Goldnead\StatamicBooking\Models\GoogleEvent;
 use Goldnead\StatamicBooking\Native\Google\GoogleClient;
@@ -13,16 +14,21 @@ use Goldnead\StatamicBooking\Support\Setup;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\Rule;
 use Inertia\Inertia;
 use Statamic\Http\Controllers\CP\CpController;
 use Symfony\Component\HttpFoundation\Response as SymfonyResponse;
 
 /**
- * Connect, set up and disconnect the host's Google calendar.
+ * Connect Google accounts, choose their calendars and disconnect them again.
+ *
+ * Several accounts can be connected (a business and a private one). Each lists its calendars:
+ * ticked ones close the slots they cover, exactly one receives the bookings as events.
  *
  * Everything here needs `manage booking setup`: the connection decides which
- * calendar the host's availability is read from and written to.
+ * calendars the host's availability is read from and written to.
  */
 class GoogleController extends CpController
 {
@@ -38,79 +44,109 @@ class GoogleController extends CpController
         $this->authorize('manage booking setup');
 
         $title = __('statamic-booking::cp.google');
-        if ($setup = Setup::guard($title, (new GoogleConnection)->getTable(), (new GoogleEvent)->getTable())) {
+        if ($setup = Setup::guard($title, (new GoogleConnection)->getTable(), (new GoogleCalendarEntry)->getTable(), (new GoogleEvent)->getTable())) {
             return $setup;
         }
 
-        $connection = GoogleConnection::current();
+        $accounts = GoogleConnection::accounts()->load('calendars');
+        $target = GoogleCalendarEntry::target();
 
         return Inertia::render('statamic-booking::Google/Index', [
             'title' => $title,
             'configured' => $this->google()->configured(),
             'redirectUri' => $this->google()->redirectUri(),
-            'connected' => $connection !== null,
-            'status' => $connection?->status,
-            'healthReason' => GoogleHealth::reason($connection),
-            'calendarId' => $connection->calendar_id ?? 'primary',
-            'readBusy' => $connection->read_busy ?? true,
-            'writeEvents' => $connection->write_events ?? true,
-            'canRead' => $connection === null || $this->granted($connection)['read'],
-            'canWrite' => $connection === null || $this->granted($connection)['write'],
-            'fetchedAt' => $connection?->fetched_at?->toIso8601String(),
-            'lastError' => $connection?->last_error,
-            'writeError' => $connection?->write_error,
-            'writeFailedAt' => $connection?->write_failed_at?->toIso8601String(),
-            'connectedAt' => $connection?->connected_at?->toIso8601String(),
-            'eventCount' => $connection === null ? 0 : GoogleEvent::query()->count(),
+            'accounts' => $accounts->map(fn (GoogleConnection $account) => [
+                'id' => $account->id,
+                'email' => $account->email,
+                'status' => $account->status,
+                'lastError' => $account->last_error,
+                'connectedAt' => $account->connected_at?->toIso8601String(),
+                'canRead' => $account->grants(GoogleClient::SCOPE_FREEBUSY),
+                'canWrite' => $account->grants(GoogleClient::SCOPE_EVENTS),
+                'urls' => [
+                    'refresh' => cp_route('booking.google.calendars.refresh', $account->id),
+                    'disconnect' => cp_route('booking.google.disconnect', $account->id),
+                ],
+                'calendars' => $account->calendars->map(function (GoogleCalendarEntry $entry) use ($account) {
+                    $entry->setRelation('account', $account);
+
+                    return [
+                        'id' => $entry->id,
+                        'calendarId' => $entry->calendar_id,
+                        'summary' => $entry->label(),
+                        'primary' => $entry->is_primary,
+                        'writable' => $entry->writable,
+                        'readBusy' => $entry->read_busy,
+                        'isTarget' => $entry->is_target,
+                        'healthReason' => GoogleHealth::reason($entry),
+                        'fetchedAt' => $entry->fetched_at?->toIso8601String(),
+                        'lastError' => $entry->last_error,
+                    ];
+                })->values(),
+            ])->values(),
+            'writeError' => $target?->account->write_error,
+            'writeFailedAt' => $target?->account->write_failed_at?->toIso8601String(),
+            'eventCount' => $accounts->isEmpty() ? 0 : GoogleEvent::query()->count(),
             'urls' => [
                 'connect' => cp_route('booking.google.connect'),
                 'update' => cp_route('booking.google.update'),
                 'resync' => cp_route('booking.google.resync'),
-                'disconnect' => cp_route('booking.google.disconnect'),
             ],
         ]);
     }
 
+    /** The ticks and the target calendar of all accounts, saved together. */
     public function update(Request $request): RedirectResponse
     {
         $this->authorize('manage booking setup');
 
-        $connection = GoogleConnection::current();
-        abort_if($connection === null, 404);
+        $entries = GoogleCalendarEntry::query()->with('account')->get()->keyBy('id');
+        abort_if($entries->isEmpty(), 404);
 
         $values = $request->validate([
-            'calendar_id' => ['required', 'string', 'max:255'],
-            'read_busy' => ['required', 'boolean'],
-            'write_events' => ['required', 'boolean'],
+            'read' => ['present', 'array'],
+            'read.*' => ['integer', Rule::in($entries->keys()->all())],
+            'target' => ['nullable', 'integer', Rule::in($entries->keys()->all())],
         ]);
 
-        $granted = $this->granted($connection);
-        if (($values['read_busy'] && ! $granted['read']) || ($values['write_events'] && ! $granted['write'])) {
-            return back()->with('error', __('statamic-booking::cp.google_scope_missing'));
+        $read = array_map('intval', $values['read']);
+        $target = $values['target'] === null ? null : (int) $values['target'];
+
+        // Only what Google granted can be switched on (the consent screen lets the user untick single permissions).
+        foreach ($read as $id) {
+            if (! $entries[$id]->account->grants(GoogleClient::SCOPE_FREEBUSY)) {
+                return back()->with('error', __('statamic-booking::cp.google_scope_missing'));
+            }
+        }
+        if ($target !== null && (! $entries[$target]->writable || ! $entries[$target]->account->grants(GoogleClient::SCOPE_EVENTS))) {
+            return back()->with('error', __('statamic-booking::cp.google_target_not_writable'));
         }
 
-        $changedCalendar = $values['calendar_id'] !== $connection->calendar_id;
-        $connection->fill([
-            'calendar_id' => trim($values['calendar_id']),
-            'read_busy' => (bool) $values['read_busy'],
-            'write_events' => (bool) $values['write_events'],
-        ]);
+        $newlyRead = [];
+        DB::transaction(function () use ($entries, $read, $target, &$newlyRead): void {
+            foreach ($entries as $entry) {
+                $ticked = in_array($entry->id, $read, true);
 
-        if ($changedCalendar || ($connection->isDirty('read_busy') && $connection->read_busy)) {
-            // The copy belongs to the old calendar: until it is read again, nothing can be vouched for.
-            $connection->fill(['busy' => null, 'fetched_at' => null, 'last_error' => null]);
+                if ($ticked && ! $entry->read_busy) {
+                    // Until it is read, nothing can be vouched for: it counts as never loaded.
+                    $entry->fill(['busy' => null, 'fetched_at' => null, 'last_error' => null]);
+                    $newlyRead[$entry->google_id] = true;
+                }
+
+                $entry->fill(['read_busy' => $ticked, 'is_target' => $entry->id === $target])->save();
+            }
+        });
+
+        foreach (array_keys($newlyRead) as $accountId) {
+            if (($account = GoogleConnection::query()->find($accountId)) !== null) {
+                app(GoogleSync::class)->refresh($account);
+            }
         }
 
-        $connection->save();
-
-        if ($connection->read_busy && $connection->status === GoogleConnection::STATUS_CONNECTED) {
-            app(GoogleSync::class)->refresh($connection);
-        }
-
-        // New calendar or newly switched on: write what is missing.
+        // A new target: write what is missing.
         Artisan::call('statamic:booking:google');
 
-        return $this->answer(back(), $connection, 'statamic-booking::cp.google_saved');
+        return $this->answer(back(), 'statamic-booking::cp.google_saved');
     }
 
     public function connect(Request $request): SymfonyResponse
@@ -153,102 +189,107 @@ class GoogleController extends CpController
             return $index->with('error', __('statamic-booking::cp.google_exchange_failed'));
         }
 
-        $existing = GoogleConnection::current();
-        $refreshToken = $tokens['refresh_token'] ?: $existing?->refresh_token;
-        if (! is_string($refreshToken) || $refreshToken === '') {
+        if (! is_string($tokens['refresh_token']) || $tokens['refresh_token'] === '') {
             // Without it the link would die within the hour: refuse instead of pretending.
             return $index->with('error', __('statamic-booking::cp.google_no_refresh_token'));
         }
 
-        // The consent screen lets the user untick single permissions: only use what was granted.
-        $granted = preg_split('/\s+/', trim($tokens['scope'])) ?: [];
-        $canRead = in_array(GoogleClient::SCOPE_FREEBUSY, $granted, true);
-        $canWrite = in_array(GoogleClient::SCOPE_EVENTS, $granted, true);
-
-        $connection = $existing ?? new GoogleConnection;
-        $connection->forceFill([
+        $account = new GoogleConnection;
+        $account->forceFill([
             'access_token' => $tokens['access_token'],
             'access_expires_at' => CarbonImmutable::now()->addSeconds($tokens['expires_in']),
-            'refresh_token' => $refreshToken,
+            'refresh_token' => $tokens['refresh_token'],
             'scope' => $tokens['scope'],
             'status' => GoogleConnection::STATUS_CONNECTED,
-            'read_busy' => $canRead && ($existing->read_busy ?? true),
-            'write_events' => $canWrite && ($existing->write_events ?? true),
-            'busy' => null,
-            'fetched_at' => null,
-            'attempted_at' => null,
-            'last_error' => null,
-            'write_error' => null,
-            'write_failed_at' => null,
             'connected_at' => CarbonImmutable::now(),
         ])->save();
 
-        if ($connection->read_busy) {
-            app(GoogleSync::class)->refresh($connection);
+        $sync = app(GoogleSync::class);
+        $listed = $sync->refreshCalendars($account);
+
+        // The same Google account connected a second time (a new consent after it expired) is the same account.
+        $same = $account->email === null ? null : GoogleConnection::query()->where('email', $account->email)->where('id', '!=', $account->id)->first();
+        if ($same !== null) {
+            $same->forceFill($account->only(['access_token', 'access_expires_at', 'refresh_token', 'scope', 'status', 'connected_at']) + ['last_error' => null])->save();
+            GoogleCalendarEntry::query()->forAccount($account)->delete();
+            $account->delete();
+            $account = $same;
+            $listed = $sync->refreshCalendars($account);
+        }
+
+        if ($listed) {
+            $sync->refresh($account);
         }
         Artisan::call('statamic:booking:google');
 
-        if (! $canRead || ! $canWrite) {
+        $all = $account->grants(GoogleClient::SCOPE_FREEBUSY) && $account->grants(GoogleClient::SCOPE_EVENTS) && $account->grants(GoogleClient::SCOPE_CALENDAR_LIST);
+        if (! $all) {
             return $index->with('info', __('statamic-booking::cp.google_partial'));
         }
 
-        return $this->answer($index, $connection, 'statamic-booking::cp.google_connected');
+        return $this->answer($index, 'statamic-booking::cp.google_connected');
+    }
+
+    /** Read the account's calendar list again (a calendar was added in Google). */
+    public function refreshCalendars(int $account): RedirectResponse
+    {
+        $this->authorize('manage booking setup');
+        $account = GoogleConnection::query()->findOrFail($account);
+
+        app(GoogleSync::class)->refreshCalendars($account);
+
+        return $this->answer(back(), 'statamic-booking::cp.google_calendars_refreshed');
     }
 
     public function resync(): RedirectResponse
     {
         $this->authorize('manage booking setup');
-        abort_if(GoogleConnection::current() === null, 404);
+        abort_if(GoogleConnection::accounts()->isEmpty(), 404);
 
         Artisan::call('statamic:booking:google');
 
-        return $this->answer(back(), GoogleConnection::current(), 'statamic-booking::cp.google_resynced');
+        return $this->answer(back(), 'statamic-booking::cp.google_resynced');
     }
 
-    public function disconnect(): RedirectResponse
+    public function disconnect(int $account): RedirectResponse
     {
         $this->authorize('manage booking setup');
+        $account = GoogleConnection::query()->findOrFail($account);
 
-        $connection = GoogleConnection::current();
-        if ($connection !== null) {
-            // Best effort: whatever Google answers, the stored tokens go. Events already written stay in Google.
-            $revoked = $this->google()->revoke($connection);
-            GoogleEvent::query()->delete();
-            $connection->delete();
+        // Best effort: whatever Google answers, the stored tokens go. Events already written stay in Google.
+        $revoked = $this->google()->revoke($account);
+        GoogleEvent::query()->where('google_id', $account->id)->delete();
+        GoogleCalendarEntry::query()->forAccount($account)->delete();
+        $account->delete();
 
-            if (! $revoked) {
-                return redirect(cp_route('booking.google.index'))->with('info', __('statamic-booking::cp.google_disconnected_revoke_failed'));
-            }
+        if (! $revoked) {
+            return redirect(cp_route('booking.google.index'))->with('info', __('statamic-booking::cp.google_disconnected_revoke_failed'));
         }
 
         return redirect(cp_route('booking.google.index'))->with('success', __('statamic-booking::cp.google_disconnected'));
     }
 
-    /** Which of the two permissions Google granted at the last consent. @return array{read: bool, write: bool} */
-    private function granted(?GoogleConnection $connection): array
-    {
-        $scopes = preg_split('/\s+/', trim((string) $connection?->scope)) ?: [];
-
-        return [
-            'read' => in_array(GoogleClient::SCOPE_FREEBUSY, $scopes, true),
-            'write' => in_array(GoogleClient::SCOPE_EVENTS, $scopes, true),
-        ];
-    }
-
     /** A green toast only when Google actually answered: otherwise the host sees what went wrong. */
-    private function answer(RedirectResponse $response, ?GoogleConnection $connection, string $success): RedirectResponse
+    private function answer(RedirectResponse $response, string $success): RedirectResponse
     {
-        if ($connection === null) {
-            return $response->with('success', __($success));
+        $problem = null;
+
+        foreach (GoogleConnection::accounts() as $account) {
+            if (! $account->isConnected()) {
+                $problem ??= ($account->email ?? '').' '.__('statamic-booking::cp.google_status_reauth');
+            }
+
+            $problem ??= $account->last_error;
         }
 
-        $connection->refresh();
-        $problem = $connection->last_error ?? $connection->write_error;
-
-        if ($connection->status !== GoogleConnection::STATUS_CONNECTED || $problem !== null) {
-            return $response->with('error', __('statamic-booking::cp.google_problem', ['error' => $problem ?? __('statamic-booking::cp.google_status_reauth')]));
+        foreach (GoogleCalendarEntry::reading() as $entry) {
+            $problem ??= $entry->last_error;
         }
 
-        return $response->with('success', __($success));
+        $problem ??= GoogleCalendarEntry::target()?->account->write_error;
+
+        return $problem === null
+            ? $response->with('success', __($success))
+            : $response->with('error', __('statamic-booking::cp.google_problem', ['error' => trim($problem)]));
     }
 }

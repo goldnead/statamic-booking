@@ -11,6 +11,7 @@ use Illuminate\Database\Eloquent\Model;
  *
  * @property int $id
  * @property string $booking_external_id
+ * @property int|null $google_id The account whose calendar holds the event.
  * @property string $google_event_id
  * @property string $calendar_id
  * @property string $state_hash What was last sent, so an unchanged booking costs no API call.
@@ -18,7 +19,7 @@ use Illuminate\Database\Eloquent\Model;
  */
 class GoogleEvent extends Model
 {
-    protected $guarded = [];
+    protected $fillable = ['booking_external_id', 'google_id', 'google_event_id', 'calendar_id', 'state_hash', 'synced_at'];
 
     public function getTable(): string
     {

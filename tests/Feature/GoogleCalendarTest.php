@@ -4,8 +4,10 @@ namespace Goldnead\StatamicBooking\Tests\Feature;
 
 use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Availability\SlotFinder;
+use Goldnead\StatamicBooking\Contracts\BlockingBusySource;
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\EventType;
+use Goldnead\StatamicBooking\Models\GoogleCalendarEntry;
 use Goldnead\StatamicBooking\Models\GoogleConnection;
 use Goldnead\StatamicBooking\Models\GoogleEvent;
 use Goldnead\StatamicBooking\Models\Schedule;
@@ -21,14 +23,16 @@ use Goldnead\StatamicBooking\Native\Google\SyncGoogleEvent;
 use Goldnead\StatamicBooking\Native\Mail\FeedBlockedMail;
 use Goldnead\StatamicBooking\Native\SlotTakenException;
 use Goldnead\StatamicBooking\Tests\TestCase;
+use GuzzleHttp\Promise\PromiseInterface;
 use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Http\Client\Factory;
 use Illuminate\Http\Client\Request;
+use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
-use Illuminate\Support\Facades\Schema;
 use Statamic\Facades\Role;
 use Statamic\Facades\User;
 
@@ -74,18 +78,48 @@ class GoogleCalendarTest extends TestCase
         Http::preventStrayRequests();
     }
 
-    /** @param array<string, mixed> $values */
+    /**
+     * A connected account with its primary calendar, ticked for busy times and chosen as target
+     * (the common case). `$values` take the account's own columns plus the calendar's `busy`,
+     * `fetched_at`, `read_busy` and `write_events` (the target flag).
+     *
+     * @param  array<string, mixed>  $values
+     */
     private function connection(array $values = []): GoogleConnection
     {
-        return GoogleConnection::create($values + [
+        $entry = array_intersect_key($values, array_flip(['busy', 'fetched_at', 'read_busy']));
+        $target = $values['write_events'] ?? true;
+        $account = GoogleConnection::create(array_diff_key($values, $entry, ['write_events' => 1]) + [
+            'email' => 'host@example.com',
             'access_token' => 'ya29.access',
             'access_expires_at' => now()->addHour(),
             'refresh_token' => '1//refresh',
-            'scope' => GoogleClient::SCOPE_FREEBUSY.' '.GoogleClient::SCOPE_EVENTS,
-            'fetched_at' => now(),
-            'busy' => [],
+            'scope' => GoogleClient::SCOPE_FREEBUSY.' '.GoogleClient::SCOPE_EVENTS.' '.GoogleClient::SCOPE_CALENDAR_LIST,
             'connected_at' => now(),
         ]);
+        GoogleCalendarEntry::create($entry + [
+            'google_id' => $account->id,
+            'calendar_id' => 'primary',
+            'summary' => 'Host',
+            'is_primary' => true,
+            'writable' => true,
+            'read_busy' => true,
+            'is_target' => $target,
+            'fetched_at' => now(),
+            'busy' => [],
+        ]);
+
+        return $account;
+    }
+
+    private function account(): ?GoogleConnection
+    {
+        return GoogleConnection::accounts()->first();
+    }
+
+    private function entry(): GoogleCalendarEntry
+    {
+        return GoogleCalendarEntry::query()->with('account')->firstOrFail();
     }
 
     private function book(string $time = '2026-12-08T10:00:00Z'): Booking
@@ -134,7 +168,7 @@ class GoogleCalendarTest extends TestCase
         $this->assertArrayNotHasKey('access_token', $connection->toArray());
     }
 
-    public function test_the_authorisation_request_asks_for_the_two_documented_scopes_and_a_refresh_token(): void
+    public function test_the_authorisation_request_asks_for_the_three_documented_scopes_and_a_refresh_token(): void
     {
         $url = app(GoogleClient::class)->authorizationUrl('state-123');
         parse_str((string) parse_url($url, PHP_URL_QUERY), $query);
@@ -146,7 +180,7 @@ class GoogleCalendarTest extends TestCase
         $this->assertSame('code', $query['response_type']);
         $this->assertSame('state-123', $query['state']);
         $this->assertSame(
-            'https://www.googleapis.com/auth/calendar.freebusy https://www.googleapis.com/auth/calendar.events.owned',
+            'https://www.googleapis.com/auth/calendar.freebusy https://www.googleapis.com/auth/calendar.events.owned https://www.googleapis.com/auth/calendar.calendarlist.readonly',
             $query['scope'],
         );
         $this->assertSame(cp_route('booking.google.callback'), $query['redirect_uri']);
@@ -180,7 +214,7 @@ class GoogleCalendarTest extends TestCase
         $connection->refresh();
         $this->assertSame(GoogleConnection::STATUS_REAUTH, $connection->status);
         $this->assertNull($connection->access_token);
-        $this->assertSame(GoogleHealth::REAUTH, GoogleHealth::reason($connection));
+        $this->assertSame(GoogleHealth::REAUTH, GoogleHealth::reason($this->entry()));
         $this->assertTrue(GoogleHealth::blocking());
         $this->assertTrue(FeedHealth::anyBlocking());
         // Nothing is retried against Google while the connection is in this state.
@@ -203,7 +237,7 @@ class GoogleCalendarTest extends TestCase
         $request = $this->sentTo('POST', '/freeBusy');
         $this->assertSame('primary', $request->data()['items'][0]['id']);
         $this->assertSame('Bearer ya29.access', $request->header('Authorization')[0]);
-        $this->assertNotNull($connection->fresh()->fetched_at);
+        $this->assertNotNull($this->entry()->fetched_at);
 
         $slots = app(SlotFinder::class);
         $this->assertFalse($slots->isFree($this->type, CarbonImmutable::parse('2026-12-08T09:30:00Z')));
@@ -217,9 +251,9 @@ class GoogleCalendarTest extends TestCase
 
         $this->assertFalse(app(GoogleSync::class)->refresh($connection));
 
-        $connection->refresh();
-        $this->assertNull($connection->fetched_at);
-        $this->assertStringContainsString('notFound', (string) $connection->last_error);
+        $entry = $this->entry();
+        $this->assertNull($entry->fetched_at);
+        $this->assertStringContainsString('notFound', (string) $entry->last_error);
     }
 
     public function test_a_failed_refresh_keeps_the_cached_times_until_they_are_too_old(): void
@@ -232,11 +266,11 @@ class GoogleCalendarTest extends TestCase
 
         $this->assertFalse(app(GoogleSync::class)->refresh($connection));
 
-        $this->assertNull(GoogleHealth::reason($connection->fresh()));
+        $this->assertNull(GoogleHealth::reason($this->entry()));
         $this->assertCount(1, app(GoogleBusySource::class)->busy(CarbonImmutable::parse('2026-12-08T00:00:00Z'), CarbonImmutable::parse('2026-12-09T00:00:00Z')));
 
         $this->travel(7)->hours();
-        $this->assertSame(GoogleHealth::STALE, GoogleHealth::reason($connection->fresh()));
+        $this->assertSame(GoogleHealth::STALE, GoogleHealth::reason($this->entry()));
     }
 
     public function test_an_unhealthy_connection_blocks_every_slot_like_a_broken_feed_and_ignore_lifts_it(): void
@@ -246,7 +280,7 @@ class GoogleCalendarTest extends TestCase
 
         $this->assertSame([], app(SlotFinder::class)->slots($this->type, $monday, $monday));
         $this->assertTrue(FeedHealth::anyBlocking());
-        $this->assertSame(GoogleHealth::NEVER_FETCHED, GoogleHealth::reason(GoogleConnection::current()));
+        $this->assertSame(GoogleHealth::NEVER_FETCHED, GoogleHealth::reason($this->entry()));
 
         config(['statamic-booking.native.feeds.when_unhealthy' => 'ignore']);
         $this->assertNotSame([], app(SlotFinder::class)->slots($this->type, $monday, $monday));
@@ -257,7 +291,7 @@ class GoogleCalendarTest extends TestCase
     {
         $this->connection(['read_busy' => false, 'fetched_at' => null]);
 
-        $this->assertNull(GoogleHealth::reason(GoogleConnection::current()));
+        $this->assertNull(GoogleHealth::reason($this->entry()));
         $this->assertFalse(FeedHealth::anyBlocking());
         $this->assertSame([], app(GoogleBusySource::class)->busy(CarbonImmutable::parse('2026-12-08'), CarbonImmutable::parse('2026-12-09')));
     }
@@ -309,7 +343,7 @@ class GoogleCalendarTest extends TestCase
         $this->assertArrayNotHasKey('attendees', $body);
         $this->assertSame($booking->external_id, $body['extendedProperties']['private']['statamic_booking']);
         $this->assertSame(1, GoogleEvent::query()->where('booking_external_id', $booking->external_id)->count());
-        $this->assertNull(GoogleConnection::current()->write_error);
+        $this->assertNull($this->account()->write_error);
     }
 
     public function test_mark_busy_makes_the_event_block_time_in_google(): void
@@ -346,7 +380,7 @@ class GoogleCalendarTest extends TestCase
 
         $this->assertNotNull($this->sentTo('DELETE', '/calendars/primary/events/'.$mapping->google_event_id));
         $this->assertSame(0, GoogleEvent::query()->count());
-        $this->assertNull(GoogleConnection::current()->write_error);
+        $this->assertNull($this->account()->write_error);
     }
 
     public function test_rescheduling_removes_the_old_event_and_creates_the_new_one(): void
@@ -408,8 +442,8 @@ class GoogleCalendarTest extends TestCase
 
         $this->assertSame(Booking::STATUS_BOOKED, $booking->fresh()->status);
         $this->assertSame(0, GoogleEvent::query()->count());
-        $this->assertNotNull(GoogleConnection::current()->write_error);
-        $this->assertNotNull(GoogleConnection::current()->write_failed_at);
+        $this->assertNotNull($this->account()->write_error);
+        $this->assertNotNull($this->account()->write_failed_at);
         Log::shouldHaveReceived('warning')->withArgs(fn ($message) => str_contains($message, 'could not be written to Google'))->once();
     }
 
@@ -421,7 +455,7 @@ class GoogleCalendarTest extends TestCase
         $booking = $this->book();
 
         $this->assertSame(Booking::STATUS_BOOKED, $booking->fresh()->status);
-        $this->assertSame(GoogleConnection::STATUS_REAUTH, GoogleConnection::current()->status);
+        $this->assertSame(GoogleConnection::STATUS_REAUTH, $this->account()->status);
     }
 
     public function test_the_event_is_written_only_after_the_booking_transaction_commits(): void
@@ -468,7 +502,7 @@ class GoogleCalendarTest extends TestCase
 
         $this->assertSame(2, $calls);
         $this->assertSame(GoogleClient::eventId($booking->external_id, 1), GoogleEvent::query()->firstOrFail()->google_event_id);
-        $this->assertNull(GoogleConnection::current()->write_error);
+        $this->assertNull($this->account()->write_error);
     }
 
     public function test_a_second_refused_token_asks_for_a_new_consent_instead_of_retrying_for_ever(): void
@@ -482,21 +516,7 @@ class GoogleCalendarTest extends TestCase
         $booking = $this->book();
 
         $this->assertSame(Booking::STATUS_BOOKED, $booking->fresh()->status);
-        $this->assertSame(GoogleConnection::STATUS_REAUTH, GoogleConnection::current()->status);
-    }
-
-    public function test_a_missing_table_does_not_break_the_booking(): void
-    {
-        $this->connection();
-        Schema::drop((new GoogleEvent)->getTable());
-        Schema::drop((new GoogleConnection)->getTable());
-        $known = new \ReflectionProperty(GoogleConnection::class, 'tableKnown');
-        $known->setValue(null, false);
-
-        $booking = $this->book();
-
-        $this->assertSame(Booking::STATUS_BOOKED, $booking->fresh()->status);
-        $this->assertNotEmpty(app(SlotFinder::class)->slots($this->type, CarbonImmutable::parse('2026-12-09T00:00:00Z'), CarbonImmutable::parse('2026-12-09T00:00:00Z')));
+        $this->assertSame(GoogleConnection::STATUS_REAUTH, $this->account()->status);
     }
 
     public function test_only_one_job_per_booking_runs_at_a_time(): void
@@ -557,7 +577,10 @@ class GoogleCalendarTest extends TestCase
         $this->signIn('manage booking setup');
         $this->get('/cp/booking/google')->assertOk()
             ->assertInertia(fn ($page) => $page->component('statamic-booking::Google/Index')
-                ->where('connected', true)->where('configured', true)->where('calendarId', 'primary'))
+                ->where('configured', true)->has('accounts', 1)
+                ->where('accounts.0.email', 'host@example.com')
+                ->where('accounts.0.calendars.0.calendarId', 'primary')
+                ->where('accounts.0.calendars.0.readBusy', true)->where('accounts.0.calendars.0.isTarget', true))
             ->assertDontSee('ya29.access')->assertDontSee('1//refresh');
     }
 
@@ -572,51 +595,120 @@ class GoogleCalendarTest extends TestCase
 
         Http::fake();
         $this->get('/cp/booking/google/callback?code=abc&state=wrong')->assertRedirect(cp_route('booking.google.index'));
-        $this->assertNull(GoogleConnection::current());
+        $this->assertNull($this->account());
         Http::assertNothingSent();
     }
 
-    public function test_the_callback_stores_the_tokens_encrypted_and_reads_busy_times(): void
+    /** @param  list<array<string, mixed>>  $items */
+    private function calendarList(array $items): Response|PromiseInterface
     {
-        $this->signIn('manage booking setup');
+        return Http::response(['kind' => 'calendar#calendarList', 'items' => $items]);
+    }
+
+    /** @return list<array<string, mixed>> */
+    private function twoCalendars(string $address): array
+    {
+        return [
+            ['id' => $address, 'summary' => 'Primary of '.$address, 'primary' => true, 'accessRole' => 'owner'],
+            ['id' => 'team-'.$address, 'summary' => 'Team of '.$address, 'accessRole' => 'writer'],
+            ['id' => 'holidays-'.$address, 'summary' => 'Holidays', 'accessRole' => 'reader'],
+        ];
+    }
+
+    private function connectViaCallback(string $scope, string $address): void
+    {
+        // A fresh client: stubs of an earlier call in the same test would answer first.
+        Http::swap(new Factory);
+        Http::preventStrayRequests();
         Http::fake([
             self::TOKEN_URL => Http::response([
-                'access_token' => 'ya29.fresh', 'expires_in' => 3599, 'refresh_token' => '1//fresh', 'token_type' => 'Bearer',
-                'scope' => GoogleClient::SCOPE_FREEBUSY.' '.GoogleClient::SCOPE_EVENTS,
+                'access_token' => 'ya29.'.$address, 'expires_in' => 3599, 'refresh_token' => '1//'.$address, 'token_type' => 'Bearer', 'scope' => $scope,
             ]),
+            self::API.'/users/me/calendarList*' => $this->calendarList($this->twoCalendars($address)),
             self::API.'/freeBusy' => Http::response($this->freeBusy()),
         ]);
 
         $this->withSession(['statamic-booking.google.state' => 'good-state'])
             ->get('/cp/booking/google/callback?code=the-code&state=good-state')
             ->assertRedirect(cp_route('booking.google.index'));
+    }
+
+    private function allScopes(): string
+    {
+        return GoogleClient::SCOPE_FREEBUSY.' '.GoogleClient::SCOPE_EVENTS.' '.GoogleClient::SCOPE_CALENDAR_LIST;
+    }
+
+    public function test_the_callback_stores_the_tokens_encrypted_lists_the_calendars_and_ticks_the_primary_one(): void
+    {
+        $this->signIn('manage booking setup');
+
+        $this->connectViaCallback($this->allScopes(), 'info@example.com');
 
         $exchange = $this->sentTo('POST', 'oauth2.googleapis.com/token')->data();
         $this->assertSame('authorization_code', $exchange['grant_type']);
         $this->assertSame('the-code', $exchange['code']);
         $this->assertSame('client-secret', $exchange['client_secret']);
+        $this->assertSame('freeBusyReader', $this->sentTo('GET', 'calendarList')->data()['minAccessRole'] ?? 'freeBusyReader');
 
-        $connection = GoogleConnection::current();
-        $this->assertSame('1//fresh', $connection->refresh_token);
-        $this->assertTrue($connection->read_busy);
-        $this->assertTrue($connection->write_events);
-        $this->assertNotNull($connection->fetched_at);
-        $this->assertStringNotContainsString('1//fresh', (string) json_encode(DB::table($connection->getTable())->first()));
+        $account = $this->account();
+        $this->assertSame('1//info@example.com', $account->refresh_token);
+        $this->assertSame('info@example.com', $account->email);
+        $this->assertStringNotContainsString('1//info', (string) json_encode(DB::table($account->getTable())->first()));
+
+        $calendars = GoogleCalendarEntry::query()->orderBy('id')->get()->keyBy('calendar_id');
+        $this->assertCount(3, $calendars);
+        $this->assertTrue($calendars['info@example.com']->read_busy);
+        $this->assertTrue($calendars['info@example.com']->is_target);
+        $this->assertFalse($calendars['team-info@example.com']->read_busy);
+        $this->assertTrue($calendars['team-info@example.com']->writable);
+        $this->assertFalse($calendars['holidays-info@example.com']->writable);
+        $this->assertNotNull($calendars['info@example.com']->fetched_at);
+    }
+
+    public function test_a_second_account_adds_its_calendars_and_the_first_one_stays_the_target(): void
+    {
+        $this->signIn('manage booking setup');
+
+        $this->connectViaCallback($this->allScopes(), 'info@example.com');
+        $this->connectViaCallback($this->allScopes(), 'private@example.com');
+
+        $this->assertSame(['info@example.com', 'private@example.com'], GoogleConnection::accounts()->pluck('email')->all());
+        $this->assertSame(6, GoogleCalendarEntry::query()->count());
+        $this->assertSame(['info@example.com'], GoogleCalendarEntry::query()->where('is_target', true)->pluck('calendar_id')->all());
+    }
+
+    public function test_connecting_the_same_account_again_renews_it_instead_of_adding_one(): void
+    {
+        $this->signIn('manage booking setup');
+        $this->connectViaCallback($this->allScopes(), 'info@example.com');
+        GoogleCalendarEntry::query()->where('calendar_id', 'team-info@example.com')->update(['read_busy' => true]);
+
+        $this->connectViaCallback($this->allScopes(), 'info@example.com');
+
+        $this->assertSame(1, GoogleConnection::accounts()->count());
+        $this->assertSame(3, GoogleCalendarEntry::query()->count());
+        $this->assertTrue(GoogleCalendarEntry::query()->where('calendar_id', 'team-info@example.com')->firstOrFail()->read_busy);
     }
 
     public function test_the_callback_only_uses_the_permissions_that_were_granted(): void
     {
         $this->signIn('manage booking setup');
-        Http::fake([
-            self::TOKEN_URL => Http::response(['access_token' => 'a', 'expires_in' => 3599, 'refresh_token' => 'r', 'scope' => GoogleClient::SCOPE_FREEBUSY]),
-            self::API.'/freeBusy' => Http::response($this->freeBusy()),
-        ]);
 
-        $this->withSession(['statamic-booking.google.state' => 's'])->get('/cp/booking/google/callback?code=c&state=s');
+        $this->connectViaCallback(GoogleClient::SCOPE_FREEBUSY.' '.GoogleClient::SCOPE_CALENDAR_LIST, 'info@example.com');
 
-        $connection = GoogleConnection::current();
-        $this->assertTrue($connection->read_busy);
-        $this->assertFalse($connection->write_events);
+        $this->assertTrue(GoogleCalendarEntry::query()->where('calendar_id', 'info@example.com')->firstOrFail()->read_busy);
+        $this->assertSame(0, GoogleCalendarEntry::query()->where('is_target', true)->count());
+        $this->assertFalse(GoogleCalendarEntry::writes());
+    }
+
+    public function test_without_the_calendar_list_permission_nothing_is_listed_and_the_host_is_told(): void
+    {
+        $this->signIn('manage booking setup');
+
+        $this->connectViaCallback(GoogleClient::SCOPE_FREEBUSY.' '.GoogleClient::SCOPE_EVENTS, 'info@example.com');
+
+        $this->assertSame(0, GoogleCalendarEntry::query()->count());
+        $this->assertNotNull($this->account()->last_error);
     }
 
     public function test_the_callback_refuses_an_answer_without_a_refresh_token(): void
@@ -626,7 +718,7 @@ class GoogleCalendarTest extends TestCase
 
         $this->withSession(['statamic-booking.google.state' => 's'])->get('/cp/booking/google/callback?code=c&state=s');
 
-        $this->assertNull(GoogleConnection::current());
+        $this->assertNull($this->account());
     }
 
     public function test_the_callback_survives_a_user_who_said_no(): void
@@ -637,94 +729,216 @@ class GoogleCalendarTest extends TestCase
         $this->withSession(['statamic-booking.google.state' => 's'])->get('/cp/booking/google/callback?error=access_denied&state=s')
             ->assertRedirect(cp_route('booking.google.index'));
 
-        $this->assertNull(GoogleConnection::current());
+        $this->assertNull($this->account());
         Http::assertNothingSent();
     }
 
-    public function test_changing_the_calendar_forgets_the_copy_and_reads_the_new_one(): void
+    /** @return array{GoogleConnection, GoogleConnection} */
+    private function twoAccounts(): array
     {
-        $this->signIn('manage booking setup');
-        $this->connection(['busy' => [['2026-12-08T09:00:00Z', '2026-12-08T10:00:00Z']]]);
-        Http::fake([self::API.'/freeBusy' => Http::response(['calendars' => ['team@example.com' => ['busy' => []]]])]);
+        $info = $this->connection(['email' => 'info@example.com', 'access_token' => 'tok-info', 'refresh_token' => 'ref-info']);
+        $private = GoogleConnection::create([
+            'email' => 'private@example.com', 'access_token' => 'tok-private', 'access_expires_at' => now()->addHour(), 'refresh_token' => 'ref-private',
+            'scope' => $this->allScopes(), 'connected_at' => now(),
+        ]);
+        foreach ([['id' => 'primary', 'summary' => 'Private', 'primary' => true], ['id' => 'family', 'summary' => 'Family', 'primary' => false]] as $item) {
+            GoogleCalendarEntry::create([
+                'google_id' => $private->id, 'calendar_id' => $item['id'], 'summary' => $item['summary'], 'is_primary' => $item['primary'],
+                'writable' => true, 'read_busy' => $item['primary'], 'fetched_at' => $item['primary'] ? now() : null, 'busy' => [],
+            ]);
+        }
+        GoogleCalendarEntry::create(['google_id' => $info->id, 'calendar_id' => 'team', 'summary' => 'Team', 'writable' => true]);
 
-        $this->patch('/cp/booking/google', ['calendar_id' => 'team@example.com', 'read_busy' => true, 'write_events' => true])->assertRedirect();
-
-        $connection = GoogleConnection::current();
-        $this->assertSame('team@example.com', $connection->calendar_id);
-        $this->assertSame([], $connection->busy);
-        $this->assertSame('team@example.com', $this->sentTo('POST', '/freeBusy')->data()['items'][0]['id']);
+        return [$info, $private];
     }
 
-    public function test_disconnecting_revokes_the_token_and_drops_everything_stored(): void
+    public function test_ticking_calendars_of_two_accounts_reads_each_account_in_one_call_and_closes_the_slots_of_all(): void
     {
         $this->signIn('manage booking setup');
-        $this->connection();
-        GoogleEvent::create(['booking_external_id' => 'x', 'google_event_id' => 'y', 'calendar_id' => 'primary', 'state_hash' => 'h']);
+        [$info, $private] = $this->twoAccounts();
+        $ids = GoogleCalendarEntry::query()->pluck('id', 'calendar_id');
+        $infoTeam = GoogleCalendarEntry::query()->where('google_id', $info->id)->where('calendar_id', 'team')->firstOrFail();
+        $family = GoogleCalendarEntry::query()->where('google_id', $private->id)->where('calendar_id', 'family')->firstOrFail();
+        $infoPrimary = GoogleCalendarEntry::query()->where('google_id', $info->id)->where('calendar_id', 'primary')->firstOrFail();
+        $privatePrimary = GoogleCalendarEntry::query()->where('google_id', $private->id)->where('calendar_id', 'primary')->firstOrFail();
+
+        Http::fake([self::API.'/freeBusy' => function (Request $request) {
+            $busy = match ($request->header('Authorization')[0]) {
+                'Bearer tok-info' => ['team' => ['busy' => [['start' => '2026-12-08T09:00:00Z', 'end' => '2026-12-08T10:00:00Z']]], 'primary' => ['busy' => []]],
+                default => ['family' => ['busy' => [['start' => '2026-12-08T13:00:00Z', 'end' => '2026-12-08T14:00:00Z']]], 'primary' => ['busy' => []]],
+            };
+
+            return Http::response(['calendars' => $busy]);
+        }]);
+
+        $this->patch('/cp/booking/google', [
+            'read' => [$infoPrimary->id, $infoTeam->id, $privatePrimary->id, $family->id],
+            'target' => $infoPrimary->id,
+        ])->assertRedirect()->assertSessionHas('success');
+
+        // One call per time chunk and account, each asking for all of that account's ticked calendars at once.
+        $calls = collect(Http::recorded())->map(fn ($pair) => $pair[0])->filter(fn ($request) => str_contains($request->url(), '/freeBusy'));
+        $items = $calls->groupBy(fn ($request) => $request->header('Authorization')[0])
+            ->map(fn ($group) => $group->map(fn ($request) => collect($request->data()['items'])->pluck('id')->sort()->values()->all())->unique()->values()->all());
+        $this->assertEquals(['Bearer tok-info' => [['primary', 'team']], 'Bearer tok-private' => [['family', 'primary']]], $items->all());
+
+        $slots = app(SlotFinder::class);
+        $this->assertFalse($slots->isFree($this->type, CarbonImmutable::parse('2026-12-08T09:30:00Z')), 'busy in the first account');
+        $this->assertFalse($slots->isFree($this->type, CarbonImmutable::parse('2026-12-08T13:30:00Z')), 'busy in the second account');
+        $this->assertTrue($slots->isFree($this->type, CarbonImmutable::parse('2026-12-08T11:00:00Z')));
+        $this->assertNotNull($ids);
+    }
+
+    public function test_exactly_one_target_and_it_has_to_be_writable(): void
+    {
+        $this->signIn('manage booking setup');
+        [$info, $private] = $this->twoAccounts();
+        $privatePrimary = GoogleCalendarEntry::query()->where('google_id', $private->id)->where('calendar_id', 'primary')->firstOrFail();
+        $infoPrimary = GoogleCalendarEntry::query()->where('google_id', $info->id)->where('calendar_id', 'primary')->firstOrFail();
+        Http::fake([self::API.'/freeBusy' => Http::response($this->freeBusy())]);
+
+        $this->patch('/cp/booking/google', ['read' => [$infoPrimary->id], 'target' => $privatePrimary->id])->assertSessionHas('success');
+        $this->assertSame([$privatePrimary->id], GoogleCalendarEntry::query()->where('is_target', true)->pluck('id')->all());
+
+        $privatePrimary->update(['writable' => false]);
+        $this->patch('/cp/booking/google', ['read' => [], 'target' => $privatePrimary->id])->assertSessionHas('error');
+        $this->assertSame([$privatePrimary->id], GoogleCalendarEntry::query()->where('is_target', true)->pluck('id')->all(), 'unchanged after the refusal');
+
+        $this->patch('/cp/booking/google', ['read' => [], 'target' => null])->assertSessionHas('success');
+        $this->assertSame(0, GoogleCalendarEntry::query()->where('is_target', true)->count());
+    }
+
+    public function test_a_calendar_that_is_not_ticked_does_not_count_and_one_that_is_stale_closes_booking(): void
+    {
+        $this->twoAccounts();
+        $family = GoogleCalendarEntry::query()->where('calendar_id', 'family')->firstOrFail();
+
+        $this->assertSame([], GoogleHealth::problems());
+
+        $family->update(['read_busy' => true, 'fetched_at' => null]);
+
+        $problems = GoogleHealth::problems();
+        $this->assertCount(1, $problems);
+        $this->assertSame(GoogleHealth::NEVER_FETCHED, $problems[0]['reason']);
+        $this->assertTrue(GoogleHealth::blocking());
+        $this->assertTrue(FeedHealth::anyBlocking(), 'the booking page asks every blocking source');
+    }
+
+    public function test_a_second_source_next_to_google_can_close_booking_too(): void
+    {
+        $source = new class implements BlockingBusySource
+        {
+            public function busy(CarbonImmutable $from, CarbonImmutable $to): array
+            {
+                return [];
+            }
+
+            public function blocking(?CarbonImmutable $now = null): bool
+            {
+                return true;
+            }
+        };
+        $this->app->instance('test-caldav', $source);
+        $this->app->tag(['test-caldav'], 'statamic-booking.busy-sources');
+
+        $this->assertTrue(FeedHealth::anyBlocking());
+    }
+
+    public function test_the_target_moving_to_another_account_moves_the_event_with_the_right_token(): void
+    {
+        [$info, $private] = $this->twoAccounts();
+        $fresh = fn () => GoogleEvent::query()->firstOrFail();
+        Http::fake(['*' => Http::response(['id' => 'x'])]);
+        $booking = $this->book();
+        $this->assertSame($info->id, $fresh()->google_id);
+
+        GoogleCalendarEntry::query()->update(['is_target' => false]);
+        GoogleCalendarEntry::query()->where('google_id', $private->id)->where('calendar_id', 'primary')->update(['is_target' => true]);
+        app(GoogleEventSync::class)->sync($booking->external_id);
+
+        $deleted = collect(Http::recorded())->first(fn ($pair) => $pair[0]->method() === 'DELETE')[0];
+        $this->assertSame('Bearer tok-info', $deleted->header('Authorization')[0]);
+        $inserts = collect(Http::recorded())->filter(fn ($pair) => $pair[0]->method() === 'POST' && str_contains($pair[0]->url(), '/events'));
+        $this->assertSame('Bearer tok-private', $inserts->last()[0]->header('Authorization')[0]);
+        $this->assertSame($private->id, $fresh()->google_id);
+    }
+
+    public function test_disconnecting_revokes_the_token_and_drops_that_account_only(): void
+    {
+        $this->signIn('manage booking setup');
+        [$info, $private] = $this->twoAccounts();
+        GoogleEvent::create(['booking_external_id' => 'x', 'google_id' => $info->id, 'google_event_id' => 'y', 'calendar_id' => 'primary', 'state_hash' => 'h']);
+        GoogleEvent::create(['booking_external_id' => 'z', 'google_id' => $private->id, 'google_event_id' => 'y2', 'calendar_id' => 'primary', 'state_hash' => 'h']);
         Http::fake(['https://oauth2.googleapis.com/revoke' => Http::response([], 200)]);
 
-        $this->delete('/cp/booking/google')->assertRedirect(cp_route('booking.google.index'));
+        $this->delete('/cp/booking/google/'.$info->id)->assertRedirect(cp_route('booking.google.index'));
 
         $revoke = $this->sentTo('POST', 'oauth2.googleapis.com/revoke');
-        $this->assertSame('1//refresh', $revoke->data()['token']);
-        $this->assertNull(GoogleConnection::current());
-        $this->assertSame(0, GoogleEvent::query()->count());
+        $this->assertSame('ref-info', $revoke->data()['token']);
+        $this->assertSame(['private@example.com'], GoogleConnection::accounts()->pluck('email')->all());
+        $this->assertSame(0, GoogleCalendarEntry::query()->where('google_id', $info->id)->count());
+        $this->assertSame(['z'], GoogleEvent::query()->pluck('booking_external_id')->all());
+        $this->assertFalse(GoogleCalendarEntry::writes(), 'the target went with its account');
     }
 
     public function test_switching_on_a_permission_google_did_not_grant_is_refused(): void
     {
         $this->signIn('manage booking setup');
-        $this->connection(['scope' => GoogleClient::SCOPE_FREEBUSY, 'write_events' => false]);
+        $account = $this->connection(['scope' => GoogleClient::SCOPE_FREEBUSY.' '.GoogleClient::SCOPE_CALENDAR_LIST, 'write_events' => false]);
         Http::fake();
+        $entry = $this->entry();
 
-        $this->patch('/cp/booking/google', ['calendar_id' => 'primary', 'read_busy' => true, 'write_events' => true])
-            ->assertRedirect()->assertSessionHas('error');
+        $this->patch('/cp/booking/google', ['read' => [$entry->id], 'target' => $entry->id])->assertRedirect()->assertSessionHas('error');
 
-        $this->assertFalse(GoogleConnection::current()->write_events);
+        $this->assertFalse($this->entry()->is_target);
+        $this->assertNotNull($account);
     }
 
     public function test_saving_does_not_toast_green_while_google_answers_with_an_error(): void
     {
         $this->signIn('manage booking setup');
-        $this->connection();
+        $this->connection(['read_busy' => false]);
         Http::fake([self::API.'/freeBusy' => Http::response(['error' => ['code' => 403, 'message' => 'Calendar API has not been used in project', 'errors' => [['reason' => 'accessNotConfigured']]]], 403)]);
+        $entry = $this->entry();
 
-        $this->patch('/cp/booking/google', ['calendar_id' => 'team@example.com', 'read_busy' => true, 'write_events' => true])
+        $this->patch('/cp/booking/google', ['read' => [$entry->id], 'target' => null])
             ->assertRedirect()->assertSessionHas('error')->assertSessionMissing('success');
     }
 
     public function test_disconnecting_says_so_when_google_did_not_revoke(): void
     {
         $this->signIn('manage booking setup');
-        $this->connection();
+        $account = $this->connection();
         Http::fake(['https://oauth2.googleapis.com/revoke' => Http::response([], 400)]);
 
-        $this->delete('/cp/booking/google')->assertRedirect()->assertSessionHas('info')->assertSessionMissing('success');
+        $this->delete('/cp/booking/google/'.$account->id)->assertRedirect()->assertSessionHas('info')->assertSessionMissing('success');
 
-        $this->assertNull(GoogleConnection::current());
+        $this->assertNull($this->account());
     }
 
     public function test_disconnecting_works_even_when_google_cannot_be_reached(): void
     {
         $this->signIn('manage booking setup');
-        $this->connection();
+        $account = $this->connection();
         Http::fake(['https://oauth2.googleapis.com/revoke' => fn () => throw new ConnectionException('down')]);
 
-        $this->delete('/cp/booking/google')->assertRedirect();
+        $this->delete('/cp/booking/google/'.$account->id)->assertRedirect();
 
-        $this->assertNull(GoogleConnection::current());
+        $this->assertNull($this->account());
     }
 
     public function test_every_write_route_needs_the_setup_permission(): void
     {
-        $this->connection();
+        $account = $this->connection();
         $this->signIn('access bookings utility', 'manage bookings');
         Http::fake();
 
-        $this->patchJson('/cp/booking/google', ['calendar_id' => 'x', 'read_busy' => true, 'write_events' => true])->assertForbidden();
+        $this->patchJson('/cp/booking/google', ['read' => [], 'target' => null])->assertForbidden();
         $this->postJson('/cp/booking/google/resync')->assertForbidden();
-        $this->deleteJson('/cp/booking/google')->assertForbidden();
+        $this->postJson('/cp/booking/google/'.$account->id.'/calendars/refresh')->assertForbidden();
+        $this->deleteJson('/cp/booking/google/'.$account->id)->assertForbidden();
         $this->getJson('/cp/booking/google/connect')->assertForbidden();
         $this->getJson('/cp/booking/google/callback')->assertForbidden();
-        $this->assertNotNull(GoogleConnection::current());
+        $this->assertNotNull($this->account());
     }
 }

@@ -3,7 +3,7 @@
 namespace Goldnead\StatamicBooking\Native\Google;
 
 use Goldnead\StatamicBooking\Models\Booking;
-use Goldnead\StatamicBooking\Models\GoogleConnection;
+use Goldnead\StatamicBooking\Models\GoogleCalendarEntry;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -29,7 +29,7 @@ class GoogleCalendar
 
         DB::afterCommit(function () use ($externalId): void {
             try {
-                if (! GoogleConnection::writes()) {
+                if (! GoogleCalendarEntry::writes()) {
                     return;
                 }
 

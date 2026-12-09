@@ -184,7 +184,7 @@ class CalendarTagTest extends TestCase
         $this->assertSame([$destination], array_values($paths));
         $this->assertSame(
             realpath(self::VIEW_FIXTURES.'/vendor/statamic-booking/calendar.blade.php'),
-            app('view')->getFinder()->find('statamic-booking::calendar'),
+            realpath(app('view')->getFinder()->find('statamic-booking::calendar')),
         );
         $this->assertSame('Published calendar for intro', trim($this->render()));
     }
