@@ -7,6 +7,7 @@ use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\GoogleCalendarEntry;
 use Goldnead\StatamicBooking\Models\GoogleConnection;
 use Goldnead\StatamicBooking\Models\GoogleEvent;
+use Goldnead\StatamicBooking\Native\Calendars\BookingEventDetails;
 
 /**
  * Makes the host's Google calendar show what the booking table says: one event
@@ -135,6 +136,22 @@ class GoogleEventSync
         return sha1((string) json_encode([$payload, $target->google_id, $target->calendar_id]));
     }
 
+    public function removePrevious(string $externalId): void
+    {
+        $mapping = GoogleEvent::query()->where('booking_external_id', $externalId)->first();
+        if ($mapping === null) {
+            return;
+        }
+
+        // Alte Zuordnungen ohne Konto-ID gehören zum ursprünglich einzigen Konto.
+        $owner = $mapping->google_id === null ? GoogleConnection::accounts()->first() : GoogleConnection::query()->find($mapping->google_id);
+        if ($owner !== null) {
+            $this->client->deleteEvent($owner, $mapping->calendar_id, $mapping->google_event_id);
+        }
+
+        $mapping->delete();
+    }
+
     /**
      * Delete the event where it lives, which may be another account than the current target's.
      * With `$tolerant` (the target moved) an old account that cannot be reached any more must not
@@ -180,25 +197,11 @@ class GoogleEventSync
             return null;
         }
 
-        $type = $booking->eventType;
-        $title = $type !== null ? $type->title : __('statamic-booking::native.google_event_fallback');
-        $summary = __('statamic-booking::native.google_event_summary', ['title' => $title, 'name' => $this->line((string) $booking->name)]);
-        if ($status === 'tentative') {
-            $summary = __('statamic-booking::native.google_event_requested').' '.$summary;
-        }
-
-        $location = $booking->meeting_url ?? ($type !== null && $type->location_type !== 'link' ? $type->location_value : null);
-
-        $description = [__('statamic-booking::native.google_event_guest', ['name' => $this->line((string) $booking->name), 'email' => $this->line((string) $booking->email)])];
-        foreach ((array) ($booking->meta['answers'] ?? []) as $key => $answer) {
-            if (is_scalar($answer) && (string) $answer !== '') {
-                $description[] = $this->line((string) $key).': '.mb_substr($this->line((string) $answer), 0, 500);
-            }
-        }
+        $details = (new BookingEventDetails)->forBooking($booking, $status === 'tentative');
 
         $payload = [
-            'summary' => mb_substr($summary, 0, 250),
-            'description' => implode("\n", $description),
+            'summary' => $details['summary'],
+            'description' => $details['description'],
             'start' => ['dateTime' => $start->utc()->toIso8601ZuluString(), 'timeZone' => 'UTC'],
             'end' => ['dateTime' => $start->utc()->addMinutes($booking->duration_minutes ?? 0)->toIso8601ZuluString(), 'timeZone' => 'UTC'],
             'status' => $status,
@@ -209,16 +212,11 @@ class GoogleEventSync
             'extendedProperties' => ['private' => ['statamic_booking' => $booking->external_id]],
         ];
 
-        if ($location !== null && $location !== '') {
-            $payload['location'] = mb_substr($location, 0, 1000);
+        if ($details['location'] !== null) {
+            $payload['location'] = $details['location'];
         }
 
         return $payload;
-    }
-
-    private function line(string $text): string
-    {
-        return trim((string) preg_replace('/\s+/u', ' ', $text));
     }
 
     private function clearError(GoogleConnection $connection): void

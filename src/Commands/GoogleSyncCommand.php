@@ -8,6 +8,7 @@ use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\GoogleCalendarEntry;
 use Goldnead\StatamicBooking\Models\GoogleConnection;
 use Goldnead\StatamicBooking\Models\GoogleEvent;
+use Goldnead\StatamicBooking\Native\Calendars\ExternalCalendars;
 use Goldnead\StatamicBooking\Native\Google\GoogleAlert;
 use Goldnead\StatamicBooking\Native\Google\GoogleEventSync;
 use Goldnead\StatamicBooking\Native\Google\GoogleSync;
@@ -70,6 +71,7 @@ class GoogleSyncCommand extends Command
     {
         $queued = 0;
         $seen = [];
+        $dispatched = [];
 
         // Bookings that should be in Google and are not (or not as they are now).
         $query = Booking::query()->where('endpoint', 'like', 'native:%')->whereNotNull('event_type_id')
@@ -91,6 +93,7 @@ class GoogleSyncCommand extends Command
             }
 
             SyncGoogleEvent::dispatch($booking->external_id);
+            $dispatched[$booking->external_id] = true;
             $queued++;
         }
 
@@ -104,8 +107,20 @@ class GoogleSyncCommand extends Command
 
                 if (! $events->isCurrent($booking, $mappings->get($booking->external_id), $target)) {
                     SyncGoogleEvent::dispatch($booking->external_id);
+                    $dispatched[$booking->external_id] = true;
                     $queued++;
                 }
+            }
+        }
+
+        foreach (ExternalCalendars::previousBookings('google') as $externalId) {
+            if ($queued >= self::CATCH_UP_LIMIT) {
+                break;
+            }
+            if (! isset($dispatched[$externalId])) {
+                SyncGoogleEvent::dispatch($externalId);
+                $dispatched[$externalId] = true;
+                $queued++;
             }
         }
 

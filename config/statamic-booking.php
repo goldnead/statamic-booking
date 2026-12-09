@@ -92,6 +92,16 @@ return [
 
             'timeout_seconds' => 10,
         ],
+        // Microsoft Graph uses the same feed health policy. The common tenant accepts
+        // both work/school and personal accounts when the app registration permits them.
+        'microsoft' => [
+            'client_id' => env('BOOKING_MICROSOFT_CLIENT_ID'),
+            'client_secret' => env('BOOKING_MICROSOFT_CLIENT_SECRET'),
+            'tenant' => env('BOOKING_MICROSOFT_TENANT', 'common'),
+            'horizon_days' => 90,
+            'mark_busy' => false,
+            'timeout_seconds' => 10,
+        ],
     ],
 
     /*

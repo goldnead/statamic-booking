@@ -4,6 +4,7 @@ namespace Goldnead\StatamicBooking\Native\Google;
 
 use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Models\GoogleCalendarEntry;
+use Goldnead\StatamicBooking\Native\Calendars\ExternalCalendars;
 use Illuminate\Bus\Queueable;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
@@ -43,13 +44,16 @@ class SyncGoogleEvent implements ShouldQueue
     /** One booking at a time: a "booked" and a "cancelled" job must not overtake each other. */
     public function middleware(): array
     {
-        return [(new WithoutOverlapping($this->externalId))->releaseAfter(30)->expireAfter(300)];
+        return [(new WithoutOverlapping($this->externalId))->shared()->releaseAfter(30)->expireAfter(300)];
     }
 
     public function handle(GoogleEventSync $sync): void
     {
         try {
             $sync->sync($this->externalId);
+            if (GoogleCalendarEntry::writes()) {
+                ExternalCalendars::removePrevious('google', $this->externalId);
+            }
         } catch (GoogleReauthRequired) {
             // Nothing to retry: the host has to connect again, then the catch-up run writes it.
             $this->record('Google needs a new authorisation.');

@@ -6,6 +6,7 @@ use Goldnead\StatamicBooking\Http\Controllers\Cp\BookingActionController;
 use Goldnead\StatamicBooking\Http\Controllers\Cp\CalendarsController;
 use Goldnead\StatamicBooking\Http\Controllers\Cp\EventTypesController;
 use Goldnead\StatamicBooking\Http\Controllers\Cp\GoogleController;
+use Goldnead\StatamicBooking\Http\Controllers\Cp\MicrosoftController;
 use Goldnead\StatamicBooking\Http\Controllers\Cp\SetupActionController;
 use Illuminate\Support\Facades\Route;
 
@@ -26,16 +27,17 @@ Route::prefix('booking')->name('booking.')->group(function () {
         Route::patch('availability', [AvailabilityController::class, 'update']);
         Route::post('feed/regenerate', [AvailabilityController::class, 'regenerateFeed'])->name('feed.regenerate');
 
-        Route::prefix('google')->name('google.')->controller(GoogleController::class)->group(function () {
-            Route::get('/', 'index')->name('index');
-            Route::get('connect', 'connect')->name('connect');
-            // The address registered with Google as redirect URI: <cp>/booking/google/callback.
-            Route::get('callback', 'callback')->name('callback');
-            Route::patch('/', 'update')->name('update');
-            Route::post('resync', 'resync')->name('resync');
-            Route::post('{account}/calendars/refresh', 'refreshCalendars')->whereNumber('account')->name('calendars.refresh');
-            Route::delete('{account}', 'disconnect')->whereNumber('account')->name('disconnect');
-        });
+        foreach (['google' => GoogleController::class, 'microsoft' => MicrosoftController::class] as $path => $controller) {
+            Route::prefix($path)->name($path.'.')->controller($controller)->group(function () {
+                Route::get('/', 'index')->name('index');
+                Route::get('connect', 'connect')->name('connect');
+                Route::get('callback', 'callback')->name('callback');
+                Route::patch('/', 'update')->name('update');
+                Route::post('resync', 'resync')->name('resync');
+                Route::post('{account}/calendars/refresh', 'refreshCalendars')->whereNumber('account')->name('calendars.refresh');
+                Route::delete('{account}', 'disconnect')->whereNumber('account')->name('disconnect');
+            });
+        }
 
         foreach (['event-types' => EventTypesController::class, 'calendars' => CalendarsController::class] as $path => $controller) {
             Route::prefix($path)->name($path.'.')->group(function () use ($controller) {

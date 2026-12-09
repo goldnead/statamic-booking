@@ -17,9 +17,8 @@ use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Models\Feed;
 use Goldnead\StatamicBooking\Models\Schedule;
+use Goldnead\StatamicBooking\Native\Calendars\ExternalCalendars;
 use Goldnead\StatamicBooking\Native\Feeds\FeedFetcher;
-use Goldnead\StatamicBooking\Native\Google\GoogleCalendar;
-use Goldnead\StatamicBooking\Native\Google\GoogleSync;
 use Goldnead\StatamicBooking\Native\Mail\BookingCancelledMail;
 use Goldnead\StatamicBooking\Native\Mail\BookingConfirmationMail;
 use Goldnead\StatamicBooking\Native\Mail\BookingMail;
@@ -51,7 +50,7 @@ class BookingService
         if (Feed::query()->where('active', true)->exists()) {
             $this->feeds->refreshStale(60);
         }
-        $this->refreshGoogle();
+        ExternalCalendars::refreshStale(60);
 
         [$type, $result] = DB::transaction(function () use ($type, $startUtc, $guest, $now): array {
             $schedule = Schedule::lockCurrent();
@@ -75,7 +74,7 @@ class BookingService
 
         if ($result['booking']->status !== Booking::STATUS_HELD) {
             $this->announce($result['booking'], $type, $result['token']);
-            GoogleCalendar::booking($result['booking']);
+            ExternalCalendars::booking($result['booking']);
         }
 
         $result['checkout_url'] = null;
@@ -183,7 +182,7 @@ class BookingService
                 'meta' => $meta,
             ]);
             $this->announce($booking, $type, $token);
-            GoogleCalendar::booking($booking);
+            ExternalCalendars::booking($booking);
         });
     }
 
@@ -336,7 +335,7 @@ class BookingService
             $this->close($booking, Booking::STATUS_CANCELLED, $now);
             BookingCancelled::dispatch($booking, byGuest: true);
             $this->notifyCancellation($booking, $type);
-            GoogleCalendar::booking($booking);
+            ExternalCalendars::booking($booking);
         });
     }
 
@@ -355,7 +354,7 @@ class BookingService
             $this->close($booking, Booking::STATUS_CANCELLED, CarbonImmutable::now());
             BookingCancelled::dispatch($booking, []);
             $this->notifyCancellation($booking, $type, tellGuestAboutRefund: true);
-            GoogleCalendar::booking($booking);
+            ExternalCalendars::booking($booking);
         });
     }
 
@@ -366,7 +365,7 @@ class BookingService
         if (Feed::query()->where('active', true)->exists()) {
             $this->feeds->refreshStale(60);
         }
-        $this->refreshGoogle();
+        ExternalCalendars::refreshStale(60);
 
         return DB::transaction(function () use ($b, $newStartUtc, $now): array {
             Schedule::lockCurrent();
@@ -393,9 +392,9 @@ class BookingService
             BookingRescheduled::dispatch($result['booking'], [], $booking->external_id);
             $this->notifyCancellation($booking, $type);
             $this->notify($result['booking'], $type, $result['token']);
-            // The old row is closed, the new one is the appointment: in Google the old event goes, a new one comes.
-            GoogleCalendar::booking($booking);
-            GoogleCalendar::booking($result['booking']);
+            // The old row is closed and the new one receives its own calendar event.
+            ExternalCalendars::booking($booking);
+            ExternalCalendars::booking($result['booking']);
 
             return $result;
         });
@@ -464,7 +463,7 @@ class BookingService
                 $booking->update(['status' => Booking::STATUS_BOOKED]);
                 BookingMade::dispatch($booking, []);
                 $this->notify($booking, $type, null);
-                GoogleCalendar::booking($booking);
+                ExternalCalendars::booking($booking);
 
                 return;
             }
@@ -473,19 +472,8 @@ class BookingService
             $this->close($booking, Booking::STATUS_REJECTED, CarbonImmutable::now());
             BookingCancelled::dispatch($booking, []);
             $this->notifyCancellation($booking, $type);
-            GoogleCalendar::booking($booking);
+            ExternalCalendars::booking($booking);
         });
-    }
-
-    /** The busy times of the host's Google calendar, at most a minute old when a slot is about to be taken. */
-    private function refreshGoogle(): void
-    {
-        try {
-            app(GoogleSync::class)->refreshStale(60);
-        } catch (Throwable $e) {
-            // The cached copy and its health rule decide; a failed refresh must not break the booking page.
-            report($e);
-        }
     }
 
     private function lockBooking(Booking $booking): Booking

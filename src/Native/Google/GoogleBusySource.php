@@ -4,6 +4,7 @@ namespace Goldnead\StatamicBooking\Native\Google;
 
 use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Contracts\BlockingBusySource;
+use Goldnead\StatamicBooking\Contracts\RefreshesBusySource;
 use Goldnead\StatamicBooking\Models\GoogleCalendarEntry;
 use Goldnead\StatamicBooking\Native\Feeds\FeedHealth;
 use Illuminate\Support\Facades\Cache;
@@ -15,7 +16,7 @@ use Throwable;
  * the calendar feeds. It reads the copy `GoogleSync` keeps in the database (a slot query must not
  * wait for Google) and applies the same health rule as the feeds.
  */
-class GoogleBusySource implements BlockingBusySource
+class GoogleBusySource implements BlockingBusySource, RefreshesBusySource
 {
     public function busy(CarbonImmutable $from, CarbonImmutable $to): array
     {
@@ -63,6 +64,11 @@ class GoogleBusySource implements BlockingBusySource
         }
 
         return $busy;
+    }
+
+    public function refreshStale(int $maxAgeSeconds): void
+    {
+        app(GoogleSync::class)->refreshStale($maxAgeSeconds);
     }
 
     public function blocking(?CarbonImmutable $now = null): bool

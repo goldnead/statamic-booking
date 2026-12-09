@@ -6,6 +6,7 @@ use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Models\GoogleCalendarEntry;
 use Goldnead\StatamicBooking\Models\GoogleConnection;
 use Goldnead\StatamicBooking\Models\GoogleEvent;
+use Goldnead\StatamicBooking\Native\Calendars\TargetCalendar;
 use Goldnead\StatamicBooking\Native\Google\GoogleClient;
 use Goldnead\StatamicBooking\Native\Google\GoogleException;
 use Goldnead\StatamicBooking\Native\Google\GoogleHealth;
@@ -14,7 +15,6 @@ use Goldnead\StatamicBooking\Support\Setup;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\Artisan;
-use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rule;
 use Inertia\Inertia;
@@ -53,6 +53,7 @@ class GoogleController extends CpController
 
         return Inertia::render('statamic-booking::Google/Index', [
             'title' => $title,
+            'currentTarget' => TargetCalendar::current(),
             'configured' => $this->google()->configured(),
             'redirectUri' => $this->google()->redirectUri(),
             'accounts' => $accounts->map(fn (GoogleConnection $account) => [
@@ -110,7 +111,7 @@ class GoogleController extends CpController
         ]);
 
         $read = array_map('intval', $values['read']);
-        $target = $values['target'] === null ? null : (int) $values['target'];
+        $target = ($values['target'] ?? null) === null ? null : (int) $values['target'];
 
         // Only what Google granted can be switched on (the consent screen lets the user untick single permissions).
         foreach ($read as $id) {
@@ -123,8 +124,8 @@ class GoogleController extends CpController
         }
 
         $newlyRead = [];
-        DB::transaction(function () use ($entries, $read, $target, &$newlyRead): void {
-            foreach ($entries as $entry) {
+        TargetCalendar::set('google', $target, saveCalendars: function () use ($read, &$newlyRead): void {
+            foreach (GoogleCalendarEntry::query()->get() as $entry) {
                 $ticked = in_array($entry->id, $read, true);
 
                 if ($ticked && ! $entry->read_busy) {
@@ -133,7 +134,7 @@ class GoogleController extends CpController
                     $newlyRead[$entry->google_id] = true;
                 }
 
-                $entry->fill(['read_busy' => $ticked, 'is_target' => $entry->id === $target])->save();
+                $entry->fill(['read_busy' => $ticked])->save();
             }
         });
 

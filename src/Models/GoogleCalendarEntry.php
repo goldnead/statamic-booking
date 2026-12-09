@@ -68,13 +68,16 @@ class GoogleCalendarEntry extends Model
     /** The calendar bookings are written to, when there is one the account may write to. */
     public static function target(): ?self
     {
-        if (! GoogleConnection::tablesExist()) {
-            return null;
-        }
-
-        $entry = static::query()->where('is_target', true)->whereHas('account')->with('account')->first();
+        $entry = static::selected();
 
         return $entry !== null && $entry->account->isConnected() ? $entry : null;
+    }
+
+    public static function selected(): ?self
+    {
+        return GoogleConnection::tablesExist()
+            ? static::query()->where('is_target', true)->whereHas('account')->with('account')->first()
+            : null;
     }
 
     /** Whether new and changed bookings are to be written to Google right now. */

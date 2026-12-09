@@ -7,6 +7,7 @@ use Goldnead\StatamicBooking\Casts\UtcDateTime;
 use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Models\GoogleCalendarEntry;
 use Goldnead\StatamicBooking\Models\GoogleConnection;
+use Goldnead\StatamicBooking\Native\Calendars\TargetCalendar;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -99,7 +100,7 @@ class GoogleSync
         }
 
         $first = ! GoogleCalendarEntry::query()->forAccount($account)->exists();
-        $hasTarget = GoogleCalendarEntry::query()->where('is_target', true)->exists();
+        $defaultTarget = null;
         $keep = [];
 
         foreach ($listed as $item) {
@@ -112,16 +113,18 @@ class GoogleSync
                 $entry->read_busy = true;
             }
 
-            if ($isNew && $first && $item['primary'] && $item['writable'] && ! $hasTarget && $account->grants(GoogleClient::SCOPE_EVENTS)) {
-                $entry->is_target = true;
-                $hasTarget = true;
-            }
-
             $entry->save();
+            if ($isNew && $first && $item['primary'] && $item['writable'] && $account->grants(GoogleClient::SCOPE_EVENTS)) {
+                $defaultTarget ??= $entry->id;
+            }
             $keep[] = $entry->id;
         }
 
         GoogleCalendarEntry::query()->forAccount($account)->whereNotIn('id', $keep)->delete();
+
+        if ($defaultTarget !== null) {
+            TargetCalendar::set('google', $defaultTarget, onlyIfEmpty: true);
+        }
 
         $email = collect($listed)->firstWhere('primary', true)['id'] ?? null;
         $account->forceFill(['email' => $email ?? $account->email, 'last_error' => null])->save();

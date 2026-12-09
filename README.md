@@ -380,7 +380,7 @@ events) and `calendar.calendarlist.readonly` (list the account's calendars so yo
 
 - **Accounts and calendars.** Each account lists its calendars. The first time an account is connected its primary
   calendar is ticked for busy times, and (if no target exists yet) becomes the target. Per calendar you tick **Check busy**;
-  across all accounts exactly one calendar is the **target** (**Write bookings**), or none. Connecting an account that
+  one site-wide **target** (**Write bookings**) can be selected across Google and Microsoft. Connecting an account that
   is already connected renews it instead of adding a second one. Disconnect works per account.
 
 - **Reading.** Busy times of all ticked calendars (one call per account and time chunk) are one more source next to the
@@ -407,6 +407,44 @@ Another busy source (a CalDAV calendar for iCloud, say) plugs in next to Google:
 Not verified against the live service while this was written (no Cloud project at hand): whether `calendar.freebusy` counts
 as a sensitive scope that Google wants verified, and the largest range one `freebusy` call takes (the sync asks in chunks
 of 31 days). Re-check against the first real connection.
+
+## Microsoft 365 / Outlook
+
+Connect work, school and personal accounts (including outlook.com) under **Bookings → Microsoft 365 / Outlook**.
+Run `php artisan migrate` before connecting your first account. If you have published the addon's config, add
+the `native.microsoft` block from the package config to your copy.
+
+1. In the [Microsoft Entra admin center](https://entra.microsoft.com/), go to **App registrations → New registration**.
+   Under **Supported account types**, choose **Accounts in any organizational directory and personal Microsoft accounts**.
+2. In **Authentication**, add the **Web** platform and register the redirect URI exactly as shown in the Control Panel
+   (`<cp>/booking/microsoft/callback`).
+3. In **Certificates & secrets → Client secrets**, create a secret. Set the **Application (client) ID** as
+   `BOOKING_MICROSOFT_CLIENT_ID` and the secret **Value** as `BOOKING_MICROSOFT_CLIENT_SECRET` in your `.env`.
+   The default tenant `common` supports both organizational and personal accounts. Set `BOOKING_MICROSOFT_TENANT`
+   to a tenant ID, `organizations` or `consumers` to restrict the sign-in audience.
+4. Under **API permissions**, use delegated Microsoft Graph permissions for `User.Read`, `Calendars.Read` and
+   `Calendars.ReadWrite`. The addon's sign-in request also includes `offline_access` to keep the connection fresh.
+   In the Control Panel, choose **Connect a Microsoft account**, consent, then repeat for each account you want to use.
+5. Tick the calendars to check for busy times and save. Use **Write bookings** to select a writable calendar.
+   The target is shared across providers. Choosing an Outlook calendar replaces an existing Google target, and vice versa.
+   The next sync moves existing booking events and retries cleanup if the previous calendar is temporarily unavailable.
+
+The addon's `calendarView` sync includes recurring instances and all-day events. It treats busy, tentative and
+out-of-office events as occupied and skips cancelled, free and working-elsewhere events, as well as events it manages
+itself. The `statamic:booking:microsoft` command runs every ten minutes to refresh the calendar list, update busy times
+and catch up missed writes. It also runs on demand via **Sync now**. The booking path refreshes cached times older
+than one minute. `native.feeds.when_unhealthy` controls what happens when the cache expires or Microsoft requires a
+new sign-in. Under `block`, the host receives one alert per outage.
+
+Outlook events are written after the booking commits. Pending bookings show as tentative. Confirmed bookings show as
+free by default, or busy with `native.microsoft.mark_busy`. The guest receives the addon's booking mail and ICS file.
+With a queue worker, temporary write failures are retried. With the synchronous queue, the scheduled sync catches up.
+Tokens are encrypted. Disconnecting deletes local credentials and event links and leaves existing Outlook events in
+place. You can also remove the app's consent in your Microsoft account.
+
+For another calendar provider, register a `Goldnead\StatamicBooking\Contracts\CalendarWriter` in
+`statamic-booking.calendar-writers`. The booking service queues the selected provider after commit. A busy source
+that needs a fresh cache at booking time can implement `RefreshesBusySource` alongside `BlockingBusySource`.
 
 ## Configuration
 
