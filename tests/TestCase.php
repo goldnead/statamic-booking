@@ -3,6 +3,7 @@
 namespace Goldnead\StatamicBooking\Tests;
 
 use Goldnead\StatamicBooking\ServiceProvider;
+use Illuminate\Filesystem\Filesystem;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Foundation\Testing\RefreshDatabaseState;
 use Illuminate\Testing\TestResponse;
@@ -29,6 +30,9 @@ abstract class TestCase extends AddonTestCase
 
     protected string $addonServiceProvider = ServiceProvider::class;
 
+    /** Hierhin gehen roles.yaml und groups.yaml dieses Tests; tearDown entfernt sie wieder. */
+    private ?string $usersDirectory = null;
+
     protected function defineEnvironment($app): void
     {
         parent::defineEnvironment($app);
@@ -36,6 +40,15 @@ abstract class TestCase extends AddonTestCase
         $app['config']->set('database.default', 'testing');
         $app['config']->set('database.connections.testing', $this->databaseConnectionConfig());
         $app['config']->set('statamic.system.multisite', false);
+
+        // Rollen und Gruppen liegen in YAML-Dateien. Standard sind die Dateien
+        // im Testbench-Skeleton unter vendor/, an die jeder Lauf anhaengt und
+        // die nichts leert. Statamic baut je Rolle einen Stache-Index, die
+        // Suite wurde mit jedem Lauf langsamer. Ein eigenes Verzeichnis je Test
+        // haelt sie auf der Geschwindigkeit des ersten Laufs.
+        $this->usersDirectory = sys_get_temp_dir().'/booking-tests-'.getmypid().'-'.uniqid();
+        $app['config']->set('statamic.users.repositories.file.paths.roles', $this->usersDirectory.'/roles.yaml');
+        $app['config']->set('statamic.users.repositories.file.paths.groups', $this->usersDirectory.'/groups.yaml');
     }
 
     /**
@@ -73,6 +86,10 @@ abstract class TestCase extends AddonTestCase
 
         if ($this->changesSchema) {
             $this->schemaWasChanged();
+        }
+
+        if ($this->usersDirectory !== null && is_dir($this->usersDirectory)) {
+            (new Filesystem)->deleteDirectory($this->usersDirectory);
         }
     }
 
