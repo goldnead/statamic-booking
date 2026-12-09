@@ -10,6 +10,7 @@ use Goldnead\StatamicBooking\Native\TypeSnapshot;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Support\Carbon;
 
 /**
@@ -150,6 +151,16 @@ class Booking extends Model
                         ->where('hold_expires_at', '>', UtcDateTime::format($now));
                 });
         });
+    }
+
+    /**
+     * Everybody who sits in a collective booking (the organiser, `host_id`, included). Empty for single and group bookings.
+     *
+     * @return BelongsToMany<Host, $this>
+     */
+    public function hosts(): BelongsToMany
+    {
+        return $this->belongsToMany(Host::class, static::tableName().'_booking_hosts', 'booking_id', 'host_id')->withTimestamps();
     }
 
     /** @return BelongsTo<GroupSession, $this> */

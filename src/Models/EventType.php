@@ -4,6 +4,7 @@ namespace Goldnead\StatamicBooking\Models;
 
 use Goldnead\StatamicBooking\Models\Concerns\BelongsToHost;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsToMany;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 use Illuminate\Validation\ValidationException;
 
@@ -110,6 +111,17 @@ class EventType extends Model
     public function resolveHost(): Host
     {
         return ($this->host_id === null ? null : Host::query()->find($this->host_id)) ?? Host::default();
+    }
+
+    /**
+     * The hosts of a collective type (pivot `required`: a host that is not required joins when free). Empty for the other kinds.
+     *
+     * @return BelongsToMany<Host, $this>
+     */
+    public function hosts(): BelongsToMany
+    {
+        return $this->belongsToMany(Host::class, Booking::tableName().'_event_type_hosts', 'event_type_id', 'host_id')
+            ->withPivot('required')->withTimestamps()->orderBy(Host::query()->getModel()->getTable().'.id');
     }
 
     /** @return HasMany<Booking, $this> */
