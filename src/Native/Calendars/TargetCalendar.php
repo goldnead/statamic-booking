@@ -4,7 +4,10 @@ namespace Goldnead\StatamicBooking\Native\Calendars;
 
 use Closure;
 use Goldnead\StatamicBooking\Contracts\CalendarWriter;
+use Goldnead\StatamicBooking\Models\CalDavCalendarEntry;
+use Goldnead\StatamicBooking\Models\GoogleCalendarEntry;
 use Goldnead\StatamicBooking\Models\Host;
+use Goldnead\StatamicBooking\Models\MicrosoftCalendarEntry;
 use Goldnead\StatamicBooking\Models\Schedule;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Collection;
@@ -57,7 +60,10 @@ class TargetCalendar
      * one per host, or the single `target` of an older caller (the target of the calendar's host, or the default host's).
      *
      * @param  array<string, mixed>  $values  The validated request.
-     * @param  Collection<int, Model>  $entries  The provider's calendar entries by id, with their account.
+     *
+     * @template TEntry of Model
+     *
+     * @param  Collection<array-key, TEntry>  $entries  The provider's calendar entries by id (Google, Microsoft or CalDAV), with their account.
      * @return array<int, int|null>
      */
     public static function choices(array $values, Collection $entries): array
@@ -68,7 +74,10 @@ class TargetCalendar
 
         $id = ($values['target'] ?? null) === null ? null : (int) $values['target'];
 
-        return [($id === null ? Host::default() : CalendarSubject::hostOfAccount($entries[$id]->account))->id => $id];
+        /** @var GoogleCalendarEntry|MicrosoftCalendarEntry|CalDavCalendarEntry|null $entry */
+        $entry = $id === null ? null : $entries[$id];
+
+        return [($entry === null ? Host::default() : CalendarSubject::hostOfAccount($entry->account))->id => $id];
     }
 
     /**
