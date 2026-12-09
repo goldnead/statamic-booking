@@ -941,4 +941,29 @@ class GoogleCalendarTest extends TestCase
         $this->getJson('/cp/booking/google/callback')->assertForbidden();
         $this->assertNotNull($this->account());
     }
+
+    public function test_an_empty_calendar_list_keeps_calendars_target_and_ticks(): void
+    {
+        $account = $this->connection();
+        Http::fake([self::API.'/users/me/calendarList*' => $this->calendarList([])]);
+
+        $this->assertFalse(app(GoogleSync::class)->refreshCalendars($account));
+
+        $this->assertTrue($this->entry()->is_target);
+        $this->assertTrue($this->entry()->read_busy);
+        $this->assertNotNull($this->account()->last_error);
+    }
+
+    public function test_cleanup_at_an_old_google_account_that_lost_its_rights_is_dropped_once_with_a_warning(): void
+    {
+        $account = $this->connection(['write_events' => false]);
+        Http::fake([self::API.'/calendars/*' => Http::response(['error' => ['code' => 403]], 403)]);
+        GoogleEvent::create(['booking_external_id' => 'gone-1', 'google_id' => $account->id, 'google_event_id' => 'g1', 'calendar_id' => 'primary', 'state_hash' => 'x']);
+        Log::spy();
+
+        app(GoogleEventSync::class)->removePrevious('gone-1');
+
+        $this->assertSame(0, GoogleEvent::query()->count());
+        Log::shouldHaveReceived('warning')->once();
+    }
 }

@@ -8,6 +8,7 @@ use Goldnead\StatamicBooking\Models\GoogleCalendarEntry;
 use Goldnead\StatamicBooking\Models\GoogleConnection;
 use Goldnead\StatamicBooking\Models\GoogleEvent;
 use Goldnead\StatamicBooking\Native\Calendars\BookingEventDetails;
+use Illuminate\Support\Facades\Log;
 
 /**
  * Makes the host's Google calendar show what the booking table says: one event
@@ -146,7 +147,20 @@ class GoogleEventSync
         // Alte Zuordnungen ohne Konto-ID gehören zum ursprünglich einzigen Konto.
         $owner = $mapping->google_id === null ? GoogleConnection::accounts()->first() : GoogleConnection::query()->find($mapping->google_id);
         if ($owner !== null) {
-            $this->client->deleteEvent($owner, $mapping->calendar_id, $mapping->google_event_id);
+            try {
+                $this->client->deleteEvent($owner, $mapping->calendar_id, $mapping->google_event_id);
+            } catch (GoogleException $e) {
+                // An account that needs a new sign-in or lost its rights will not recover by itself.
+                // Keeping the mapping would retry every catch-up run for ever.
+                if (! $e instanceof GoogleReauthRequired && ! in_array($e->status, [401, 403], true)) {
+                    throw $e;
+                }
+
+                Log::warning('statamic-booking: an old Google event could not be removed any more and was left behind.', [
+                    'booking_external_id' => $externalId,
+                    'status' => $e->status,
+                ]);
+            }
         }
 
         $mapping->delete();

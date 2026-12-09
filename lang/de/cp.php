@@ -210,6 +210,7 @@ return [
     'microsoft_unreachable' => 'Microsoft 365 / Outlook ist nicht erreichbar.',
     'microsoft_http_error' => 'Microsoft 365 / Outlook hat mit HTTP :status geantwortet.',
     'microsoft_invalid_response' => 'Microsoft 365 / Outlook hat unvollständige Kalenderdaten geliefert.',
+    'microsoft_empty_calendar_list' => 'Microsoft 365 / Outlook hat keine Kalender geliefert. Die gespeicherten Kalender bleiben erhalten; Konto prüfen und bei Bedarf neu verbinden.',
     'microsoft_unexpected_write_error' => 'Beim Schreiben in den Outlook-Kalender ist ein Fehler aufgetreten.',
     'microsoft_setup_title' => 'Einrichtung',
     'microsoft_redirect_uri' => 'Weiterleitungs-URI',

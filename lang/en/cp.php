@@ -210,6 +210,7 @@ return [
     'microsoft_unreachable' => 'Microsoft 365 / Outlook is unreachable.',
     'microsoft_http_error' => 'Microsoft 365 / Outlook responded with HTTP :status.',
     'microsoft_invalid_response' => 'Microsoft 365 / Outlook returned incomplete calendar data.',
+    'microsoft_empty_calendar_list' => 'Microsoft 365 / Outlook returned no calendars. The stored calendars were kept; check the account and connect it again if needed.',
     'microsoft_unexpected_write_error' => 'Writing to the Outlook calendar failed.',
     'microsoft_setup_title' => 'Setup',
     'microsoft_redirect_uri' => 'Redirect URI',

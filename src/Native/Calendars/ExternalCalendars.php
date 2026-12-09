@@ -2,6 +2,7 @@
 
 namespace Goldnead\StatamicBooking\Native\Calendars;
 
+use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Contracts\RefreshesBusySource;
 use Goldnead\StatamicBooking\Models\Booking;
 use Illuminate\Support\Facades\DB;
@@ -44,9 +45,19 @@ class ExternalCalendars
         });
     }
 
-    public static function refreshStale(int $maxAgeSeconds): void
+    /** Total seconds a guest request waits for providers; later ones fall back to their cache and health rule. */
+    public const REFRESH_BUDGET_SECONDS = 8;
+
+    public static function refreshStale(int $maxAgeSeconds, int $budgetSeconds = self::REFRESH_BUDGET_SECONDS): void
     {
+        $deadline = CarbonImmutable::now()->addSeconds($budgetSeconds);
+
         foreach (app()->tagged('statamic-booking.busy-sources') as $source) {
+            if (CarbonImmutable::now() >= $deadline) {
+                // Each provider has its own timeout; their sum must not stretch the guest request.
+                break;
+            }
+
             if ($source instanceof RefreshesBusySource) {
                 try {
                     $source->refreshStale($maxAgeSeconds);

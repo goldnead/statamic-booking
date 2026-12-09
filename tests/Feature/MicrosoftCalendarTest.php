@@ -2,8 +2,10 @@
 
 namespace Goldnead\StatamicBooking\Tests\Feature;
 
+use Carbon\Carbon;
 use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Availability\SlotFinder;
+use Goldnead\StatamicBooking\Contracts\RefreshesBusySource;
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Models\GoogleCalendarEntry;
@@ -14,6 +16,7 @@ use Goldnead\StatamicBooking\Models\MicrosoftConnection;
 use Goldnead\StatamicBooking\Models\MicrosoftEvent;
 use Goldnead\StatamicBooking\Models\Schedule;
 use Goldnead\StatamicBooking\Native\BookingService;
+use Goldnead\StatamicBooking\Native\Calendars\ExternalCalendars;
 use Goldnead\StatamicBooking\Native\Calendars\TargetCalendar;
 use Goldnead\StatamicBooking\Native\Feeds\FeedHealth;
 use Goldnead\StatamicBooking\Native\Google\GoogleClient;
@@ -31,6 +34,7 @@ use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
 use Statamic\Facades\Role;
 use Statamic\Facades\User;
@@ -596,5 +600,191 @@ class MicrosoftCalendarTest extends TestCase
         $this->get($path)->assertOk()->assertInertia(fn ($page) => $page
             ->component('statamic-booking::Microsoft/Index')->where('configured', false)->where('redirectUri', cp_route('booking.microsoft.callback')));
         $this->get($path.'/connect')->assertRedirect(cp_route('booking.microsoft.index'))->assertSessionHas('error');
+    }
+
+    private function mappedTo(MicrosoftConnection $account, Booking $booking, string $calendar = 'primary'): MicrosoftEvent
+    {
+        return MicrosoftEvent::create([
+            'booking_external_id' => $booking->external_id, 'microsoft_id' => $account->id, 'microsoft_event_id' => 'old-event',
+            'calendar_id' => $calendar, 'transaction_id' => 'tx-old', 'state_hash' => 'old',
+        ]);
+    }
+
+    public function test_a_target_move_does_not_wait_for_an_old_account_that_needs_reauth(): void
+    {
+        $booking = $this->book();
+        $old = $this->microsoft(['is_target' => false], ['status' => MicrosoftConnection::STATUS_REAUTH]);
+        $this->mappedTo($old->account, $booking);
+        $new = $this->microsoft(['calendar_id' => 'work', 'read_busy' => false], ['graph_user_id' => 'identity-2', 'email' => 'new@outlook.com']);
+        Http::fake([self::API.'/me/calendars/work/events' => Http::response(['id' => 'new-event'], 201)]);
+
+        app(MicrosoftEventSync::class)->sync($booking->external_id);
+
+        $mapping = MicrosoftEvent::query()->sole();
+        $this->assertSame('new-event', $mapping->microsoft_event_id);
+        $this->assertSame($new->microsoft_id, $mapping->microsoft_id);
+        $this->assertCount(0, $this->requests('DELETE', '/events'));
+    }
+
+    public function test_cleanup_at_an_old_provider_that_needs_reauth_is_dropped_once_with_a_warning(): void
+    {
+        $booking = $this->book();
+        $this->google();
+        $old = $this->microsoft(['is_target' => false], ['status' => MicrosoftConnection::STATUS_REAUTH]);
+        $this->mappedTo($old->account, $booking);
+        Log::spy();
+
+        ExternalCalendars::removePrevious('google', $booking->external_id);
+
+        $this->assertSame(0, MicrosoftEvent::query()->count());
+        $this->assertNull($old->account->fresh()->write_error);
+        Log::shouldHaveReceived('warning')->once();
+    }
+
+    public function test_a_failing_cleanup_keeps_the_mapping_for_the_next_run_without_blaming_the_old_account(): void
+    {
+        $booking = $this->book();
+        $this->google();
+        $old = $this->microsoft(['is_target' => false]);
+        $this->mappedTo($old->account, $booking);
+        Http::fake([self::API.'/me/events/*' => Http::response([], 503)]);
+
+        ExternalCalendars::removePrevious('google', $booking->external_id);
+
+        $this->assertSame(1, MicrosoftEvent::query()->count());
+        $this->assertNull($old->account->fresh()->write_error);
+    }
+
+    public function test_the_reauth_moment_is_stored_as_the_account_update_time(): void
+    {
+        $entry = $this->microsoft(credentials: ['access_expires_at' => now()->subMinute()]);
+        MicrosoftConnection::query()->whereKey($entry->microsoft_id)->toBase()->update(['updated_at' => '2026-12-01 00:00:00']);
+        $this->travel(3)->hours();
+        $marked = CarbonImmutable::now();
+        Http::fake([self::TOKEN => Http::response(['error' => 'invalid_grant'], 400)]);
+
+        $this->assertFalse(app(MicrosoftSync::class)->refresh($entry->account));
+
+        $this->assertSame($marked->toIso8601String(), MicrosoftHealth::since()?->toIso8601String());
+    }
+
+    public function test_a_definitive_answer_to_a_retry_clears_the_stored_guest_data_and_a_later_retry_still_works(): void
+    {
+        $entry = $this->microsoft(['read_busy' => false]);
+        Http::fake([
+            self::API.self::CALENDAR.'/events' => Http::sequence()->push([], 503)->push([], 400)->push(['id' => 'saved'], 201),
+            self::API.self::CALENDAR.'/calendarView*' => Http::response(['value' => []]),
+        ]);
+
+        $this->book();
+        $mapping = MicrosoftEvent::query()->sole();
+        $this->assertNotNull($this->rawPayload($mapping));
+
+        Artisan::call('statamic:booking:microsoft', ['--skip-calendar-list' => true]);
+        $this->assertNull($this->rawPayload($mapping), 'guest data must not stay after a definitive rejection');
+        $this->assertNull($mapping->fresh()->microsoft_event_id);
+
+        Artisan::call('statamic:booking:microsoft', ['--skip-calendar-list' => true]);
+        $creates = $this->requests('POST', '/events');
+        $this->assertCount(3, $creates);
+        $this->assertSame($mapping->transaction_id, $creates[2]['transactionId']);
+        $this->assertSame($creates[0]['subject'], $creates[2]['subject']);
+        $this->assertSame('saved', $mapping->fresh()->microsoft_event_id);
+        $this->assertNull($this->rawPayload($mapping));
+        $this->assertNull($entry->account->fresh()->write_error);
+    }
+
+    private function rawPayload(MicrosoftEvent $mapping): mixed
+    {
+        return DB::table($mapping->getTable())->where('id', $mapping->id)->value('pending_payload');
+    }
+
+    public function test_a_rejected_retry_finds_the_event_the_lost_first_request_created(): void
+    {
+        $this->microsoft(['read_busy' => false]);
+        $transaction = null;
+        Http::fake(function (Request $request) use (&$transaction) {
+            if ($request->method() === 'GET' && str_contains($request->url(), '/calendarView')) {
+                return Http::response(['value' => [
+                    ['id' => 'other', 'transactionId' => 'someone-else'],
+                    ['id' => 'created-earlier', 'transactionId' => $transaction],
+                ]]);
+            }
+            static $posts = 0;
+
+            return ++$posts === 1 ? Http::response([], 503) : Http::response([], 409);
+        });
+
+        $this->book();
+        $mapping = MicrosoftEvent::query()->sole();
+        $transaction = $mapping->transaction_id;
+        Artisan::call('statamic:booking:microsoft', ['--skip-calendar-list' => true]);
+
+        $this->assertSame('created-earlier', $mapping->fresh()->microsoft_event_id);
+        $this->assertNull($this->rawPayload($mapping));
+        $this->assertCount(2, $this->requests('POST', '/events'));
+        $window = $this->requests('GET', '/calendarView')[0];
+        $this->assertSame('2026-12-08T09:59:00Z', $window['startDateTime']);
+        $this->assertSame('2026-12-08T10:31:00Z', $window['endDateTime']);
+    }
+
+    public function test_an_empty_calendar_list_keeps_calendars_target_and_ticks(): void
+    {
+        $entry = $this->microsoft();
+        Http::fake([self::API.'/me/calendars?*' => Http::response(['value' => []])]);
+
+        $this->assertFalse(app(MicrosoftSync::class)->refreshCalendars($entry->account));
+
+        $this->assertTrue($entry->fresh()->is_target);
+        $this->assertTrue($entry->fresh()->read_busy);
+        $this->assertNotNull($entry->account->fresh()->last_error);
+    }
+
+    public function test_a_slow_provider_uses_up_the_wait_budget_so_later_ones_are_skipped(): void
+    {
+        $calls = new \ArrayObject;
+        foreach (['slow', 'later'] as $name) {
+            $this->app->instance('test.busy.'.$name, new class($name, $calls) implements RefreshesBusySource
+            {
+                public function __construct(private string $name, private \ArrayObject $calls) {}
+
+                public function busy(CarbonImmutable $from, CarbonImmutable $to): array
+                {
+                    return [];
+                }
+
+                public function refreshStale(int $maxAgeSeconds): void
+                {
+                    $this->calls[] = $this->name;
+                    // No real waiting: the clock jumps nine seconds, as a slow provider would cost.
+                    Carbon::setTestNow(Carbon::now()->addSeconds(9));
+                    CarbonImmutable::setTestNow(CarbonImmutable::now()->addSeconds(9));
+                }
+            });
+        }
+        $this->app->tag(['test.busy.slow', 'test.busy.later'], 'statamic-booking.busy-sources');
+
+        ExternalCalendars::refreshStale(60);
+
+        $this->assertSame(['slow'], $calls->getArrayCopy());
+    }
+
+    public function test_pruning_a_booking_removes_its_calendar_mappings_and_stored_guest_data(): void
+    {
+        config(['statamic-booking.keep_days' => 30]);
+        $account = $this->microsoft(['is_target' => false])->account;
+        $old = $this->book('2026-12-08T10:00:00Z');
+        $this->travel(60)->days();
+        MicrosoftEvent::create(['booking_external_id' => $old->external_id, 'microsoft_id' => $account->id, 'calendar_id' => 'primary',
+            'transaction_id' => 'tx', 'state_hash' => '', 'pending_payload' => ['subject' => 'Maria']]);
+        GoogleEvent::create(['booking_external_id' => $old->external_id, 'google_event_id' => 'g', 'calendar_id' => 'c', 'state_hash' => 'x']);
+        MicrosoftEvent::create(['booking_external_id' => 'unrelated', 'microsoft_id' => $account->id, 'calendar_id' => 'primary',
+            'transaction_id' => 'tx2', 'state_hash' => '']);
+
+        Artisan::call('statamic:booking:prune');
+
+        $this->assertSame(0, Booking::query()->count());
+        $this->assertSame(['unrelated'], MicrosoftEvent::query()->pluck('booking_external_id')->all());
+        $this->assertSame(0, GoogleEvent::query()->count());
     }
 }
