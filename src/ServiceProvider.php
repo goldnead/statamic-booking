@@ -17,6 +17,7 @@ use Goldnead\StatamicBooking\Integrations\Coaching\CoachingBridge;
 use Goldnead\StatamicBooking\Integrations\EmailTemplates\BookingTemplates;
 use Goldnead\StatamicBooking\Integrations\Insights\CancellationRate;
 use Goldnead\StatamicBooking\Integrations\Insights\Cancelled;
+use Goldnead\StatamicBooking\Integrations\Insights\Guests;
 use Goldnead\StatamicBooking\Integrations\Insights\HoursBooked;
 use Goldnead\StatamicBooking\Integrations\Insights\Scheduled;
 use Goldnead\StatamicBooking\Integrations\Leadhub\LeadhubBridge;
@@ -195,6 +196,7 @@ class ServiceProvider extends AddonServiceProvider
         Cancelled::class => 'booking.cancelled',
         CancellationRate::class => 'booking.cancellation_rate',
         HoursBooked::class => 'booking.hours_booked',
+        Guests::class => 'booking.guests',
     ];
 
     /**

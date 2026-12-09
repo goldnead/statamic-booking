@@ -8,6 +8,11 @@ use Goldnead\StatamicInsights\Support\Unit;
 /**
  * How many bookings were called off in the period.
  *
+ * **Counts booking rows, not sessions.** A guest who cancels out of a group of
+ * eight is one cancellation, and the other seven guests stay booked. This is
+ * the same unit as {@see CancellationRate}, which divides these rows by the
+ * booking rows of its window.
+ *
  * **On `cancelled_at`, the day the cancellation arrived** — not the day of the
  * appointment it removed. A Tuesday in which four September dates were dropped
  * is a Tuesday on which four things happened, and dating them to September

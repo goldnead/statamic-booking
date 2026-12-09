@@ -9,11 +9,16 @@ use Goldnead\StatamicInsights\Support\Unit;
  * How many of the period's appointments fell through.
  *
  * **A cohort on `scheduled_at`, not a division of the two tiles beside it.**
- * The denominator is exactly {@see Scheduled} — the appointments that were
- * meant to happen in this window — and the numerator is the ones among *them*
- * that carry a `cancelled_at`, whenever that cancellation was made. So the
- * question is "how many of that fortnight's dates fell through", which is what
- * a person means, and the answer can never exceed 100 %.
+ * The rate is **per booking**, not per appointment: both halves count booking
+ * rows. The denominator is the booking rows meant to happen in this window
+ * (the same rows {@see Scheduled} would count if it counted one per guest), and
+ * the numerator is the ones among *them* that carry a `cancelled_at`, whenever
+ * that cancellation was made. A guest who called off is one cancelled booking
+ * out of the group's booking rows, so numerator and denominator stay the same
+ * kind of thing. The answer can never exceed 100 %.
+ *
+ * Deliberately not {@see Scheduled}: that counts a group session once, and
+ * dividing booking rows by sessions would mix two units.
  *
  * Dividing {@see Cancelled} by {@see Scheduled} instead would mix two axes: a
  * week in which somebody cleared out thirty appointments of the coming autumn

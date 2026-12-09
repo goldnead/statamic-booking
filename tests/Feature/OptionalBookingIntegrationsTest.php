@@ -150,6 +150,12 @@ class OptionalBookingIntegrationsTest extends TestCase
                 'endpoint' => 'native:consultation',
                 'type_snapshot' => null,
                 'answers' => [['handle' => 'topic', 'label' => 'Your topic', 'value' => 'Test']],
+                // W2-7: appended keys, existing ones keep their order.
+                'kind' => 'single',
+                'session_id' => null,
+                'seats_left' => null,
+                'capacity' => null,
+                'hosts' => [['id' => $booking->host_id, 'name' => $booking->host()->first()->name]],
             ], $trigger['payload'](new $event($booking)));
         }
     }

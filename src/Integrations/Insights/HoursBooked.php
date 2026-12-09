@@ -5,6 +5,7 @@ namespace Goldnead\StatamicBooking\Integrations\Insights;
 use Goldnead\StatamicInsights\Support\MetricQuery;
 use Goldnead\StatamicInsights\Support\Unit;
 use Illuminate\Database\Query\Builder;
+use Illuminate\Support\Facades\DB;
 
 /**
  * How much time the period's appointments take up.
@@ -12,6 +13,12 @@ use Illuminate\Database\Query\Builder;
  * On `scheduled_at`, like {@see Scheduled}, and for the same reason: this is
  * the calendar's question. An hour booked in June for September fills a
  * September afternoon, not a June one.
+ *
+ * **A group session's time is counted once, not once per guest.** Eight guests
+ * in a one-hour session are one hour of the host's diary. A single or collective
+ * booking is one row and counts its own duration; a session contributes the
+ * largest duration among its remaining guest rows, which is the session's length
+ * (every guest row carries the same one).
  *
  * **Cancelled appointments do not count.** An hour that was called off is an
  * hour nobody spent, and a diary figure that included it would answer a
@@ -64,7 +71,16 @@ class HoursBooked extends BookingMetric
             return null;
         }
 
-        return ((int) $this->inPeriod($query)->sum('duration_minutes')) * 60;
+        $rows = $this->inPeriod($query);
+
+        $sessions = (clone $rows)->whereNotNull('session_id')
+            ->selectRaw('session_id, max(duration_minutes) as minutes')
+            ->groupBy('session_id');
+
+        $minutes = (int) (clone $rows)->whereNull('session_id')->sum('duration_minutes')
+            + (int) DB::query()->fromSub($sessions, 'sessions')->sum('minutes');
+
+        return $minutes * 60;
     }
 
     public function series(MetricQuery $query): array
@@ -73,9 +89,30 @@ class HoursBooked extends BookingMetric
             return [];
         }
 
-        return array_map(
-            fn ($measured) => ((int) $measured) * 60,
-            $this->bucketed($this->inPeriod($query), $query, 'sum(duration_minutes)'),
-        );
+        $rows = $this->inPeriod($query);
+
+        $single = $this->bucketed((clone $rows)->whereNull('session_id'), $query, 'sum(duration_minutes)');
+
+        // One row per session and bucket, then summed per bucket: the same
+        // "once per session" rule as the figure, drawn over time.
+        $sessions = (clone $rows)->whereNotNull('session_id')
+            ->selectRaw($this->bucketExpression($query).' as bucket, session_id, max(duration_minutes) as minutes')
+            ->groupBy('bucket', 'session_id');
+
+        $perSession = DB::query()->fromSub($sessions, 'sessions')
+            ->selectRaw('bucket, sum(minutes) as measured')
+            ->groupBy('bucket')
+            ->pluck('measured', 'bucket')
+            ->all();
+
+        $series = [];
+
+        foreach (array_unique([...array_keys($single), ...array_keys($perSession)]) as $bucket) {
+            $series[$bucket] = ((int) ($single[$bucket] ?? 0) + (int) ($perSession[$bucket] ?? 0)) * 60;
+        }
+
+        ksort($series);
+
+        return $series;
     }
 }
