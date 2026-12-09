@@ -4,6 +4,7 @@ namespace Goldnead\StatamicBooking\Native\Mail;
 
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\EventType;
+use Goldnead\StatamicBooking\Native\Conference\Conference;
 
 /**
  * "Your meeting link": sent to the guest when the link of a video meeting arrives after the confirmation went out.
@@ -19,7 +20,7 @@ class MeetingLinkMail extends BookingMail
         parent::__construct($booking, $type);
 
         $this->meetingUrl = $booking->meeting_url;
-        $this->calendar($booking, $type, $host, sequence: 1);
+        $this->calendar($booking, $type, $host, sequence: Conference::sequence($booking));
     }
 
     public function build(): self

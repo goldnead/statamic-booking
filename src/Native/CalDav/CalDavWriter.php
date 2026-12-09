@@ -50,6 +50,11 @@ class CalDavWriter implements CalendarWriter
         return new SyncCalDavEvent($externalId);
     }
 
+    public function hasMapping(string $externalId): bool
+    {
+        return CalDavConnection::tablesExist() && CalDavEvent::query()->where('booking_external_id', $externalId)->exists();
+    }
+
     public function mappedBookings(): iterable
     {
         if (CalDavConnection::tablesExist()) {

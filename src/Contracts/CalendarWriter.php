@@ -22,6 +22,9 @@ interface CalendarWriter
 
     public function job(string $externalId): ShouldQueue;
 
+    /** Ob es für diese Buchung schon eine Zuordnung (einen geschriebenen Kalendereintrag) bei diesem Anbieter gibt. */
+    public function hasMapping(string $externalId): bool;
+
     /** @return iterable<string> Buchungen mit einer Zuordnung bei diesem Anbieter. */
     public function mappedBookings(): iterable;
 

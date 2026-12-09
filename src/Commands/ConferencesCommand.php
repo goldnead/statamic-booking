@@ -53,10 +53,10 @@ class ConferencesCommand extends Command
             }
         }
 
-        // Bookings that are over but still own a Zoom meeting.
+        // Bookings that are over but still own a Zoom meeting. Not bounded by the appointment's date: a meeting that is
+        // still there (a conference id on the booking) is deleted however old the booking is, until prune removes the row.
         $closed = Booking::query()->where('endpoint', 'like', 'native:%')
             ->where(fn ($query) => $query->whereNotNull('cancelled_at')->orWhereIn('status', [Booking::STATUS_CANCELLED, Booking::STATUS_REJECTED, Booking::STATUS_EXPIRED]))
-            ->where('scheduled_at', '>=', UtcDateTime::format(CarbonImmutable::now()->subDays(7)))
             ->where('meta', 'like', '%"conference"%');
 
         foreach ($closed->lazyById() as $booking) {
@@ -86,8 +86,15 @@ class ConferencesCommand extends Command
         $status = $state['status'] ?? null;
 
         if ($status === 'failed') {
-            // A missing setup mends itself: once it is there, the booking is tried again.
-            if (! in_array($state['error'] ?? null, Conference::SETUP_ERRORS, true) || Conference::problem($provider) !== null) {
+            // A missing setup mends itself: once it is there, the booking is tried again. A refusal by the provider
+            // (`zoom_rejected`, a wrong key or a missing right) cannot be read from the setup, so it is tried again
+            // after a pause; the host was told once already.
+            $error = $state['error'] ?? null;
+            if (! in_array($error, Conference::SETUP_ERRORS, true) || Conference::problem($provider) !== null) {
+                return 0;
+            }
+            $pause = Conference::RETRY_AFTER_MINUTES[$error] ?? null;
+            if ($pause !== null && isset($state['failed_at']) && CarbonImmutable::parse($state['failed_at'])->addMinutes($pause)->isFuture()) {
                 return 0;
             }
             Conference::record($booking, ['status' => 'pending', 'error' => null]);

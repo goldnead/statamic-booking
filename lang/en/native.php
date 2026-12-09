@@ -124,6 +124,7 @@ return [
     'conference_failed_subject' => 'Video meeting missing: :title',
     'conference_failed_intro' => 'The video meeting for ":title" could not be made. The guest has no link yet.',
     'conference_error_zoom_not_configured' => 'Zoom is not set up (credentials missing).',
+    'conference_error_zoom_rejected' => 'Zoom refused the request (wrong credentials or missing rights of the Zoom app). After a correction the retry tries again by itself.',
     'conference_error_no_google_target' => 'The event type wants Google Meet, but no Google calendar is the target for bookings.',
     'conference_error_no_microsoft_target' => 'The event type wants Teams, but no Microsoft 365 calendar is the target for bookings.',
     'conference_error_google_meet_failed' => 'Google could not make the Meet link.',

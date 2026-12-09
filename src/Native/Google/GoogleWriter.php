@@ -50,6 +50,11 @@ class GoogleWriter implements CalendarWriter
         return new SyncGoogleEvent($externalId);
     }
 
+    public function hasMapping(string $externalId): bool
+    {
+        return GoogleConnection::tablesExist() && GoogleEvent::query()->where('booking_external_id', $externalId)->exists();
+    }
+
     public function mappedBookings(): iterable
     {
         if (GoogleConnection::tablesExist()) {

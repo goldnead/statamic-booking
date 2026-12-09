@@ -4,6 +4,7 @@ namespace Goldnead\StatamicBooking\Native\Mail;
 
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\EventType;
+use Goldnead\StatamicBooking\Native\Conference\Conference;
 
 class BookingCancelledMail extends BookingMail
 {
@@ -25,7 +26,7 @@ class BookingCancelledMail extends BookingMail
             'consumed' => 'coaching_credit_consumed',
             default => null,
         };
-        $this->calendar($booking, $type, $host, true);
+        $this->calendar($booking, $type, $host, true, Conference::sequence($booking, cancellation: true));
     }
 
     public function build(): self

@@ -26,6 +26,8 @@ use Illuminate\Support\Facades\Http;
  *   `start_time` has to be in the future.
  * - Delete: `DELETE /meetings/{meetingId}`, granular scope `meeting:delete:meeting:admin`; a missing meeting
  *   answers error code 3001 ("Meeting does not exist"), which counts as deleted.
+ * - List: `GET /users/{userId}/meetings` finds a meeting again whose create answer got lost, see {@see self::findMeetingByAgenda()};
+ *   it needs the granular scope `meeting:read:list_meetings:admin` as well.
  * - Meeting ids are long integers: they are stored as strings here.
  *
  * Not verified against a live Zoom account: whether `me` works with a Server-to-Server app (Zoom documents
@@ -37,6 +39,9 @@ class ZoomClient
     public const TOKEN_URL = 'https://zoom.us/oauth/token';
 
     public const API = 'https://api.zoom.us/v2';
+
+    /** Pages of the meeting list read when a lost create answer is looked for (30 meetings each). */
+    public const LOOKUP_PAGES = 10;
 
     public function configured(): bool
     {
@@ -57,6 +62,45 @@ class ZoomClient
         }
 
         return ['id' => (string) $id, 'join_url' => $url];
+    }
+
+    /**
+     * Finds the meeting a lost create answer left behind: a scheduled meeting of the host whose `agenda` is the given one.
+     *
+     * `GET /users/{userId}/meetings` (type `scheduled`, the default), granular scope `meeting:read:list_meetings:admin`;
+     * every item carries `id`, `join_url` and `agenda` (cut to 250 characters, ours is far shorter); the list pages with
+     * `next_page_token`: https://developers.zoom.us/docs/api/meetings/ (List meetings, read on 2026-12-09).
+     * The page size is left at Zoom's default (30), because its maximum is not given there: at most
+     * {@see self::LOOKUP_PAGES} pages are read.
+     *
+     * @return array{id: string, join_url: string}|null
+     */
+    public function findMeetingByAgenda(string $agenda): ?array
+    {
+        $path = '/users/'.rawurlencode($this->setting('user', 'me')).'/meetings';
+        $token = null;
+
+        for ($page = 0; $page < self::LOOKUP_PAGES; $page++) {
+            $response = $this->call('GET', $path.($token === null ? '' : '?next_page_token='.rawurlencode($token)));
+
+            foreach ((array) $response->json('meetings', []) as $meeting) {
+                if (! is_array($meeting)) {
+                    continue;
+                }
+                $id = $meeting['id'] ?? null;
+                $url = $meeting['join_url'] ?? null;
+                if (($meeting['agenda'] ?? null) === $agenda && (is_int($id) || is_string($id)) && $id !== '' && is_string($url) && $url !== '') {
+                    return ['id' => (string) $id, 'join_url' => $url];
+                }
+            }
+
+            $token = $response->json('next_page_token');
+            if (! is_string($token) || $token === '') {
+                return null;
+            }
+        }
+
+        return null;
     }
 
     /** @param array<string, mixed> $body */

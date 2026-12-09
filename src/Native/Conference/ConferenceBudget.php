@@ -39,8 +39,8 @@ final class ConferenceBudget
         return self::$deadline !== null;
     }
 
-    /** The timeout in whole seconds for one request. */
-    public static function timeout(int $configured): int
+    /** The timeout in seconds for one request: whole seconds while at least a second is left, else the rest as a fraction. */
+    public static function timeout(int $configured): int|float
     {
         if (self::$deadline === null) {
             return $configured;
@@ -51,6 +51,11 @@ final class ConferenceBudget
             throw new ConferenceBudgetExceeded('The time for the immediate meeting attempt ran out.');
         }
 
-        return max(1, min($configured, (int) ceil($left)));
+        // Below one second the rest itself is the limit (a whole second would run past the budget).
+        if ($left < 1) {
+            return min((float) $configured, round($left, 3));
+        }
+
+        return min($configured, (int) ceil($left));
     }
 }
