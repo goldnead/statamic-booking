@@ -140,6 +140,10 @@ class ServiceProvider extends AddonServiceProvider
         ], 'statamic-booking-views');
 
         $this->publishes([
+            __DIR__.'/../resources/views/calendar.blade.php' => resource_path('views/vendor/statamic-booking/calendar.blade.php'),
+        ], 'statamic-booking-calendar');
+
+        $this->publishes([
             __DIR__.'/../database/migrations' => database_path('migrations'),
         ], 'statamic-booking-migrations');
     }

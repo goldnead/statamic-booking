@@ -9,6 +9,8 @@ class PickerAssetController
     private const TYPES = [
         'picker.js' => 'text/javascript; charset=UTF-8',
         'picker.css' => 'text/css; charset=UTF-8',
+        'calendar.js' => 'text/javascript; charset=UTF-8',
+        'calendar.css' => 'text/css; charset=UTF-8',
     ];
 
     public function __invoke(string $file): BinaryFileResponse

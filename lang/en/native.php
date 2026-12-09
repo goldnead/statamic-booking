@@ -79,4 +79,10 @@ return [
     'holds_summary' => ':released released, :failed failed',
     'payment_conflict' => 'Double booked, please move one of the appointments. Payment arrived after the hold expired and the slot had been taken in the meantime.',
     'booking_limit' => 'No further booking is possible for this email address right now. Please get in touch directly.',
+    'calendar_previous' => 'Previous month',
+    'calendar_next' => 'Next month',
+    'calendar_no_times' => 'No available times',
+    'calendar_one_time' => ':count available time',
+    'calendar_many_times' => ':count available times',
+    'calendar_choose_day' => 'Choose a day with available times.',
 ];

@@ -1,0 +1,134 @@
+/* Theme on .booking-calendar: --booking-accent, --booking-accent-text,
+   --booking-bg, --booking-text, --booking-muted, --booking-border,
+   --booking-radius, --booking-gap, --booking-max-width, --booking-day-size,
+   --booking-font. */
+.booking-calendar {
+    position: relative;
+    box-sizing: border-box;
+    max-width: var(--booking-max-width, 32rem);
+    color: var(--booking-text, #1d2733);
+    background: var(--booking-bg, #fff);
+    font-family: var(--booking-font, inherit);
+    overflow-wrap: anywhere;
+}
+
+.booking-calendar table {
+    width: 100%;
+    table-layout: fixed;
+    border-collapse: collapse;
+    text-align: center;
+}
+
+.booking-calendar caption {
+    padding-block: var(--booking-gap, .75rem);
+    font-weight: 700;
+}
+
+.booking-calendar th,
+.booking-calendar td {
+    padding: 0;
+}
+
+.booking-calendar__navigation {
+    display: flex;
+    justify-content: space-between;
+}
+
+.booking-calendar [data-day],
+.booking-calendar [data-step] {
+    box-sizing: border-box;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    min-height: max(44px, var(--booking-day-size, 44px));
+    border: 1px solid var(--booking-border, #d5dbe2);
+    border-radius: var(--booking-radius, .4rem);
+    color: inherit;
+}
+
+.booking-calendar [data-step] {
+    min-width: 44px;
+}
+
+.booking-calendar [aria-disabled="true"] {
+    color: var(--booking-muted, #566373);
+}
+
+.booking-calendar [aria-current="date"] {
+    font-weight: 700;
+    text-decoration: underline;
+}
+
+.booking-calendar [aria-selected="true"] [data-day] {
+    background: var(--booking-accent, #204fb0);
+    color: var(--booking-accent-text, #fff);
+    box-shadow: inset 0 0 0 2px currentColor;
+    font-weight: 700;
+}
+
+.booking-calendar :focus-visible {
+    outline: 2px solid currentColor;
+    outline-offset: -3px;
+}
+
+.booking-calendar form {
+    display: grid;
+    gap: var(--booking-gap, .75rem);
+}
+
+.booking-calendar fieldset {
+    min-inline-size: 0;
+    border: 1px solid var(--booking-border, #d5dbe2);
+    border-radius: var(--booking-radius, .4rem);
+}
+
+.booking-calendar [data-slot-list] label {
+    display: inline-flex;
+    align-items: center;
+    gap: .35rem;
+    min-height: 44px;
+    padding-inline: .5rem;
+}
+
+.booking-calendar input:not([type="radio"], [type="checkbox"]),
+.booking-calendar select,
+.booking-calendar textarea,
+.booking-calendar button {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 44px;
+    font: inherit;
+    color: inherit;
+    background: var(--booking-bg, #fff);
+    border: 1px solid var(--booking-border, #d5dbe2);
+    border-radius: var(--booking-radius, .4rem);
+    padding: .5rem;
+}
+
+.booking-calendar input[type="checkbox"] {
+    min-width: 44px;
+    min-height: 44px;
+    vertical-align: middle;
+}
+
+.booking-calendar button {
+    color: var(--booking-accent-text, #fff);
+    background: var(--booking-accent, #204fb0);
+}
+
+.booking-calendar button:disabled {
+    opacity: .65;
+}
+
+.booking-calendar__trap {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+}
+
+.booking-calendar [hidden] {
+    display: none;
+}

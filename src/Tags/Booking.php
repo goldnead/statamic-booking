@@ -16,6 +16,65 @@ class Booking extends Tags
 {
     protected static $handle = 'booking';
 
+    public function calendar(): string
+    {
+        $handle = (string) $this->params->get('type', '');
+        $event = $handle ? EventType::query()->where('handle', $handle)->where('active', true)->first() : null;
+
+        if ($event === null) {
+            $key = 'statamic-booking.invalid-calendar-type.'.$handle;
+            $attributes = request()->attributes;
+            if (! $attributes->has($key)) {
+                $attributes->set($key, true);
+                Log::warning('statamic-booking: missing, unknown or inactive calendar event type.', ['type' => $handle]);
+            }
+
+            return '';
+        }
+
+        $locale = str_replace('_', '-', (string) $this->params->get('locale', Site::current()->locale()));
+        $language = strtolower(explode('-', $locale)[0]);
+        $timezone = Schedule::current()->timezone;
+        $today = CarbonImmutable::today($timezone);
+        $limit = $today->addDays($event->max_days_ahead);
+        $currentMonth = $today->format('Y-m');
+        $lastMonth = $limit->format('Y-m');
+        // The fixed-width month strings compare in chronological order.
+        $months = [request()->query('booking_month'), $this->params->get('month'), $currentMonth];
+        foreach ($months as $month) {
+            if (is_string($month) && preg_match('/^[0-9]{4}-(0[1-9]|1[0-2])$/D', $month)
+                && $month >= $currentMonth && $month <= $lastMonth) {
+                break;
+            }
+        }
+        $first = CarbonImmutable::parse($month.'-01', $timezone)->locale($locale);
+        $last = $first->endOfMonth()->startOfDay();
+        $weekStart = in_array($this->params->get('first_weekday'), [7, '7'], true) ? 0 : 1;
+        $gridStart = $first->startOfWeek($weekStart);
+        $gridEnd = $last->endOfWeek(($weekStart + 6) % 7)->startOfDay();
+        $slots = [];
+        foreach (app(SlotFinder::class)->slots($event, $first, $last) as $slot) {
+            $local = $slot['start']->setTimezone($timezone)->locale($locale);
+            $slots[$local->toDateString()][$slot['start']->toIso8601ZuluString()] = $local->isoFormat('LT');
+        }
+
+        $requestedDay = request()->query('booking_day');
+        $selected = is_string($requestedDay) && isset($slots[$requestedDay]) ? $requestedDay : null;
+        if ($selected === null && $month === $currentMonth) {
+            $selected = array_key_first($slots);
+        }
+
+        return view('statamic-booking::calendar', compact(
+            'event', 'locale', 'language', 'timezone', 'today', 'currentMonth', 'lastMonth',
+            'month', 'first', 'gridStart', 'gridEnd', 'weekStart', 'slots', 'selected',
+        ) + [
+            'class' => (string) $this->params->get('class', ''),
+            'css' => PickerAssetController::url('calendar.css'),
+            'js' => PickerAssetController::url('calendar.js'),
+            'unavailable' => $slots === [] && FeedHealth::anyBlocking(),
+        ])->render();
+    }
+
     public function picker(): string
     {
         $handle = (string) $this->params->get('type', '');
