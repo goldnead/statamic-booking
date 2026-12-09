@@ -3,10 +3,12 @@
 namespace Goldnead\StatamicBooking\Tests\Feature;
 
 use Carbon\CarbonImmutable;
+use Goldnead\StatamicBooking\Http\Controllers\Native\PickerAssetController;
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Models\Schedule;
 use Goldnead\StatamicBooking\Tests\TestCase;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
@@ -102,11 +104,51 @@ class EmbedTest extends TestCase
         foreach (['embed.js', 'embed-frame.js'] as $name) {
             $asset = $this->get(self::PREFIX.'assets/'.$name)->assertOk()
                 ->assertHeader('Content-Type', 'text/javascript; charset=UTF-8');
-            $this->assertStringContainsString('max-age=31536000', (string) $asset->headers->get('Cache-Control'));
-            $this->assertStringContainsString('immutable', (string) $asset->headers->get('Cache-Control'));
+            $this->assertSame('max-age=3600, public', $asset->headers->get('Cache-Control'));
+            $this->assertNotEmpty($asset->headers->get('ETag'));
+            $this->get(self::PREFIX.'assets/'.$name, ['If-None-Match' => $asset->headers->get('ETag')])->assertStatus(304);
         }
+        $this->get(self::PREFIX.'assets/picker.js')->assertOk()
+            ->assertHeader('Cache-Control', 'immutable, max-age=31536000, public');
         $this->get(self::PREFIX.'assets/embed.js')->assertSee('StatamicBookingEmbed')
             ->assertSee('Close booking')->assertSee('Buchung schließen');
+    }
+
+    public function test_a_broken_script_answers_500_without_a_cache_header(): void
+    {
+        $original = PickerAssetController::$directory;
+        try {
+            foreach ([__DIR__.'/../__fixtures__/assets', __DIR__.'/../__fixtures__/missing'] as $directory) {
+                PickerAssetController::$directory = $directory;
+                $response = $this->get(self::PREFIX.'assets/embed.js')->assertStatus(500);
+                $this->assertStringNotContainsString('immutable', (string) $response->headers->get('Cache-Control'));
+                $this->assertStringNotContainsString('max-age=3600', (string) $response->headers->get('Cache-Control'));
+            }
+        } finally {
+            PickerAssetController::$directory = $original;
+        }
+    }
+
+    public function test_the_overlap_switch_varies_on_accept(): void
+    {
+        foreach (['embed', 'slots', 'days'] as $handle) {
+            EventType::create(['handle' => $handle, 'title' => 'Type '.$handle, 'duration_minutes' => 30]);
+        }
+
+        $this->get(self::PREFIX.'embed/slots', ['Accept' => 'text/html'])->assertOk()->assertHeader('Vary', 'Accept');
+        $this->getJson(self::PREFIX.'embed/slots?from=2026-12-08&to=2026-12-08')->assertOk()->assertHeader('Vary', 'Accept');
+        $this->get(self::PREFIX.'embed/days', ['Accept' => 'text/html'])->assertOk()->assertHeader('Vary', 'Accept');
+        $this->getJson(self::PREFIX.'embed/days?month=2026-12')->assertOk()->assertHeader('Vary', 'Accept');
+    }
+
+    public function test_host_script_only_forwards_http_redirects_and_the_frame_withholds_them_from_any_origin(): void
+    {
+        $host = (string) file_get_contents(__DIR__.'/../../resources/dist-front/embed.js');
+        $this->assertStringContainsString("['http:', 'https:'].includes(url.protocol)", $host);
+        $this->assertStringNotContainsString("typeof message.redirect === 'string'", $host);
+
+        $frame = (string) file_get_contents(__DIR__.'/../../resources/dist-front/embed-frame.js');
+        $this->assertStringContainsString("parentOrigin !== '*' && typeof result.redirect_url", $frame);
     }
 
     public function test_embed_posts_without_a_session_and_shows_confirmation_without_javascript(): void
@@ -160,6 +202,39 @@ class EmbedTest extends TestCase
         $this->postJson($path, self::GUEST + ($kind === 'missing' ? [] : ['_embed_proof' => $proof]))
             ->assertStatus(419);
         $this->assertSame(0, Booking::query()->count());
+    }
+
+    public function test_a_proof_expires_after_thirty_minutes(): void
+    {
+        $proof = $this->proof();
+        $this->travel(29)->minutes();
+        $this->postJson(self::SUBMIT, ['_embed_proof' => $proof, 'name' => 'M'])->assertStatus(422);
+        $this->travel(2)->minutes();
+        $this->postJson(self::SUBMIT, self::GUEST + ['_embed_proof' => $proof])->assertStatus(419);
+        $this->assertSame(0, Booking::query()->count());
+    }
+
+    public function test_a_proof_without_the_purpose_prefix_is_rejected(): void
+    {
+        $legacy = Crypt::encryptString($this->type->id.':'.now()->addHour()->timestamp);
+        $wrong = Crypt::encryptString('other:'.$this->type->id.':'.now()->addHour()->timestamp.':');
+
+        foreach ([$legacy, $wrong] as $proof) {
+            $this->postJson(self::SUBMIT, self::GUEST + ['_embed_proof' => $proof])->assertStatus(419);
+        }
+        $this->assertSame(0, Booking::query()->count());
+    }
+
+    public function test_a_proof_is_spent_by_a_booking_but_survives_failed_attempts(): void
+    {
+        $proof = $this->proof();
+        $this->postJson(self::SUBMIT, ['_embed_proof' => $proof, 'name' => 'Maria'])->assertStatus(422);
+        $this->postJson(self::SUBMIT, ['_embed_proof' => $proof, 'name' => 'Maria', 'email' => 'maria@example.com', 'start' => '2026-12-08T03:00:00Z'])
+            ->assertStatus(409);
+        $this->postJson(self::SUBMIT, self::GUEST + ['_embed_proof' => $proof])->assertOk();
+
+        $this->postJson(self::SUBMIT, self::GUEST + ['_embed_proof' => $proof, 'email' => 'other@example.com'])->assertStatus(419);
+        $this->assertSame(1, Booking::query()->count());
     }
 
     public static function invalidProofs(): array

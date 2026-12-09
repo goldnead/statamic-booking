@@ -113,7 +113,7 @@ function destroy() {
         <ConfirmationModal
             :open="deleting !== null"
             :title="__('statamic-booking::cp.single_links.delete')"
-            :body-text="__('statamic-booking::cp.single_links.delete_confirm')"
+            :body-text="__(deleting?.status === 'used' ? 'statamic-booking::cp.single_links.delete_used_confirm' : 'statamic-booking::cp.single_links.delete_confirm')"
             :button-text="__('statamic-booking::cp.single_links.delete')"
             :busy="deletingBusy"
             danger

@@ -60,8 +60,18 @@ class SingleLinkTest extends TestCase
             ->assertSee('name="once" value="'.$link->token.'"', false)->assertDontSee('Private note');
         $this->assertStringContainsString('no-store', (string) $page->headers->get('Cache-Control'));
 
-        $this->delete(self::CP.'/'.$link->id)->assertRedirect(self::CP);
+        $this->delete(self::CP.'/'.$link->id)->assertRedirect(self::CP)->assertSessionHas('success', 'Link deleted.');
         $this->get($url)->assertNotFound();
+    }
+
+    public function test_the_event_type_id_is_an_integer_even_when_the_driver_returns_strings(): void
+    {
+        $link = SingleLink::issue($this->type->id);
+        $raw = new SingleLink;
+        $raw->setRawAttributes(['event_type_id' => (string) $this->type->id]);
+
+        $this->assertSame($this->type->id, $raw->event_type_id);
+        $this->assertSame($this->type->id, $link->fresh()->event_type_id);
     }
 
     public function test_cp_mutations_and_listing_require_setup_permissions(): void

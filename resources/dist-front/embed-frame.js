@@ -43,6 +43,7 @@ form?.addEventListener('booking:result', event => {
   if (result.status === 'held') return;
 
   const message = { type: 'booked', status: result.status };
-  if (typeof result.redirect_url === 'string') message.redirect = result.redirect_url;
+  // Without a known parent origin the message goes to '*': then only the status, never the redirect.
+  if (parentOrigin !== '*' && typeof result.redirect_url === 'string') message.redirect = result.redirect_url;
   send(message);
 });

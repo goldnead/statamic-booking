@@ -2,8 +2,10 @@
 
 namespace Goldnead\StatamicBooking\Http\Controllers\Native;
 
+use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Js;
+use RuntimeException;
 use Symfony\Component\HttpFoundation\BinaryFileResponse;
 
 class PickerAssetController
@@ -17,13 +19,16 @@ class PickerAssetController
         'embed-frame.js' => 'text/javascript; charset=UTF-8',
     ];
 
-    public function __invoke(string $file): BinaryFileResponse|Response
+    public function __invoke(Request $request, string $file): BinaryFileResponse|Response
     {
         abort_unless(isset(self::TYPES[$file]), 404);
 
+        // embed.js und embed-frame.js werden auf fremden Seiten ohne Versions-URL
+        // eingebunden: kurze Laufzeit mit ETag statt immutable.
+        $external = in_array($file, ['embed.js', 'embed-frame.js'], true);
         $headers = [
             'Content-Type' => self::TYPES[$file],
-            'Cache-Control' => 'public, max-age=31536000, immutable',
+            'Cache-Control' => $external ? 'public, max-age=3600' : 'public, max-age=31536000, immutable',
         ];
         if ($file === 'embed.js') {
             $labels = [];
@@ -34,10 +39,39 @@ class PickerAssetController
                 ];
             }
 
-            return response(str_replace('/* localized labels */ {}', Js::encode($labels), file_get_contents(self::path($file)) ?: ''), 200, $headers);
+            $source = @file_get_contents(self::path($file));
+            $placeholder = '/* localized labels */ {}';
+            if ($source === false || ! str_contains($source, $placeholder)) {
+                report(new RuntimeException('statamic-booking: embed.js is unreadable or lacks its label placeholder.'));
+                abort(500);
+            }
+
+            return self::conditional($request, str_replace($placeholder, Js::encode($labels), $source), $headers);
+        }
+
+        if ($external) {
+            $source = @file_get_contents(self::path($file));
+            if ($source === false) {
+                report(new RuntimeException('statamic-booking: '.$file.' is unreadable.'));
+                abort(500);
+            }
+
+            return self::conditional($request, $source, $headers);
         }
 
         return response()->file(self::path($file), $headers);
+    }
+
+    /** @param array<string, string> $headers */
+    private static function conditional(Request $request, string $body, array $headers): Response
+    {
+        $etag = '"'.hash('sha256', $body).'"';
+        $headers['ETag'] = $etag;
+        if (in_array($etag, array_map('trim', explode(',', (string) $request->header('If-None-Match'))), true)) {
+            return response('', 304, $headers);
+        }
+
+        return response($body, 200, $headers);
     }
 
     public static function url(string $file): string
@@ -49,8 +83,11 @@ class PickerAssetController
         return route('statamic-booking.native.assets', ['file' => $file, 'v' => $version]);
     }
 
+    /** Nur fuer Tests: anderes Verzeichnis statt resources/dist-front. */
+    public static ?string $directory = null;
+
     private static function path(string $file): string
     {
-        return __DIR__.'/../../../../resources/dist-front/'.$file;
+        return (self::$directory ?? __DIR__.'/../../../../resources/dist-front').'/'.$file;
     }
 }

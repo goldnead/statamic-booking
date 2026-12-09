@@ -10,15 +10,21 @@ use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\MessageBag;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\Response as HttpResponse;
+use Throwable;
 
 class BookingPageController
 {
+    private const PROOF_PURPOSE = 'statamic-booking-embed';
+
+    private const PROOF_MINUTES = 30;
+
     private const PRIVATE_HEADERS = [
         'Cache-Control' => 'no-store',
         'Referrer-Policy' => 'no-referrer',
@@ -39,13 +45,18 @@ class BookingPageController
         $json = $request->expectsJson();
         $request->headers->set('Accept', 'application/json');
 
-        if (! $this->validProof($request->input('_embed_proof'), $event)) {
+        $nonce = $this->redeemProof($request->input('_embed_proof'), $event);
+        if ($nonce === null) {
             $result = response()->json(['message' => __('statamic-booking::native.embed_form_expired')], 419);
         } else {
             try {
                 $result = $bookings->book($request, $type);
             } catch (ValidationException $e) {
                 $result = response()->json(['message' => $e->getMessage(), 'errors' => $e->errors()], 422);
+            }
+            // Ein Fehlversuch (Validierung, Slot belegt) verbraucht den Nachweis nicht.
+            if ($result->getStatusCode() >= 300) {
+                $this->restoreNonce($nonce);
             }
         }
 
@@ -125,19 +136,77 @@ class BookingPageController
             : filter_var($host, FILTER_VALIDATE_DOMAIN, FILTER_FLAG_HOSTNAME) !== false);
     }
 
-    private function validProof(mixed $proof, EventType $event): bool
+    /**
+     * Der Formularnachweis ist eine Bot-Huerde, kein CSRF-Schutz: die Embed-Route hat
+     * absichtlich weder Session noch Cookie, ein fremdes Formular kann sich also immer
+     * einen frischen Nachweis holen. Schutz vor Missbrauch sind Throttle, Honeypot,
+     * `max_open_per_email` und die Slot-Sperre. Der Nachweis ist an die Terminart
+     * gebunden, laeuft nach 30 Minuten ab und ist (bei einem Cache-Treiber) nur einmal
+     * nach erfolgreicher Buchung einloesbar.
+     */
+    private function issueProof(EventType $event): string
+    {
+        $nonce = Str::random(24);
+        try {
+            if (! Cache::add(self::nonceKey($nonce), 1, now()->addMinutes(self::PROOF_MINUTES))) {
+                $nonce = '';
+            }
+        } catch (Throwable $e) {
+            // Ohne nutzbaren Cache-Treiber geht die Buchung weiter, nur ohne Einmal-Nonce.
+            report($e);
+            $nonce = '';
+        }
+
+        return Crypt::encryptString(implode(':', [self::PROOF_PURPOSE, $event->id, now()->addMinutes(self::PROOF_MINUTES)->timestamp, $nonce]));
+    }
+
+    /** @return string|null Nonce (leer ohne Cache) bei gueltigem Nachweis, sonst null */
+    private function redeemProof(mixed $proof, EventType $event): ?string
     {
         if (! is_string($proof) || strlen($proof) > 1024) {
-            return false;
+            return null;
         }
 
         try {
-            [$id, $expires] = explode(':', Crypt::decryptString($proof), 2) + ['', '0'];
+            $parts = explode(':', Crypt::decryptString($proof), 4);
         } catch (DecryptException) {
-            return false;
+            return null;
         }
 
-        return $id === (string) $event->id && (int) $expires >= now()->timestamp;
+        if (count($parts) !== 4 || $parts[0] !== self::PROOF_PURPOSE || $parts[1] !== (string) $event->id || (int) $parts[2] < now()->timestamp) {
+            return null;
+        }
+
+        $nonce = $parts[3];
+        if ($nonce === '') {
+            return '';
+        }
+
+        try {
+            return Cache::pull(self::nonceKey($nonce)) === null ? null : $nonce;
+        } catch (Throwable $e) {
+            report($e);
+
+            return '';
+        }
+    }
+
+    private function restoreNonce(string $nonce): void
+    {
+        if ($nonce === '') {
+            return;
+        }
+
+        try {
+            Cache::put(self::nonceKey($nonce), 1, now()->addMinutes(self::PROOF_MINUTES));
+        } catch (Throwable $e) {
+            report($e);
+        }
+    }
+
+    private static function nonceKey(string $nonce): string
+    {
+        return 'statamic-booking:embed-proof:'.$nonce;
     }
 
     /**
@@ -164,7 +233,7 @@ class BookingPageController
         $route = $embedded ? 'statamic-booking.native.embed' : 'statamic-booking.native.once';
         $month = $view['first']->startOfMonth();
         $pageUrl = fn (CarbonImmutable $date) => route($route, $params + ['booking_month' => $date->format('Y-m')]);
-        $proof = $embedded ? Crypt::encryptString($event->id.':'.now()->addHours(4)->timestamp) : null;
+        $proof = $embedded && ($status >= 300 || $result === []) ? $this->issueProof($event) : null;
         $inputs = $embedded && $request->isMethod('POST') ? $request->only(['name', 'email', 'start', 'answers']) : null;
 
         return response()->view('statamic-booking::native.embed', $view + [

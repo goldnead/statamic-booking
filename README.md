@@ -341,6 +341,25 @@ to frame your booking form. The embed sends a `Content-Security-Policy` header w
 `frame-ancestors`. If your web server or proxy adds its own framing policy, allow the same
 origins on the embed path there as well.
 
+The handles `embed`, `once`, `manage`, `booked`, `assets`, `feed`, `slots` and `days` are
+reserved and cannot be used for event types.
+
+The embed form carries a hidden proof that is bound to the event type, expires after 30
+minutes and, with a working cache store, can be redeemed only once after a successful booking.
+A failed attempt (validation error, slot taken) does not use it up. **This is a bot hurdle,
+not CSRF protection:** the embed route has no session or cookie on purpose, so any page can
+fetch a fresh proof. Abuse is limited by the throttle, the honeypot field,
+`max_open_per_email` and the slot lock. Without a usable cache store the proof still works,
+only without the single-use check.
+
+If the booking site sends its own `Content-Security-Policy`, `style-src` needs
+`'unsafe-inline'` on the embed pages: the `accent`, `text` and `bg` parameters are set as an
+inline `style` attribute. Without those parameters the page uses no inline style.
+
+`embed.js` and `embed-frame.js` are served with `Cache-Control: public, max-age=3600` and an
+`ETag`, because host pages include them without a version in the URL. Other assets stay
+immutable and are versioned by the `v` parameter.
+
 ### Inline
 
 ```html

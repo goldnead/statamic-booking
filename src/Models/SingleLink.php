@@ -31,7 +31,7 @@ class SingleLink extends Model
 
     protected function casts(): array
     {
-        return ['token' => 'encrypted', 'expires_at' => UtcDateTime::class, 'used_at' => UtcDateTime::class];
+        return ['event_type_id' => 'integer', 'token' => 'encrypted', 'expires_at' => UtcDateTime::class, 'used_at' => UtcDateTime::class];
     }
 
     /** @return BelongsTo<EventType, $this> */
