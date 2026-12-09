@@ -79,6 +79,12 @@ class Host extends Model
         return Schedule::forHost(self::default())->timezone;
     }
 
+    /** The host id a `?host=` query names, when that host exists (null: all hosts). */
+    public static function chosen(mixed $query): ?int
+    {
+        return is_scalar($query) && $query !== '' && self::query()->whereKey((int) $query)->exists() ? (int) $query : null;
+    }
+
     /**
      * Every host as `{value, label}` for a select in the Control Panel.
      *

@@ -106,7 +106,7 @@ class CalendarSubscriptionFeedTest extends TestCase
         $availability->assertJsonPath('blueprint.tabs.0.sections.2.fields.0.component', 'calendar_subscription')
             ->assertJsonPath('blueprint.tabs.0.sections.2.fields.0.url', $oldUrl);
         $this->assertSame($old, Schedule::current()->ensureFeedToken());
-        $this->assertStringNotContainsString($old, DB::table($schedule->getTable())->where('id', 1)->value('feed_token'));
+        $this->assertStringNotContainsString($old, DB::table($schedule->getTable())->where('id', $schedule->id)->value('feed_token'));
 
         $newUrl = $this->postJson($regenerateUrl)->assertOk()->json('url');
         $this->get($oldUrl)->assertNotFound();

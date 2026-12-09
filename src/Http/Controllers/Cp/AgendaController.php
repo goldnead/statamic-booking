@@ -44,7 +44,7 @@ class AgendaController extends CpController
             'sessionUrl' => cp_route('booking.agenda.session', ['session' => 'SESSION_ID']),
             // The filter only shows with more than one host; `host` is the one chosen (null: all of them).
             'hosts' => Host::choices(),
-            'host' => $request->filled('host') && Host::query()->whereKey((int) $request->query('host'))->exists() ? (int) $request->query('host') : null,
+            'host' => Host::chosen($request->query('host')),
             'timezone' => $timezone,
             'view' => $request->query('view') === 'month' ? 'month' : 'week',
             'date' => $date->passes() ? $date->validated()['date'] : CarbonImmutable::now($timezone)->toDateString(),

@@ -67,6 +67,8 @@ class NativeCpTest extends TestCase
         $this->getJson('/cp/booking/event-types/create')
             ->assertOk()->assertJsonPath('submitMethod', 'POST')->assertDontSee('coaching_mode');
         $migration->up();
+        // DDL commits implicitly on MySQL; the savepoint the controller's lock row needs wants a transaction again.
+        $this->restartTransaction();
         $this->getJson('/cp/booking/event-types/create')->assertOk()->assertSee('coaching_mode')->assertSee('coaching_session_type_id');
         $data = [
             'title' => 'Consultation',
