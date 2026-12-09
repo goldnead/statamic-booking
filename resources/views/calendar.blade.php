@@ -25,13 +25,12 @@
     // Times grouped by part of the day, in the schedule's zone (the script regroups them in the guest's zone).
     $partNames = [$c('part_morning'), $c('part_afternoon'), $c('part_evening')];
     $partOf = fn (string $start) => ($hour = \Carbon\CarbonImmutable::parse($start)->setTimezone($timezone)->hour) < 12 ? 0 : ($hour < 18 ? 1 : 2);
-    $stepLabel = fn (string $stage) => $steps
-        ? '<p class="booking-calendar__step" data-stage="'.$stage.'"><svg viewBox="0 0 64 50" aria-hidden="true" focusable="false"><path pathLength="1" d="M6 28C10 31 15 37 22 45.5C28 34 44 14 60.5 3.2"/></svg>'.e($c('step_'.$stage)).'</p>'
-        : '';
+    // A preselected day does not tick the first step: only a day the guest chose (booking_day in the address) does.
+    $picked = request()->query('booking_day') !== null;
 @endphp
 {!! empty($standalone) ? '<link rel="stylesheet" href="'.e($css).'">' : '' !!}
 <script type="module" src="{{ $js }}"></script>
-<section id="{{ $id }}" class="booking-calendar {{ $class }}@if ($intro !== '') booking-calendar--split @endif @if (!$counts) booking-calendar--no-counts @endif" lang="{{ $locale }}" data-booking-calendar
+<section id="{{ $id }}" class="booking-calendar {{ $class }}@if ($intro !== '') booking-calendar--split @endif @if (!$counts) booking-calendar--no-counts @endif" lang="{{ $locale }}" data-booking-calendar @if ($picked) data-picked @endif
     data-parts="{{ implode('|', $partNames) }}"
     data-slots="{{ route('statamic-booking.native.slots', $event->handle) }}"
     data-month="{{ $month }}" data-today="{{ $today->toDateString() }}" data-limit="{{ $lastMonth }}"
@@ -46,11 +45,19 @@
         {{-- Trusted markup from the template (tag parameter `intro`): the context beside the booking flow. --}}
         <div class="booking-calendar__intro">{!! $intro !!}</div>
     @endif
-    <div class="booking-calendar__flow"><div class="booking-calendar__body">
+    <div class="booking-calendar__flow">
+    @if ($steps)
+        {{-- One row above the flow: day, time, details, joined by a line; a done step shows a drawn tick. --}}
+        <ol class="booking-calendar__steps">
+            @foreach (['day', 'time', 'details'] as $stage)
+                <li data-stage="{{ $stage }}">{{ $c('step_'.$stage) }}<svg viewBox="0 0 64 50" aria-hidden="true" focusable="false"><path pathLength="1" d="M6 28C10 31 15 37 22 45.5C28 34 44 14 60.5 3.2"/></svg></li>
+            @endforeach
+        </ol>
+    @endif
+    <div class="booking-calendar__body">
     @include('statamic-booking::native.duration')
     {{-- Month navigation and day grid --}}
     <div class="booking-calendar__days">
-    {!! $stepLabel('day') !!}
     <div class="booking-calendar__month">
     <nav class="booking-calendar__navigation" aria-label="{{ $t('days') }}">
         @foreach ([-1 => 'previous', 1 => 'next'] as $step => $direction)
@@ -124,13 +131,9 @@
             {{ $t('trap') }} <input type="text" name="website" tabindex="-1" autocomplete="off">
         </label>
         <div class="booking-calendar__when">
-        {!! $stepLabel('time') !!}
         @if (!empty($bookingError))<p role="alert">{{ $bookingError }}</p>@endif
         @if ($event->price_cents !== null && count($event->durations ?? []) <= 1)
             <p>{{ \Illuminate\Support\Number::currency($event->price_cents / 100, $event->getAttribute('currency'), $locale) }}</p>
-        @endif
-        @if ($event->requires_confirmation)
-            <p>{{ $t('confirmation') }}</p>
         @endif
         @include('statamic-booking::native.timezone')
         <template data-time><label><input type="radio" name="start" required aria-describedby="{{ $id }}-start"></label></template>
@@ -144,7 +147,7 @@
                             @if (($part = $partOf($start)) !== $lastPart)
                                 <span data-part>{{ $partNames[$lastPart = $part] }}</span>
                             @endif
-                            <label>
+                            <label style="--i:{{ $loop->index }}">
                                 <input type="radio" name="start" value="{{ $start }}" required
                                     aria-describedby="{{ $id }}-start" @checked($valueFor('start') === $start)>
                                 {{ $time }}{!! isset($seats[$start]) ? ' <small data-seats>'.e($seatsLeft($seats[$start])).'</small>' : '' !!}
@@ -161,7 +164,6 @@
 
         {{-- Guest details and event-specific questions --}}
         <div class="booking-calendar__details">
-        {!! $stepLabel('details') !!}
         @foreach (['name' => 'text', 'email' => 'email'] as $field => $inputType)
             <div>
                 <label for="{{ $id }}-{{ $field }}">{{ $t($field) }}</label>
@@ -177,6 +179,9 @@
         @include('statamic-booking::native.questions')
         <p data-status aria-live="polite">@if (!$embedded && session('statamic-booking.check_email') === $event->handle){{ $t('check_email') }}@endif</p>
         <button type="submit" @disabled(!$times)>{{ $t($event->price_cents !== null ? 'pay' : 'book') }}</button>
+        @if ($event->requires_confirmation)
+            <p>{{ $t('confirmation') }}</p>
+        @endif
         </div>
     </form>
     </div></div>

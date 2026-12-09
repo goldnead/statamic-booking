@@ -119,6 +119,8 @@ return [
     'calendar_one_time' => ':count freie Zeit',
     'calendar_many_times' => ':count freie Zeiten',
     'calendar_choose_day' => 'Wähle einen Tag mit freien Zeiten.',
+    'picker_timezone_change' => 'ändern',
+    'validation_accepted' => 'Bitte setze den Haken, um fortzufahren.',
     'calendar_step_day' => 'Tag wählen',
     'calendar_step_time' => 'Uhrzeit wählen',
     'calendar_step_details' => 'Deine Angaben',

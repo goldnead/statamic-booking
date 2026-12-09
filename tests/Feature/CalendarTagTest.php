@@ -202,7 +202,7 @@ class CalendarTagTest extends TestCase
     {
         $html = $this->render();
 
-        $this->assertStringNotContainsString('booking-calendar__step', $html);
+        $this->assertStringNotContainsString('booking-calendar__steps', $html);
         $this->assertStringNotContainsString('booking-calendar__intro', $html);
         $this->assertStringNotContainsString('booking-calendar--split', $html);
         $this->assertStringNotContainsString('booking-calendar--no-counts', $html);
@@ -217,7 +217,7 @@ class CalendarTagTest extends TestCase
         $html = $this->render('{{ booking:calendar type="intro" locale="de-DE" steps="true" counts="false" intro="<h1>Such dir einen Termin.</h1>" }}');
 
         foreach (['day' => 'Tag wählen', 'time' => 'Uhrzeit wählen', 'details' => 'Deine Angaben'] as $stage => $label) {
-            $this->assertMatchesRegularExpression('/data-stage="'.$stage.'">.*?<\/svg>'.preg_quote($label, '/').'<\/p>/s', $html);
+            $this->assertMatchesRegularExpression('/<li data-stage="'.$stage.'">'.preg_quote($label, '/').'<svg/', $html);
         }
         $this->assertStringContainsString('<div class="booking-calendar__intro"><h1>Such dir einen Termin.</h1></div>', $html);
         $this->assertStringContainsString('booking-calendar--split', $html);

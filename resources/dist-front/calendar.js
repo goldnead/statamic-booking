@@ -160,7 +160,6 @@ for (const calendar of document.querySelectorAll('[data-booking-calendar]')) {
 			rove(days().find(cell => cell.dataset.day === (focus || selected)) || days()[0], !!focus);
 			history.replaceState(history.state, '', link(month, selected));
 			const count = groups.get(selected)?.length || 0;
-			// A live region that is only emptied says nothing: tell what the day offers.
 			status.textContent = message || (unavailable ? data.unavailable : selected
 				? dateLabel(new Date(selected)) + ', ' + (count === 1 ? data.oneTime : data.manyTimes).replace(':count', count) : '');
 			return true;
@@ -183,7 +182,7 @@ for (const calendar of document.querySelectorAll('[data-booking-calendar]')) {
 		if (!anchor || event.ctrlKey || event.metaKey || event.shiftKey) return;
 		event.preventDefault();
 		if (busy || booked || !anchor.href) return;
-		// If the data cannot be fetched, the link itself still works (that is what it is for).
+		if (anchor.dataset.day) calendar.dataset.picked = '';
 		load(anchor.dataset.target || month, anchor.dataset.day, anchor.dataset.day).then(ok => ok || location.assign(anchor.href));
 	});
 	grid.addEventListener('keydown', event => {
@@ -205,6 +204,7 @@ for (const calendar of document.querySelectorAll('[data-booking-calendar]')) {
 		}
 	});
 
+	form.noValidate = true; // server messages, not the browser's bubble
 	form.addEventListener('submit', async event => {
 		event.preventDefault();
 		if (submit.disabled) return;

@@ -29,6 +29,7 @@ class GuestValidation
         }
 
         $labels = [];
+        $messages = [];
         foreach ($questions as $handle => $question) {
             $field = 'answers.'.str_replace('.', '\\.', $handle);
             $rules[$field] = [
@@ -43,6 +44,10 @@ class GuestValidation
                 },
             ];
             $labels[$field] = $question['label'];
+            // A required box is answered with a short sentence, not with its (often long) label.
+            if ($question['type'] === 'checkbox') {
+                $messages[$field.'.accepted'] = __('statamic-booking::native.validation_accepted');
+            }
 
             if ($question['type'] === 'checkbox' && (is_array($guest['answers'] ?? null) || ! isset($guest['answers']))) {
                 $guest['answers'][$handle] = match ($guest['answers'][$handle] ?? null) {
@@ -53,6 +58,6 @@ class GuestValidation
             }
         }
 
-        return Validator::make($guest, $rules, [], $labels)->validate();
+        return Validator::make($guest, $rules, $messages, $labels)->validate();
     }
 }

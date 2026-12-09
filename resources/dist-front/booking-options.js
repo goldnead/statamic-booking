@@ -15,8 +15,12 @@ export function timezones(form, onChange) {
     const select = wrapper.querySelector('select');
     select.replaceChildren(...zones.map(zone => new Option(zone, zone)));
     field.value = select.value = guest;
+    const name = wrapper.querySelector('[data-zone-name]');
+    const show = () => { if (name) name.textContent = select.value; };
+    show();
     select.addEventListener('change', () => {
         field.value = select.value;
+        show();
         onChange();
     });
     form.querySelector('[data-host-zone]').hidden = true;
@@ -78,9 +82,10 @@ export function seatNote(data, count) {
 
 // Headings "morning / afternoon / evening" between the times, by the hour in the zone the guest sees (names: data-parts).
 export function dayParts(list, names, zone) {
-    let part;
+    let part, index = 0;
     for (const heading of list.querySelectorAll('[data-part]')) heading.remove();
     for (const label of list.querySelectorAll('label')) {
+        label.style.setProperty('--i', index++); // stagger of the rise-in, see the CSS
         const hour = +new Intl.DateTimeFormat('en', { hour: 'numeric', hourCycle: 'h23', timeZone: zone }).format(new Date(label.firstElementChild.value));
         const next = hour < 12 ? 0 : hour < 18 ? 1 : 2;
         if (next === part) continue;
