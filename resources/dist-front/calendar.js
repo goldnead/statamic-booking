@@ -118,12 +118,13 @@ for (const calendar of document.querySelectorAll('[data-booking-calendar]')) {
 	async function load(target, day, focus, message = '', refresh = false) {
 		const [first, last] = bounds(target), run = ++latest;
 		controls(true);
+		list.setAttribute('aria-busy', 'true');
 		if (day && target === month) { // the click counts at once: new day gold, old times parked until the data is there
 			selected = day;
 			selection();
 			pending(list, dateLabel(new Date(day)));
 		}
-		status.textContent = message || data.loading;
+		status.textContent = message;
 		try {
 			const redraw = !groups || month !== target || message || refresh;
 			if (redraw) {
@@ -154,6 +155,7 @@ for (const calendar of document.querySelectorAll('[data-booking-calendar]')) {
 			status.textContent = message || (unavailable ? data.unavailable : '');
 			return true;
 		} catch {
+			if (run !== latest) return true;
 			status.textContent = data.error;
 			return false;
 		} finally {
@@ -175,7 +177,7 @@ for (const calendar of document.querySelectorAll('[data-booking-calendar]')) {
 		const anchor = event.composedPath().find(node => node.matches?.('a[data-day], a[data-step]'));
 		if (!anchor || event.ctrlKey || event.metaKey || event.shiftKey) return;
 		event.preventDefault();
-		if (busy || booked || !anchor.href) return;
+		if (booked || !anchor.href) return;
 		load(anchor.dataset.target || month, anchor.dataset.day, anchor.dataset.day).then(ok => ok || location.assign(anchor.href));
 	});
 	grid.addEventListener('keydown', event => {
@@ -193,7 +195,7 @@ for (const calendar of document.querySelectorAll('[data-booking-calendar]')) {
 			const next = monthDate(month, event.key === 'PageUp' ? -1 : 1);
 			const target = iso(next).slice(0, 7);
 			const day = Math.min(+cell.dataset.day.slice(8), shift(monthDate(target, 1), -1).getUTCDate());
-			if (!busy && !booked && inRange(target)) load(target, null, iso(shift(next, day - 1)));
+			if (!booked && inRange(target)) load(target, null, iso(shift(next, day - 1)));
 		}
 	});
 

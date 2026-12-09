@@ -135,10 +135,10 @@
         @endif
         @include('statamic-booking::native.timezone')
         <template data-time><label><input type="radio" name="start" required aria-describedby="{{ $id }}-start"></label></template>
-        <div data-slot-list aria-live="polite">
+        <div data-slot-list aria-live="polite" data-loading="{{ $t('loading') }}">
             @if ($times)
                 <fieldset>
-                    <legend id="{{ $id }}-chosen">{{ \Carbon\CarbonImmutable::parse($selected, $timezone)->locale($locale)->isoFormat('LL') }}</legend>
+                    <legend id="{{ $id }}-chosen">{{ \Carbon\CarbonImmutable::parse($selected, $timezone)->locale($locale)->isoFormat('dddd, LL') }}</legend>
                     <div class="booking-calendar__times">
                         @php $lastPart = null; @endphp
                         @foreach ($times as $start => $time)

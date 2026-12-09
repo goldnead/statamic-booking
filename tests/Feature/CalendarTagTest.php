@@ -244,7 +244,8 @@ class CalendarTagTest extends TestCase
         // A day click counts at once (old times parked, aria-busy) and only the newest answer is rendered.
         $calendar = file_get_contents(__DIR__.'/../../resources/dist-front/calendar.js');
         $this->assertStringContainsString('export function pending(list, heading)', $options);
-        $this->assertStringContainsString("list.setAttribute('aria-busy', 'true')", $options);
+        $this->assertStringContainsString("list.setAttribute('aria-busy', 'true')", $calendar);
+        $this->assertStringContainsString('if (booked || !anchor.href) return;', $calendar, 'the grid is never locked while data loads');
         $this->assertStringContainsString('pending(list, dateLabel(new Date(day)))', $calendar);
         $this->assertStringContainsString('if (run !== latest) return true;', $calendar);
         $this->assertStringContainsString('[data-slot-list][aria-busy=true]', file_get_contents(__DIR__.'/../../resources/dist-front/calendar.css'));

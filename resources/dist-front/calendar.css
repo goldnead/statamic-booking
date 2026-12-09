@@ -28,14 +28,15 @@
 .booking-calendar__month { position: relative; }
 .booking-calendar__navigation { position: absolute; inset: 0 0 auto auto; display: flex; gap: .25rem; }
 .booking-calendar__times { display: flex; flex-wrap: wrap; gap: var(--booking-time-gap, .5rem); }
-[data-slot-list][aria-busy=true] { opacity: .4; pointer-events: none; }
+[data-slot-list][aria-busy=true]::before { content: attr(data-loading); display: block; }
+[data-slot-list][aria-busy=true] > * { opacity: .4; pointer-events: none; }
 .booking-calendar__trap { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 .booking-calendar--no-counts [data-day] small { display: none; }
 .booking-calendar__steps { display: flex; align-items: center; gap: .5em; margin: 0 0 calc(var(--_g) * 1.5); padding: 0; list-style: none; }
 .booking-calendar__steps li { display: flex; align-items: center; gap: .5em; white-space: nowrap; color: var(--_m); }
-.booking-calendar__steps li + li { flex: 1 1 auto; }
+.booking-calendar__steps li + li { flex: auto; }
 .booking-calendar__steps li + li::before { content: ""; flex: 1; min-width: 0; border-top: 1.5px solid var(--_b); }
-.booking-calendar__steps svg { flex: none; width: 1.1em; height: .9em; fill: none; stroke: currentColor; stroke-width: 6; stroke-linecap: round; stroke-linejoin: round; }
+.booking-calendar__steps svg { flex: none; width: 1.1em; height: .9em; fill: none; stroke: currentColor; stroke-width: 6; stroke-linecap: round; }
 .booking-calendar__steps path { stroke-dasharray: 1; stroke-dashoffset: 1; }
 [data-done] path { stroke-dashoffset: 0; }
 [data-guest-zone] summary { cursor: pointer; font-size: .9em; color: var(--_m); }

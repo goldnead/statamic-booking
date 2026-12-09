@@ -155,7 +155,6 @@ export function checkForm(form, messages) {
 
 // A day was clicked and its times are still on the way: the old times can neither be chosen nor read as the new day's.
 export function pending(list, heading) {
-    list.setAttribute('aria-busy', 'true');
     for (const input of list.querySelectorAll('input')) input.disabled = true;
     list.querySelector('legend')?.replaceChildren(heading);
 }
