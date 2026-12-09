@@ -177,4 +177,7 @@ return [
     'google_partial' => 'Verbunden, aber nicht alle Berechtigungen wurden erteilt. Lesen oder Schreiben ist abgeschaltet.',
     'google_resynced' => 'Abgleich gestartet.',
     'google_disconnected' => 'Verbindung zu Google getrennt.',
+    'google_disconnected_revoke_failed' => 'Verbindung getrennt, aber Google hat den Zugriff nicht widerrufen. Entziehe ihn zusätzlich in deinem Google-Konto unter Sicherheit > Drittanbieter-Zugriff.',
+    'google_problem' => 'Gespeichert, aber Google meldet ein Problem: :error',
+    'google_scope_missing' => 'Für diese Funktion hat Google die Berechtigung nicht erteilt. Verbinde das Konto neu und lass die Berechtigung angehakt.',
 ];

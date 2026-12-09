@@ -10,7 +10,7 @@ final class CalendarSubscriptionFeedController
 {
     public function __invoke(IcsFeed $feed, string $token = ''): Response
     {
-        $stored = Schedule::current()->feed_token;
+        $stored = Schedule::current()->feedTokenOrNull();
         $matches = hash_equals($stored ?? str_repeat('0', 40), str_pad($token, 40, '0'));
 
         if (! $matches || $stored === null || $token === '') {

@@ -28,6 +28,7 @@ use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Schema;
 use Statamic\Facades\Role;
 use Statamic\Facades\User;
 
@@ -450,6 +451,62 @@ class GoogleCalendarTest extends TestCase
         $this->assertSame(1, GoogleEvent::query()->count());
     }
 
+    public function test_a_conflict_on_an_event_the_host_deleted_goes_in_under_a_fresh_id(): void
+    {
+        $this->connection();
+        $calls = 0;
+        Http::fake([
+            self::API.'/calendars/primary/events?*' => function () use (&$calls) {
+                return ++$calls === 1
+                    ? Http::response(['error' => ['code' => 409, 'message' => 'The requested identifier already exists.']], 409)
+                    : Http::response(['id' => 'fresh']);
+            },
+            self::API.'/calendars/primary/events/*' => Http::response(['error' => ['code' => 410, 'message' => 'Resource has been deleted']], 410),
+        ]);
+
+        $booking = $this->book();
+
+        $this->assertSame(2, $calls);
+        $this->assertSame(GoogleClient::eventId($booking->external_id, 1), GoogleEvent::query()->firstOrFail()->google_event_id);
+        $this->assertNull(GoogleConnection::current()->write_error);
+    }
+
+    public function test_a_second_refused_token_asks_for_a_new_consent_instead_of_retrying_for_ever(): void
+    {
+        $this->connection();
+        Http::fake([
+            self::TOKEN_URL => Http::response(['access_token' => 'ya29.fresh', 'expires_in' => 3600]),
+            self::API.'/calendars/*' => Http::response(['error' => ['code' => 401, 'message' => 'Invalid Credentials']], 401),
+        ]);
+
+        $booking = $this->book();
+
+        $this->assertSame(Booking::STATUS_BOOKED, $booking->fresh()->status);
+        $this->assertSame(GoogleConnection::STATUS_REAUTH, GoogleConnection::current()->status);
+    }
+
+    public function test_a_missing_table_does_not_break_the_booking(): void
+    {
+        $this->connection();
+        Schema::drop((new GoogleEvent)->getTable());
+        Schema::drop((new GoogleConnection)->getTable());
+        $known = new \ReflectionProperty(GoogleConnection::class, 'tableKnown');
+        $known->setValue(null, false);
+
+        $booking = $this->book();
+
+        $this->assertSame(Booking::STATUS_BOOKED, $booking->fresh()->status);
+        $this->assertNotEmpty(app(SlotFinder::class)->slots($this->type, CarbonImmutable::parse('2026-12-09T00:00:00Z'), CarbonImmutable::parse('2026-12-09T00:00:00Z')));
+    }
+
+    public function test_only_one_job_per_booking_runs_at_a_time(): void
+    {
+        $middleware = (new SyncGoogleEvent('abc'))->middleware();
+
+        $this->assertCount(1, $middleware);
+        $this->assertSame('abc', $middleware[0]->key);
+    }
+
     public function test_the_job_retries_with_growing_pauses_and_rethrows_on_a_real_queue(): void
     {
         $job = new SyncGoogleEvent('x');
@@ -611,6 +668,39 @@ class GoogleCalendarTest extends TestCase
         $this->assertSame('1//refresh', $revoke->data()['token']);
         $this->assertNull(GoogleConnection::current());
         $this->assertSame(0, GoogleEvent::query()->count());
+    }
+
+    public function test_switching_on_a_permission_google_did_not_grant_is_refused(): void
+    {
+        $this->signIn('manage booking setup');
+        $this->connection(['scope' => GoogleClient::SCOPE_FREEBUSY, 'write_events' => false]);
+        Http::fake();
+
+        $this->patch('/cp/booking/google', ['calendar_id' => 'primary', 'read_busy' => true, 'write_events' => true])
+            ->assertRedirect()->assertSessionHas('error');
+
+        $this->assertFalse(GoogleConnection::current()->write_events);
+    }
+
+    public function test_saving_does_not_toast_green_while_google_answers_with_an_error(): void
+    {
+        $this->signIn('manage booking setup');
+        $this->connection();
+        Http::fake([self::API.'/freeBusy' => Http::response(['error' => ['code' => 403, 'message' => 'Calendar API has not been used in project', 'errors' => [['reason' => 'accessNotConfigured']]]], 403)]);
+
+        $this->patch('/cp/booking/google', ['calendar_id' => 'team@example.com', 'read_busy' => true, 'write_events' => true])
+            ->assertRedirect()->assertSessionHas('error')->assertSessionMissing('success');
+    }
+
+    public function test_disconnecting_says_so_when_google_did_not_revoke(): void
+    {
+        $this->signIn('manage booking setup');
+        $this->connection();
+        Http::fake(['https://oauth2.googleapis.com/revoke' => Http::response([], 400)]);
+
+        $this->delete('/cp/booking/google')->assertRedirect()->assertSessionHas('info')->assertSessionMissing('success');
+
+        $this->assertNull(GoogleConnection::current());
     }
 
     public function test_disconnecting_works_even_when_google_cannot_be_reached(): void

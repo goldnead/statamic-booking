@@ -9,6 +9,7 @@ use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\Jobs\SyncJob;
+use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -37,6 +38,12 @@ class SyncGoogleEvent implements ShouldQueue
     public function backoff(): array
     {
         return [30, 120, 600, 1800, 3600];
+    }
+
+    /** One booking at a time: a "booked" and a "cancelled" job must not overtake each other. */
+    public function middleware(): array
+    {
+        return [(new WithoutOverlapping($this->externalId))->releaseAfter(30)->expireAfter(300)];
     }
 
     public function handle(GoogleEventSync $sync): void
@@ -80,9 +87,14 @@ class SyncGoogleEvent implements ShouldQueue
             'error' => $message,
         ]);
 
-        GoogleConnection::current()?->forceFill([
-            'write_error' => mb_substr($message, 0, 500),
-            'write_failed_at' => CarbonImmutable::now(),
-        ])->save();
+        try {
+            GoogleConnection::current()?->forceFill([
+                'write_error' => mb_substr($message, 0, 500),
+                'write_failed_at' => CarbonImmutable::now(),
+            ])->save();
+        } catch (Throwable $e) {
+            // The log line above is the record then: this must not turn into an error in the guest's request.
+            report($e);
+        }
     }
 }

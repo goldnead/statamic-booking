@@ -71,8 +71,7 @@ class GoogleSyncCommand extends Command
         $query = Booking::query()->where('endpoint', 'like', 'native:%')->whereNotNull('event_type_id')
             ->whereIn('status', [Booking::STATUS_BOOKED, Booking::STATUS_RESCHEDULED, Booking::STATUS_REQUESTED])
             ->whereNull('cancelled_at')
-            ->where('scheduled_at', '>=', UtcDateTime::format(CarbonImmutable::now()->subDay()))
-            ->orderBy('scheduled_at');
+            ->where('scheduled_at', '>=', UtcDateTime::format(CarbonImmutable::now()->subDay()));
 
         $mappings = GoogleEvent::query()->get()->keyBy('booking_external_id');
 
@@ -92,15 +91,17 @@ class GoogleSyncCommand extends Command
         }
 
         // Events in Google whose booking no longer stands (cancelled while Google was out of reach).
-        foreach ($mappings as $externalId => $mapping) {
-            if (isset($seen[$externalId]) || $queued >= self::CATCH_UP_LIMIT) {
-                continue;
-            }
+        $rest = $mappings->keys()->reject(fn ($externalId) => isset($seen[$externalId]))->all();
+        foreach (array_chunk($rest, 200) as $ids) {
+            foreach (Booking::query()->whereIn('external_id', $ids)->get() as $booking) {
+                if ($queued >= self::CATCH_UP_LIMIT) {
+                    return $queued;
+                }
 
-            $booking = Booking::query()->where('external_id', $externalId)->first();
-            if ($booking !== null && ! $events->isCurrent($booking, $mapping, $connection)) {
-                SyncGoogleEvent::dispatch($externalId);
-                $queued++;
+                if (! $events->isCurrent($booking, $mappings->get($booking->external_id), $connection)) {
+                    SyncGoogleEvent::dispatch($booking->external_id);
+                    $queued++;
+                }
             }
         }
 

@@ -67,12 +67,22 @@ class GoogleEventSync
                 $this->client->insertEvent($connection, ['id' => $eventId] + $payload);
             } catch (GoogleException $e) {
                 // 409: a previous attempt got through (or the host deleted that event in Google
-                // and the id is taken). Bringing it to the wanted state is right in both cases.
+                // and the id is still taken). Bringing the event to the wanted state fits the first case.
                 if ($e->status !== 409) {
                     throw $e;
                 }
 
-                $this->client->patchEvent($connection, $connection->calendar_id, $eventId, $payload);
+                try {
+                    $this->client->patchEvent($connection, $connection->calendar_id, $eventId, $payload);
+                } catch (GoogleException $gone) {
+                    // Deleted in Google: the id stays reserved, so the event goes in under a fresh one.
+                    if (! in_array($gone->status, [404, 410], true)) {
+                        throw $gone;
+                    }
+
+                    $eventId = GoogleClient::eventId($externalId, 1);
+                    $this->client->insertEvent($connection, ['id' => $eventId] + $payload);
+                }
             }
 
             GoogleEvent::query()->updateOrCreate(['booking_external_id' => $externalId], [

@@ -3,7 +3,7 @@ import { computed, ref } from 'vue';
 import { Head, router } from '@statamic/cms/inertia';
 import {
     Alert, Badge, Button, Card, CommandPaletteItem, ConfirmationModal, Description,
-    DocsCallout, DropdownItem, Field, Header, Heading, Input, Panel, PanelHeader, Switch,
+    DocsCallout, Dropdown, DropdownItem, DropdownMenu, Field, Header, Heading, Input, Panel, PanelHeader, Switch,
 } from '@statamic/cms/ui';
 
 /**
@@ -22,6 +22,8 @@ const props = defineProps({
     calendarId: { type: String, default: 'primary' },
     readBusy: { type: Boolean, default: true },
     writeEvents: { type: Boolean, default: true },
+    canRead: { type: Boolean, default: true },
+    canWrite: { type: Boolean, default: true },
     fetchedAt: { type: String, default: null },
     lastError: { type: String, default: null },
     writeError: { type: String, default: null },
@@ -66,13 +68,16 @@ function connect() {
 
     <div class="max-w-page mx-auto" data-max-width-wrapper>
         <Header :title="title" icon="calendar">
-            <DropdownItem
-                v-if="connected"
-                variant="destructive"
-                :text="__('statamic-booking::cp.google_disconnect')"
-                icon="trash"
-                @click="confirmingDisconnect = true"
-            />
+            <Dropdown v-if="connected">
+                <DropdownMenu>
+                    <DropdownItem
+                        variant="destructive"
+                        :text="__('statamic-booking::cp.google_disconnect')"
+                        icon="trash"
+                        @click="confirmingDisconnect = true"
+                    />
+                </DropdownMenu>
+            </Dropdown>
 
             <CommandPaletteItem
                 v-if="configured"
@@ -158,7 +163,7 @@ function connect() {
                     :instructions="__('statamic-booking::cp.google_read_busy_instructions')"
                     id="google-read-busy"
                 >
-                    <Switch id="google-read-busy" v-model="form.read_busy" />
+                    <Switch id="google-read-busy" v-model="form.read_busy" :disabled="!canRead" />
                 </Field>
                 <Field
                     inline
@@ -166,7 +171,7 @@ function connect() {
                     :instructions="__('statamic-booking::cp.google_write_events_instructions')"
                     id="google-write-events"
                 >
-                    <Switch id="google-write-events" v-model="form.write_events" />
+                    <Switch id="google-write-events" v-model="form.write_events" :disabled="!canWrite" />
                 </Field>
                 <div>
                     <Button variant="primary" :text="__('Save')" :loading="saving" @click="save" />

@@ -2,7 +2,9 @@
 
 namespace Goldnead\StatamicBooking\Models;
 
+use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 
@@ -39,19 +41,38 @@ class Schedule extends Model
         return Booking::tableName().'_schedule';
     }
 
+    /** The stored token, or null when none is set or it no longer decrypts (APP_KEY changed): then a new one is issued. */
+    public function feedTokenOrNull(): ?string
+    {
+        $raw = $this->getRawOriginal('feed_token');
+        if (! is_string($raw) || $raw === '') {
+            return null;
+        }
+
+        try {
+            return Crypt::decryptString($raw);
+        } catch (DecryptException $e) {
+            report($e);
+
+            return null;
+        }
+    }
+
     public function ensureFeedToken(): string
     {
-        return $this->feed_token ?? DB::transaction(function (): string {
+        return $this->feedTokenOrNull() ?? DB::transaction(function (): string {
             $schedule = self::lockCurrent();
 
-            return $schedule->feed_token ?? $schedule->regenerateFeedToken();
+            return $schedule->feedTokenOrNull() ?? $schedule->regenerateFeedToken();
         });
     }
 
     public function regenerateFeedToken(): string
     {
         $token = Str::random(40);
-        $this->update(['feed_token' => $token]);
+        // Written around the cast: update() would decrypt the old value to compare, which fails for a broken one.
+        $this->newQuery()->whereKey($this->getKey())->update(['feed_token' => Crypt::encryptString($token), 'updated_at' => now()]);
+        $this->refresh();
 
         return $token;
     }

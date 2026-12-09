@@ -26,6 +26,9 @@ final class IcsFeed
             ->with('eventType:id,title,location_value')
             ->whereNull('cancelled_at')
             ->whereNotIn('status', [Booking::STATUS_CANCELLED, Booking::STATUS_REJECTED, Booking::STATUS_EXPIRED])
+            // A lapsed hold is bookable again (as in SlotFinder), so it does not belong in the feed.
+            ->where(fn ($query) => $query->where('status', '!=', Booking::STATUS_HELD)
+                ->orWhere('hold_expires_at', '>', UtcDateTime::format(CarbonImmutable::now('UTC'))))
             ->where('scheduled_at', '>=', UtcDateTime::format(CarbonImmutable::today('UTC')->subDays(30)))
             ->orderBy('scheduled_at')
             ->orderBy('id')

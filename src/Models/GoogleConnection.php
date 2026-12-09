@@ -5,6 +5,7 @@ namespace Goldnead\StatamicBooking\Models;
 use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Casts\UtcDateTime;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Facades\Schema;
 
 /**
  * The host's Google Calendar, connected through OAuth.
@@ -37,7 +38,11 @@ class GoogleConnection extends Model
     /** The refresh token no longer works: the host has to connect again. */
     public const STATUS_REAUTH = 'reauth_required';
 
-    protected $guarded = [];
+    protected $fillable = [
+        'calendar_id', 'access_token', 'refresh_token', 'access_expires_at', 'scope', 'status',
+        'read_busy', 'write_events', 'busy', 'fetched_at', 'attempted_at', 'last_error',
+        'write_error', 'write_failed_at', 'connected_at',
+    ];
 
     protected $hidden = ['access_token', 'refresh_token'];
 
@@ -55,13 +60,24 @@ class GoogleConnection extends Model
 
     public static function current(): ?self
     {
-        return static::query()->orderBy('id')->first();
+        return self::tableExists() ? static::query()->orderBy('id')->first() : null;
     }
 
     /** Whether new and changed bookings are to be written to Google right now. */
     public static function writes(): bool
     {
-        return static::query()->where('write_events', true)->where('status', self::STATUS_CONNECTED)->exists();
+        return self::tableExists() && static::query()->where('write_events', true)->where('status', self::STATUS_CONNECTED)->exists();
+    }
+
+    private static bool $tableKnown = false;
+
+    /**
+     * Asked before every read that can run inside a booking transaction: a query on a missing table
+     * (addon updated, `migrate` not run yet) would poison that transaction on PostgreSQL.
+     */
+    private static function tableExists(): bool
+    {
+        return self::$tableKnown = self::$tableKnown || Schema::hasTable((new self)->getTable());
     }
 
     protected function casts(): array

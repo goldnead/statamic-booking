@@ -8,6 +8,7 @@ use Goldnead\StatamicBooking\Models\GoogleConnection;
 use Goldnead\StatamicBooking\Native\Feeds\FeedHealth;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\Log;
+use Throwable;
 
 /**
  * The host's Google Calendar as one more source of busy times, next to the
@@ -18,7 +19,14 @@ class GoogleBusySource implements BusySource
 {
     public function busy(CarbonImmutable $from, CarbonImmutable $to): array
     {
-        $connection = GoogleConnection::current();
+        try {
+            $connection = GoogleConnection::current();
+        } catch (Throwable $e) {
+            // Table missing (update before migrate) or database trouble: no Google data, not a broken booking page.
+            report($e);
+
+            return [];
+        }
 
         if ($from >= $to || $connection === null || ! $connection->read_busy) {
             return [];

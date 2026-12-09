@@ -8,6 +8,7 @@ use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\PendingRequest;
 use Illuminate\Http\Client\Response;
 use Illuminate\Support\Facades\Http;
+use Throwable;
 
 /**
  * The Google Calendar API over Laravel's `Http`, no Google SDK.
@@ -27,8 +28,9 @@ use Illuminate\Support\Facades\Http;
  *   silently; and, for a consent screen in "Testing" with an external user type, after
  *   7 days): https://developers.google.com/identity/protocols/oauth2#expiration
  *   Refreshing then answers `invalid_grant`, and only a new consent helps. That is what
- *   {@see GoogleReauthRequired} stands for. Keep the consent screen in "In production"
- *   (Personal use, only the host as user), otherwise the link dies every week.
+ *   {@see GoogleReauthRequired} stands for. Keep the consent screen in "In production",
+ *   otherwise the link dies every week (whether Google then demands app verification for these
+ *   scopes when only the host uses the project is ungeprueft).
  * - Scopes (https://developers.google.com/workspace/calendar/api/auth and the scope list at
  *   https://developers.google.com/identity/protocols/oauth2/scopes#calendar):
  *   `calendar.freebusy` ("View your availability in your calendars") is accepted by
@@ -40,8 +42,11 @@ use Illuminate\Support\Facades\Http;
  * - events.insert / patch / delete:
  *   https://developers.google.com/workspace/calendar/api/v3/reference/events/insert
  *   A caller-chosen event id is allowed: base32hex characters (a-v, 0-9), 5 to 1024 long,
- *   unique per calendar. A UUID without dashes qualifies, which makes a retried insert
- *   idempotent (a duplicate answers 409).
+ *   unique per calendar. A UUID without dashes qualifies. The page says collisions cannot be
+ *   guaranteed to be detected at creation time ("globally distributed"), so a retried insert
+ *   normally answers 409 but may, rarely, leave a second event behind: that is a duplicate in
+ *   the host's calendar, nothing is lost. `calendar.events.owned` covers calendars the account
+ *   owns; writing into a shared calendar the account only has write access to is refused.
  *
  * Not verified against the live service (no Cloud project was available while this was
  * written): whether the keyword `primary` is accepted as a calendar id by freebusy.query
@@ -150,7 +155,8 @@ class GoogleClient
 
         try {
             return Http::asForm()->timeout($this->timeout())->post(self::REVOKE_URL, ['token' => $token])->successful();
-        } catch (ConnectionException) {
+        } catch (Throwable) {
+            // Unreachable, or the stored token no longer decrypts (APP_KEY changed): the caller drops it anyway.
             return false;
         }
     }
@@ -219,8 +225,13 @@ class GoogleClient
     }
 
     /** The id Google gets for a booking: its uuid without dashes (base32hex rule above). */
-    public static function eventId(string $externalId): string
+    public static function eventId(string $externalId, int $generation = 0): string
     {
+        if ($generation > 0) {
+            // A fresh id for when the first one is taken by an event the host deleted in Google.
+            return substr(md5($externalId.'#'.$generation), 0, 32);
+        }
+
         $id = preg_replace('/[^a-v0-9]/', '', strtolower($externalId)) ?? '';
 
         return strlen($id) >= 5 ? $id : substr(md5($externalId), 0, 32);
@@ -237,6 +248,13 @@ class GoogleClient
         // A token can be revoked before its clock says so: one retry with a fresh one.
         if ($response->status() === 401) {
             $response = $this->send($connection, $method, $path, $body, $query, force: true);
+        }
+
+        if ($response->status() === 401) {
+            // A fresh token was refused as well: only a new consent helps, show it instead of retrying for ever.
+            $this->markReauth($connection);
+
+            throw new GoogleReauthRequired;
         }
 
         if ($response->successful()) {

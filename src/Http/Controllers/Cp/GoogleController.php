@@ -54,6 +54,8 @@ class GoogleController extends CpController
             'calendarId' => $connection->calendar_id ?? 'primary',
             'readBusy' => $connection->read_busy ?? true,
             'writeEvents' => $connection->write_events ?? true,
+            'canRead' => $connection === null || $this->granted($connection)['read'],
+            'canWrite' => $connection === null || $this->granted($connection)['write'],
             'fetchedAt' => $connection?->fetched_at?->toIso8601String(),
             'lastError' => $connection?->last_error,
             'writeError' => $connection?->write_error,
@@ -82,6 +84,11 @@ class GoogleController extends CpController
             'write_events' => ['required', 'boolean'],
         ]);
 
+        $granted = $this->granted($connection);
+        if (($values['read_busy'] && ! $granted['read']) || ($values['write_events'] && ! $granted['write'])) {
+            return back()->with('error', __('statamic-booking::cp.google_scope_missing'));
+        }
+
         $changedCalendar = $values['calendar_id'] !== $connection->calendar_id;
         $connection->fill([
             'calendar_id' => trim($values['calendar_id']),
@@ -103,7 +110,7 @@ class GoogleController extends CpController
         // New calendar or newly switched on: write what is missing.
         Artisan::call('statamic:booking:google');
 
-        return back()->with('success', __('statamic-booking::cp.google_saved'));
+        return $this->answer(back(), $connection, 'statamic-booking::cp.google_saved');
     }
 
     public function connect(Request $request): SymfonyResponse
@@ -181,7 +188,11 @@ class GoogleController extends CpController
         }
         Artisan::call('statamic:booking:google');
 
-        return $index->with($canRead && $canWrite ? 'success' : 'info', __($canRead && $canWrite ? 'statamic-booking::cp.google_connected' : 'statamic-booking::cp.google_partial'));
+        if (! $canRead || ! $canWrite) {
+            return $index->with('info', __('statamic-booking::cp.google_partial'));
+        }
+
+        return $this->answer($index, $connection, 'statamic-booking::cp.google_connected');
     }
 
     public function resync(): RedirectResponse
@@ -191,7 +202,7 @@ class GoogleController extends CpController
 
         Artisan::call('statamic:booking:google');
 
-        return back()->with('success', __('statamic-booking::cp.google_resynced'));
+        return $this->answer(back(), GoogleConnection::current(), 'statamic-booking::cp.google_resynced');
     }
 
     public function disconnect(): RedirectResponse
@@ -201,11 +212,43 @@ class GoogleController extends CpController
         $connection = GoogleConnection::current();
         if ($connection !== null) {
             // Best effort: whatever Google answers, the stored tokens go. Events already written stay in Google.
-            $this->google()->revoke($connection);
+            $revoked = $this->google()->revoke($connection);
             GoogleEvent::query()->delete();
             $connection->delete();
+
+            if (! $revoked) {
+                return redirect(cp_route('booking.google.index'))->with('info', __('statamic-booking::cp.google_disconnected_revoke_failed'));
+            }
         }
 
         return redirect(cp_route('booking.google.index'))->with('success', __('statamic-booking::cp.google_disconnected'));
+    }
+
+    /** Which of the two permissions Google granted at the last consent. @return array{read: bool, write: bool} */
+    private function granted(?GoogleConnection $connection): array
+    {
+        $scopes = preg_split('/\s+/', trim((string) $connection?->scope)) ?: [];
+
+        return [
+            'read' => in_array(GoogleClient::SCOPE_FREEBUSY, $scopes, true),
+            'write' => in_array(GoogleClient::SCOPE_EVENTS, $scopes, true),
+        ];
+    }
+
+    /** A green toast only when Google actually answered: otherwise the host sees what went wrong. */
+    private function answer(RedirectResponse $response, ?GoogleConnection $connection, string $success): RedirectResponse
+    {
+        if ($connection === null) {
+            return $response->with('success', __($success));
+        }
+
+        $connection->refresh();
+        $problem = $connection->last_error ?? $connection->write_error;
+
+        if ($connection->status !== GoogleConnection::STATUS_CONNECTED || $problem !== null) {
+            return $response->with('error', __('statamic-booking::cp.google_problem', ['error' => $problem ?? __('statamic-booking::cp.google_status_reauth')]));
+        }
+
+        return $response->with('success', __($success));
     }
 }

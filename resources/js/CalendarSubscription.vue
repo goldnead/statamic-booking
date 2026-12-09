@@ -17,6 +17,8 @@ const busy = ref(false);
 function regenerate() {
     router.post(props.config.regenerate_url, {}, {
         preserveScroll: true,
+        // Remount the form so the field reads the new address from the fresh page props.
+        preserveState: false,
         onStart: () => (busy.value = true),
         onFinish: () => {
             busy.value = false;

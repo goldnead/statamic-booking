@@ -39,7 +39,8 @@ class CalendarSubscriptionFeedTest extends TestCase
             'status' => Booking::STATUS_REQUESTED,
             'scheduled_at' => '2026-11-10T00:00:00Z',
         ]);
-        $this->booking('held', ['status' => Booking::STATUS_HELD, 'meeting_url' => 'https://meeting.example.test']);
+        $this->booking('held', ['status' => Booking::STATUS_HELD, 'hold_expires_at' => now()->addHours(3), 'meeting_url' => 'https://meeting.example.test']);
+        $this->booking('lapsed-hold', ['status' => Booking::STATUS_HELD, 'hold_expires_at' => now()->subMinute()]);
         $this->booking('rescheduled', ['status' => Booking::STATUS_RESCHEDULED, 'endpoint' => 'other', 'duration_minutes' => null]);
         $this->booking('confirmed');
         $this->booking('dated-cancellation', ['cancelled_at' => now()]);
@@ -114,6 +115,18 @@ class CalendarSubscriptionFeedTest extends TestCase
         // From the CP page (Inertia) the answer is a redirect back, not JSON.
         $this->from(cp_route('booking.availability'))->post($regenerateUrl)->assertRedirect(cp_route('booking.availability'));
         $this->get($newUrl)->assertNotFound();
+    }
+
+    public function test_an_undecryptable_token_is_replaced_instead_of_breaking_the_screen_and_the_feed(): void
+    {
+        $schedule = Schedule::current();
+        DB::table($schedule->getTable())->where('id', 1)->update(['feed_token' => 'not-an-encrypted-payload']);
+
+        $this->get(route('statamic-booking.feed', str_repeat('a', 40)))->assertNotFound();
+
+        $token = Schedule::current()->ensureFeedToken();
+        $this->assertSame(40, strlen($token));
+        $this->get(route('statamic-booking.feed', $token))->assertOk();
     }
 
     public function test_the_feed_keeps_only_the_first_2000_events_in_start_order(): void

@@ -4,6 +4,7 @@ namespace Goldnead\StatamicBooking\Native\Google;
 
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\GoogleConnection;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -14,6 +15,9 @@ class GoogleCalendar
      * Queue the sync of one booking, to run once the surrounding transaction has committed
      * (immediately when there is none). Never throws: a missing table, an unreachable
      * queue or a Google problem must not touch the booking that was just made.
+     *
+     * Even the look at the connection waits for the commit: a failing query inside the
+     * booking transaction would poison it on PostgreSQL, and the commit would turn into a rollback.
      */
     public static function booking(Booking $booking): void
     {
@@ -21,17 +25,27 @@ class GoogleCalendar
             return;
         }
 
-        try {
-            if (! GoogleConnection::writes()) {
-                return;
-            }
+        $externalId = $booking->external_id;
 
-            SyncGoogleEvent::dispatch($booking->external_id)->afterCommit();
-        } catch (Throwable $e) {
-            Log::warning('statamic-booking: the Google calendar sync could not be queued.', [
-                'booking_external_id' => $booking->external_id,
-                'exception' => $e->getMessage(),
-            ]);
-        }
+        DB::afterCommit(function () use ($externalId): void {
+            try {
+                if (! GoogleConnection::writes()) {
+                    return;
+                }
+
+                $pending = SyncGoogleEvent::dispatch($externalId);
+
+                // On the sync queue the job would run inside the guest's request, and Google may be slow:
+                // let the response go out first. (A real queue worker has no such problem.)
+                if (config('queue.connections.'.config('queue.default').'.driver') === 'sync' && ! app()->runningInConsole()) {
+                    $pending->afterResponse();
+                }
+            } catch (Throwable $e) {
+                Log::warning('statamic-booking: the Google calendar sync could not be queued.', [
+                    'booking_external_id' => $externalId,
+                    'exception' => $e->getMessage(),
+                ]);
+            }
+        });
     }
 }

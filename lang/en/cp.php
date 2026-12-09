@@ -177,4 +177,7 @@ return [
     'google_partial' => 'Connected, but not every permission was granted. Reading or writing is switched off.',
     'google_resynced' => 'Sync started.',
     'google_disconnected' => 'Disconnected from Google.',
+    'google_disconnected_revoke_failed' => 'Disconnected, but Google did not revoke the access. Remove it in your Google account under Security > Third-party access as well.',
+    'google_problem' => 'Saved, but Google reports a problem: :error',
+    'google_scope_missing' => 'Google has not granted the permission this needs. Connect the account again and leave the permission ticked.',
 ];
