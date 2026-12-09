@@ -409,6 +409,20 @@ class ServiceHardeningTest extends TestCase
         $this->assertSame("\\- item\n\\+ item\n1\\. item\n2\\) item", MailText::markdown("- item\n+ item\n1. item\n2) item"));
     }
 
+    public function test_markdown_text_breaks_bare_urls_so_the_autolinker_leaves_them_alone(): void
+    {
+        foreach (['http://evil.test/x', 'see https://evil.test', 'www.evil.test', 'WWW.evil.test'] as $name) {
+            $out = MailText::markdown($name);
+            $this->assertStringNotContainsString('://', $out);
+            $this->assertStringNotContainsStringIgnoringCase('www.', $out);
+        }
+
+        $html = (new HostNotificationMail($this->booking(['name' => 'Visit https://evil.test or www.evil.test', 'email' => 'x@example.com']), $this->type))->render();
+        $this->assertStringNotContainsString('href="https://evil.test', $html);
+        $this->assertStringNotContainsString('href="http://www.evil.test', $html);
+        $this->assertStringContainsString('evil.test', $html);
+    }
+
     public function test_guest_name_with_markup_and_html_renders_as_text_in_the_host_mail(): void
     {
         $booking = $this->booking(['name' => '<script>alert(1)</script> *fett* # Titel', 'email' => 'x@example.com']);

@@ -70,6 +70,7 @@ for (const form of document.querySelectorAll('[data-booking-picker]')) {
     status.textContent = message || data.loading;
     try {
       const response = await fetch(`${data.slots}?from=${first}&to=${last}`, { headers, cache: 'no-store' });
+      if (!response.ok) throw 0;
       const { slots, unavailable } = await response.json();
       from = first;
       to = last;
@@ -122,7 +123,7 @@ for (const form of document.querySelectorAll('[data-booking-picker]')) {
         firstInvalid?.focus();
         return;
       }
-      if (!response.ok) throw new Error();
+      if (!response.ok) throw 0;
       const url = result.checkout_url || result.manage_url;
       if (url) return location.assign(url);
       status.textContent = data.checkEmail;

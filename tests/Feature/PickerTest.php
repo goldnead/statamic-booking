@@ -105,6 +105,7 @@ class PickerTest extends TestCase
             $this->assertStringContainsString('immutable', $cache);
         }
         $this->assertLessThan(6000, filesize(__DIR__.'/../../resources/dist-front/picker.js'));
+        $this->assertSame(2, substr_count(file_get_contents(__DIR__.'/../../resources/dist-front/picker.js'), 'response.ok'));
     }
 
     public function test_plain_form_books_and_redirects_to_manage(): void

@@ -62,7 +62,7 @@ class FeedHardeningTest extends TestCase
         $this->assertSame([], $this->slots('2026-03-23'));
         $type = new EventType(['active' => true, 'duration_minutes' => 30, 'max_days_ahead' => 60]);
         $this->assertFalse(app(SlotFinder::class)->isFree($type, CarbonImmutable::parse('2026-03-23T09:00:00Z')));
-        Log::shouldHaveReceived('error')->twice()->with('Booking calendar feed is unhealthy.', \Mockery::on(
+        Log::shouldHaveReceived('error')->once()->with('Booking calendar feed is unhealthy.', \Mockery::on(
             fn (array $context) => $context['feed_id'] === $feed->id && $context['reason'] === 'never_fetched',
         ));
     }

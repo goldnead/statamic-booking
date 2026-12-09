@@ -39,6 +39,9 @@ final class MailText
             '>' => '&gt;',
         ]);
 
+        // The renderer turns bare addresses into links; a zero-width space breaks them up.
+        $escaped = (string) preg_replace(['~://~', '~\bwww\.~i'], [":\u{200B}//", "www\u{200B}."], $escaped);
+
         // A line that starts like a list, a rule or a heading underline.
         return (string) preg_replace(
             ['/^([ \t]*)([-+=])/m', '/^([ \t]*)(\d+)([.)])/m'],

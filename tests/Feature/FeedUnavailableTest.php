@@ -6,6 +6,7 @@ use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Models\Feed;
 use Goldnead\StatamicBooking\Models\Schedule;
+use Goldnead\StatamicBooking\Native\Feeds\FeedBusySource;
 use Goldnead\StatamicBooking\Native\Feeds\HostResolver;
 use Goldnead\StatamicBooking\Native\Mail\FeedBlockedMail;
 use Goldnead\StatamicBooking\Tests\TestCase;
@@ -198,6 +199,27 @@ class FeedUnavailableTest extends TestCase
         config(['statamic-booking.native.host_email' => 'host@example.com']);
         $this->artisan('statamic:booking:feeds')->assertFailed();
         Mail::assertQueuedCount(1);
+    }
+
+    public function test_an_unhealthy_feed_is_logged_once_per_hour_however_often_slots_are_asked_for(): void
+    {
+        $first = $this->feed();
+        $second = $this->feed(['label' => 'Other calendar']);
+        Log::spy();
+
+        $from = CarbonImmutable::parse('2026-12-07T00:00:00Z');
+        $source = new FeedBusySource;
+        $source->busy($from, $from->addDays(7));
+        $source->busy($from, $from->addDays(7));
+        $source->busy($from, $from->addDays(7));
+
+        Log::shouldHaveReceived('error')->withArgs(fn ($message, $context) => $context['feed_id'] === $first->id)->once();
+        Log::shouldHaveReceived('error')->withArgs(fn ($message, $context) => $context['feed_id'] === $second->id)->once();
+
+        $this->travel(61)->minutes();
+        $source->busy($from, $from->addDays(7));
+
+        Log::shouldHaveReceived('error')->withArgs(fn ($message, $context) => $context['feed_id'] === $first->id)->twice();
     }
 
     private function render(string $locale): string
