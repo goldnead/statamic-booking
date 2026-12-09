@@ -151,7 +151,7 @@ function submit() {
             </span>
         </Description>
 
-        <Alert v-if="waiting > 0" class="mb-6" variant="info" :live="false">
+        <Alert v-if="waiting > 0" class="mb-6" variant="tip" :live="false">
             {{ __('statamic-booking::cp.calendar_waiting', { count: waiting }) }}
             <Button class="ms-2" size="sm" :text="__('statamic-booking::cp.calendar_waiting_write')" @click="resync" />
         </Alert>
