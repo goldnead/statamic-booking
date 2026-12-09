@@ -2,11 +2,14 @@
 
 namespace Goldnead\StatamicBooking\Native\Conference;
 
+use DateTimeInterface;
 use Illuminate\Bus\Queueable;
+use Illuminate\Contracts\Queue\ShouldBeUniqueUntilProcessing;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Foundation\Bus\Dispatchable;
 use Illuminate\Queue\InteractsWithQueue;
 use Illuminate\Queue\Jobs\SyncJob;
+use Illuminate\Queue\MaxAttemptsExceededException;
 use Illuminate\Queue\Middleware\WithoutOverlapping;
 use Illuminate\Queue\SerializesModels;
 use Illuminate\Support\Facades\Log;
@@ -20,13 +23,33 @@ use Throwable;
  * (`meta.conference.error`, the CP shows it) instead of being retried for ever. On the `sync` queue there is no
  * retry: the booking stays `pending` and `statamic:booking:conferences` (every ten minutes) tries again.
  */
-class SyncZoomMeeting implements ShouldQueue
+class SyncZoomMeeting implements ShouldBeUniqueUntilProcessing, ShouldQueue
 {
     use Dispatchable, InteractsWithQueue, Queueable, SerializesModels;
 
-    public int $tries = 6;
+    /** Seconds the "one waiting job per booking" lock holds at most, should a worker die before it picks the job up. */
+    public int $uniqueFor = 3600;
 
     public function __construct(public readonly string $externalId) {}
+
+    /**
+     * One waiting job per booking: the catch-up (every ten minutes) and the calendar hooks may ask again and again while a
+     * job waits for its retry; the job states the wanted end result, so one is enough. The lock is let go when the job
+     * starts, so a change that comes while it runs is not lost.
+     */
+    public function uniqueId(): string
+    {
+        return $this->externalId;
+    }
+
+    /**
+     * A time, not a number of tries: the lock of the booking (WithoutOverlapping) also releases the job, and every
+     * release uses up a try without any call to Zoom having been made.
+     */
+    public function retryUntil(): DateTimeInterface
+    {
+        return now()->addHours(6);
+    }
 
     /** @return list<int> */
     public function backoff(): array
@@ -49,7 +72,8 @@ class SyncZoomMeeting implements ShouldQueue
                 throw $e;
             }
 
-            $this->record($e->getMessage(), final: ! $e->retryable, code: $e->reason);
+            // A refusal of the setup (wrong credentials, missing scope) is one code, tried again by the catch-up after a pause.
+            $this->record($e->getMessage(), final: ! $e->retryable, code: $e->reason ?? ($e->configuration ? 'zoom_rejected' : null));
         } catch (Throwable $e) {
             if (! $this->onSyncQueue()) {
                 throw $e;
@@ -62,7 +86,15 @@ class SyncZoomMeeting implements ShouldQueue
 
     public function failed(Throwable $e): void
     {
-        $this->record($e instanceof ZoomException ? $e->getMessage() : 'Zoom meeting could not be made.', final: true);
+        if ($e instanceof MaxAttemptsExceededException) {
+            // The time ran out without Zoom ever having said no (the lock of the booking kept the job waiting): nothing
+            // is settled, the booking stays pending and the catch-up goes on.
+            $this->record('The Zoom meeting was not made in time.', final: false);
+
+            return;
+        }
+
+        $this->record($e instanceof ZoomException ? $e->getMessage() : 'Zoom meeting could not be made.', final: true, code: $e instanceof ZoomException ? ($e->reason ?? ($e->configuration ? 'zoom_rejected' : null)) : null);
     }
 
     private function onSyncQueue(): bool
@@ -78,7 +110,7 @@ class SyncZoomMeeting implements ShouldQueue
         ]);
 
         try {
-            Conference::fail($this->externalId, $code ?? $message, $final);
+            Conference::fail($this->externalId, $code ?? $message, $final, $code !== null ? $message : null);
         } catch (Throwable $e) {
             // The log line above is the record then: this must not turn into an error in the guest's request.
             report($e);

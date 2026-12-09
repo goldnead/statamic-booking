@@ -12,10 +12,12 @@ use Illuminate\Support\Facades\Log;
  * late, twice or out of order.
  *
  * Idempotency: the meeting id is written to `meta.conference.id` right after Zoom answers, and a job finding an
- * id only updates (never creates). Zoom has no client supplied request id, so one gap stays: when the answer to
- * the create call is lost (timeout after Zoom made the meeting) a retry creates a second meeting and the first
- * one stays orphaned in the host's Zoom account. Its `agenda` carries the booking id, so it can be found and
- * deleted there by hand; the addon does not search for it (that needs the `meeting:read` scope).
+ * id only updates (never creates). Zoom has no client supplied request id, so a lost create answer (timeout after
+ * Zoom made the meeting) is covered differently: `meta.conference.creating_at` is written before the create call,
+ * and a retry that finds this marker without an id looks the meeting up by its `agenda` (the booking id) in the
+ * host's meeting list ({@see ZoomClient::findMeetingByAgenda()}, scope `meeting:read:list_meetings:admin`) and takes
+ * it over; only when there is none, it creates one. Without that scope the lookup is skipped with a warning and a
+ * duplicate is possible again (its `agenda` still names the booking, so it can be deleted by hand).
  *
  * A rescheduled appointment is a new booking row, whose `meta.conference` was taken over from the old row:
  * the same meeting is moved to the new time and the link stays the same.
@@ -35,6 +37,14 @@ class ZoomMeetingSync
         $zoomId = ($state['provider'] ?? null) === Conference::ZOOM && is_string($state['id'] ?? null) ? $state['id'] : null;
 
         if (Conference::wants($booking) !== Conference::ZOOM) {
+            // Cancelled while a create answer was lost: the meeting that may exist is deleted too.
+            if ($zoomId === null && ($state['provider'] ?? null) === Conference::ZOOM && isset($state['creating_at'])) {
+                $found = $this->lookup($booking, 'statamic-booking:'.$booking->external_id);
+                $zoomId = $found['id'] ?? null;
+                if ($zoomId === null) {
+                    Conference::record($booking, ['creating_at' => null]);
+                }
+            }
             if ($zoomId !== null) {
                 $this->remove($booking, $zoomId);
             }
@@ -49,6 +59,19 @@ class ZoomMeetingSync
 
         $body = self::body($booking);
         $hash = self::hash($body);
+        $adopted = false;
+
+        // An earlier run sent the create call and never saw the answer: the meeting may exist. Looked up by its
+        // agenda before anything is created, so a lost answer does not become a second meeting.
+        if ($zoomId === null && isset($state['creating_at'])) {
+            $found = $this->lookup($booking, (string) $body['agenda']);
+            if ($found !== null) {
+                Conference::record($booking, ['provider' => Conference::ZOOM, 'id' => $found['id'], 'status' => 'ok', 'hash' => null, 'creating_at' => null, 'error' => null], $found['join_url']);
+                $zoomId = $found['id'];
+                $state['hash'] = null;
+                $adopted = true;
+            }
+        }
 
         if ($zoomId !== null) {
             if (($state['hash'] ?? null) === $hash && filled($booking->meeting_url)) {
@@ -58,6 +81,9 @@ class ZoomMeetingSync
             try {
                 $this->client->updateMeeting($zoomId, $body);
                 Conference::record($booking, ['status' => 'ok', 'hash' => $hash, 'error' => null]);
+                if ($adopted) {
+                    $this->calendarsFollow($booking);
+                }
 
                 return;
             } catch (ZoomException $e) {
@@ -69,10 +95,53 @@ class ZoomMeetingSync
             }
         }
 
-        $meeting = $this->client->createMeeting($body);
+        // Written before the call: when the answer never comes back, a retry knows a meeting may exist.
+        Conference::record($booking, ['provider' => Conference::ZOOM, 'creating_at' => now()->utc()->toIso8601String()]);
+
+        try {
+            $meeting = $this->client->createMeeting($body);
+        } catch (ZoomException $e) {
+            if ($e->status !== null && $e->status < 500 && $e->status !== 429) {
+                // Zoom answered "no": nothing was made, the marker would only cause a pointless lookup.
+                Conference::record($booking, ['creating_at' => null]);
+            } else {
+                Log::warning('statamic-booking: the answer to a Zoom create call was lost, a meeting may exist; the retry looks for it by its agenda.', [
+                    'booking_external_id' => $booking->external_id,
+                    'status' => $e->status,
+                ]);
+            }
+
+            throw $e;
+        }
+
         // At once, before anything else can fail: a retry must find this id.
-        Conference::record($booking, ['provider' => Conference::ZOOM, 'id' => $meeting['id'], 'status' => 'ok', 'hash' => $hash, 'error' => null], $meeting['join_url']);
+        Conference::record($booking, ['provider' => Conference::ZOOM, 'id' => $meeting['id'], 'status' => 'ok', 'hash' => $hash, 'creating_at' => null, 'error' => null], $meeting['join_url']);
         $this->calendarsFollow($booking);
+    }
+
+    /**
+     * The meeting an earlier, unanswered create call made, if there is one. A list that Zoom refuses for good
+     * (the app lacks `meeting:read:list_meetings:admin`) is noted and a new meeting is made, as there is no other way
+     * to know; a network or Zoom outage is thrown so the retry looks again.
+     *
+     * @return array{id: string, join_url: string}|null
+     */
+    private function lookup(Booking $booking, string $agenda): ?array
+    {
+        try {
+            return $this->client->findMeetingByAgenda($agenda);
+        } catch (ZoomException $e) {
+            if ($e->retryable) {
+                throw $e;
+            }
+
+            Log::warning('statamic-booking: the Zoom meeting list could not be read, a new meeting is made (add the scope meeting:read:list_meetings:admin).', [
+                'booking_external_id' => $booking->external_id,
+                'status' => $e->status,
+            ]);
+
+            return null;
+        }
     }
 
     /** Whether Zoom already shows this booking the way it should (no job needed). */
@@ -82,7 +151,7 @@ class ZoomMeetingSync
         $hasMeeting = ($state['provider'] ?? null) === Conference::ZOOM && is_string($state['id'] ?? null);
 
         if (Conference::wants($booking) !== Conference::ZOOM) {
-            return ! $hasMeeting;
+            return ! $hasMeeting && ! (($state['provider'] ?? null) === Conference::ZOOM && isset($state['creating_at']));
         }
 
         if (! $hasMeeting && ($state['status'] ?? null) === 'failed') {
@@ -137,12 +206,12 @@ class ZoomMeetingSync
                 'booking_external_id' => $booking->external_id,
                 'status' => $e->status,
             ]);
-            Conference::record($booking, ['status' => 'deleted', 'id' => null, 'hash' => null, 'error' => 'zoom_cleanup_failed'], clearLink: true);
+            Conference::record($booking, ['status' => 'deleted', 'id' => null, 'hash' => null, 'creating_at' => null, 'error' => 'zoom_cleanup_failed'], clearLink: true);
 
             return;
         }
 
-        Conference::record($booking, ['status' => 'deleted', 'id' => null, 'hash' => null, 'error' => null], clearLink: true);
+        Conference::record($booking, ['status' => 'deleted', 'id' => null, 'hash' => null, 'creating_at' => null, 'error' => null], clearLink: true);
     }
 
     private function calendarsFollow(Booking $booking): void

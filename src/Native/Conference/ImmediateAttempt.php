@@ -4,6 +4,7 @@ namespace Goldnead\StatamicBooking\Native\Conference;
 
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Native\Calendars\ExternalCalendars;
+use Goldnead\StatamicBooking\Native\Calendars\TargetCalendar;
 use Goldnead\StatamicBooking\Native\Google\GoogleEventSync;
 use Goldnead\StatamicBooking\Native\Microsoft\MicrosoftEventSync;
 use Illuminate\Support\Facades\Cache;
@@ -45,6 +46,8 @@ final class ImmediateAttempt
                 return;
             }
 
+            $hadLink = filled($booking->meeting_url);
+
             try {
                 Conference::$inline = true;
                 ConferenceBudget::within(ConferenceBudget::SECONDS, fn () => self::provision($provider, $booking));
@@ -52,10 +55,12 @@ final class ImmediateAttempt
                 Conference::$inline = false;
                 $lock->release();
             }
+
+            self::calendarCatchesUp($provider, $booking->external_id, $hadLink);
         } catch (ZoomException $e) {
             Log::info('statamic-booking: the immediate Zoom attempt did not get through.', ['booking_external_id' => $booking->external_id, 'status' => $e->status]);
             try {
-                Conference::fail($booking->external_id, $e->reason ?? $e->getMessage(), final: ! $e->retryable);
+                Conference::fail($booking->external_id, $e->reason ?? ($e->configuration ? 'zoom_rejected' : $e->getMessage()), final: ! $e->retryable, detail: $e->getMessage());
             } catch (Throwable $inner) {
                 report($inner);
             }
@@ -72,6 +77,31 @@ final class ImmediateAttempt
             $booking->refresh();
         } catch (Throwable) {
             // The row is gone (pruned): nothing to read.
+        }
+    }
+
+    /**
+     * A Zoom link that was made only now is not in a calendar event that the booking's own calendar job wrote before
+     * this attempt ran (the job does not wait for it). Such an event is written again, after the lock is let go;
+     * a job that has not run yet writes the link anyway, so nothing is queued then.
+     */
+    private static function calendarCatchesUp(string $provider, string $externalId, bool $hadLink): void
+    {
+        if ($provider !== Conference::ZOOM || $hadLink) {
+            return;
+        }
+
+        $fresh = Booking::query()->where('external_id', $externalId)->first();
+        if ($fresh === null || blank($fresh->meeting_url)) {
+            return;
+        }
+
+        foreach (TargetCalendar::writers() as $writer) {
+            if ($writer->writes() && $writer->hasMapping($externalId)) {
+                ExternalCalendars::booking($fresh);
+
+                return;
+            }
         }
     }
 

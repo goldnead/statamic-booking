@@ -124,6 +124,7 @@ return [
     'conference_failed_subject' => 'Videomeeting fehlt: :title',
     'conference_failed_intro' => 'Das Videomeeting für „:title“ konnte nicht erstellt werden. Der Gast hat noch keinen Link.',
     'conference_error_zoom_not_configured' => 'Zoom ist nicht eingerichtet (Zugangsdaten fehlen).',
+    'conference_error_zoom_rejected' => 'Zoom hat die Anfrage abgelehnt (falsche Zugangsdaten oder fehlende Rechte der Zoom-App). Nach einer Korrektur versucht es die Wiederholung automatisch erneut.',
     'conference_error_no_google_target' => 'Die Terminart will Google Meet, aber kein Google-Kalender ist Ziel für Buchungen.',
     'conference_error_no_microsoft_target' => 'Die Terminart will Teams, aber kein Microsoft-365-Kalender ist Ziel für Buchungen.',
     'conference_error_google_meet_failed' => 'Google konnte den Meet-Link nicht erstellen.',

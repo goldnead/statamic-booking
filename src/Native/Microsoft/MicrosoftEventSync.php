@@ -101,7 +101,21 @@ class MicrosoftEventSync
         $info = $this->client->onlineMeeting($account, $id);
         if ($info['join_url'] === null && ! $info['enabled']) {
             // The event exists without an online meeting (made while the booking was only requested).
-            $this->client->patchEvent($account, $id, self::TEAMS_FIELDS);
+            // Graph lists `isOnlineMeeting` and `onlineMeetingProvider` among the writable properties of an event update and
+            // shows both in its PATCH example (https://learn.microsoft.com/graph/api/event-update, read on 2026-12-09), but
+            // does not promise that an event made without a meeting can still become one. So the answer is read again, and
+            // a refusal or an answer without a meeting ends as `teams_unavailable`, never as a job that fails over and over.
+            try {
+                $this->client->patchEvent($account, $id, self::TEAMS_FIELDS);
+            } catch (MicrosoftException $e) {
+                if ($e->retryable || in_array($e->status, [404, 410], true)) {
+                    throw $e;
+                }
+
+                Conference::record($booking, ['provider' => Conference::TEAMS, 'status' => 'failed', 'error' => 'teams_unavailable']);
+
+                return;
+            }
             $info = $this->client->onlineMeeting($account, $id);
         }
 

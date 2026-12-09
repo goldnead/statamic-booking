@@ -50,6 +50,11 @@ class MicrosoftWriter implements CalendarWriter
         return new SyncMicrosoftEvent($externalId);
     }
 
+    public function hasMapping(string $externalId): bool
+    {
+        return MicrosoftConnection::tablesExist() && MicrosoftEvent::query()->where('booking_external_id', $externalId)->exists();
+    }
+
     public function mappedBookings(): iterable
     {
         if (MicrosoftConnection::tablesExist()) {

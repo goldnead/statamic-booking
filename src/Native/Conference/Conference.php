@@ -12,6 +12,7 @@ use Goldnead\StatamicBooking\Native\Mail\ConferenceFailedMail;
 use Goldnead\StatamicBooking\Native\Mail\MeetingLinkMail;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use RuntimeException;
 use Throwable;
 
 /**
@@ -40,7 +41,10 @@ final class Conference
     public const API = [self::ZOOM, self::MEET, self::TEAMS];
 
     /** Error codes that mend themselves once the host sets the integration up. */
-    public const SETUP_ERRORS = ['zoom_not_configured', 'no_google_target', 'no_microsoft_target'];
+    public const SETUP_ERRORS = ['zoom_not_configured', 'zoom_rejected', 'no_google_target', 'no_microsoft_target'];
+
+    /** Errors that are tried again after a pause instead of at once (the setup cannot be read, only tried). */
+    public const RETRY_AFTER_MINUTES = ['zoom_rejected' => 60];
 
     /** True while the immediate attempt runs: the mail that follows carries the link, so no extra mail is sent. */
     public static bool $inline = false;
@@ -105,6 +109,18 @@ final class Conference
             && (self::state($booking)['status'] ?? null) !== 'failed';
     }
 
+    /**
+     * SEQUENCE for a calendar file about this booking (RFC 5546: a change has the same UID and a higher SEQUENCE).
+     * The confirmation has 0, the mail for the n-th link change has n; a cancellation is higher than everything sent
+     * so far, so the guest's calendar never drops it as old.
+     */
+    public static function sequence(Booking $booking, bool $cancellation = false): int
+    {
+        $links = max(0, (int) (self::state($booking)['links'] ?? 0));
+
+        return $cancellation ? $links + 1 : max(1, $links);
+    }
+
     /** Why the provider cannot work right now (a code), or null. */
     public static function problem(string $provider): ?string
     {
@@ -143,21 +159,48 @@ final class Conference
             $state = array_replace($before, $changes);
             $state['provider'] ??= self::provider($fresh) ?? $before['provider'] ?? null;
             $state['created_at'] ??= now()->utc()->toIso8601String();
+
+            $previousUrl = $fresh->meeting_url;
+            $linkArrived = $link !== null && $link !== $previousUrl;
+            // Counts every change of the link that was told to a calendar: the SEQUENCE of a later calendar file is derived from it.
+            if ($linkArrived) {
+                $state['links'] = (int) ($before['links'] ?? 0) + 1;
+            }
+
+            // The host is told once per booking, however often the catch-up tries again after a mended setup.
+            $failedNow = ($state['status'] ?? null) === 'failed' && ($before['status'] ?? null) !== 'failed' && empty($before['host_told']);
+            if ($failedNow) {
+                $state['host_told'] = true;
+            }
+            if (($state['status'] ?? null) === 'failed') {
+                if (($before['status'] ?? null) !== 'failed') {
+                    $state['failed_at'] = now()->utc()->toIso8601String();
+                }
+            } else {
+                $state['failed_at'] = null;
+            }
+            if (($state['status'] ?? null) === 'ok') {
+                $state['host_told'] = null;
+                $state['detail'] = null;
+            }
+
             $state = array_filter($state, fn ($value) => $value !== null);
             $meta['conference'] = $state;
 
-            $previousUrl = $fresh->meeting_url;
             $values = ['meta' => $meta];
             if ($link !== null) {
                 $values['meeting_url'] = $link;
             } elseif ($clearLink) {
                 $values['meeting_url'] = null;
             }
-            $fresh->update($values);
+            // Not written means not recorded: better an error the caller reports than a silent "ok" that is not on the row.
+            if ($fresh->update($values) !== true) {
+                throw new RuntimeException('The conference state of booking '.$fresh->external_id.' could not be saved.');
+            }
 
             return [
-                'link_arrived' => $link !== null && $link !== $previousUrl,
-                'failed_now' => ($state['status'] ?? null) === 'failed' && ($before['status'] ?? null) !== 'failed',
+                'link_arrived' => $linkArrived,
+                'failed_now' => $failedNow,
             ];
         });
 
@@ -176,7 +219,7 @@ final class Conference
     }
 
     /** A settled failure, from a job: `$final` false keeps the booking pending so the catch-up tries again. */
-    public static function fail(string $externalId, string $error, bool $final): void
+    public static function fail(string $externalId, string $error, bool $final, ?string $detail = null): void
     {
         $booking = Booking::query()->where('external_id', $externalId)->first();
         if ($booking === null || self::provider($booking) === null) {
@@ -190,7 +233,8 @@ final class Conference
             return;
         }
 
-        self::record($booking, ['status' => $final ? 'failed' : 'pending', 'error' => mb_substr($error, 0, 200)]);
+        // `detail` is what the provider said, kept next to the code for the host (only ever Zoom's own short message).
+        self::record($booking, ['status' => $final ? 'failed' : 'pending', 'error' => mb_substr($error, 0, 200), 'detail' => $detail === null ? null : mb_substr($detail, 0, 200)]);
     }
 
     /** Hint for the event type form: what the chosen provider still needs. */

@@ -15,10 +15,15 @@ use Goldnead\StatamicBooking\Native\BookingService;
 use Goldnead\StatamicBooking\Native\Conference\Conference;
 use Goldnead\StatamicBooking\Native\Conference\ConferenceBudget;
 use Goldnead\StatamicBooking\Native\Conference\ConferenceBudgetExceeded;
+use Goldnead\StatamicBooking\Native\Conference\ImmediateAttempt;
+use Goldnead\StatamicBooking\Native\Conference\SyncZoomMeeting;
+use Goldnead\StatamicBooking\Native\Conference\ZoomClient;
+use Goldnead\StatamicBooking\Native\Conference\ZoomException;
 use Goldnead\StatamicBooking\Native\Conference\ZoomMeetingSync;
 use Goldnead\StatamicBooking\Native\Google\GoogleClient;
 use Goldnead\StatamicBooking\Native\Ics;
 use Goldnead\StatamicBooking\Native\IcsFeed;
+use Goldnead\StatamicBooking\Native\Mail\BookingCancelledMail;
 use Goldnead\StatamicBooking\Native\Mail\BookingConfirmationMail;
 use Goldnead\StatamicBooking\Native\Mail\BookingReminderMail;
 use Goldnead\StatamicBooking\Native\Mail\ConferenceFailedMail;
@@ -27,12 +32,15 @@ use Goldnead\StatamicBooking\Native\Microsoft\MicrosoftClient;
 use Goldnead\StatamicBooking\Tests\TestCase;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Request;
+use Illuminate\Queue\MaxAttemptsExceededException;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Facades\Mail;
+use Illuminate\Support\Facades\Queue;
 use PHPUnit\Framework\Attributes\DataProvider;
+use RuntimeException;
 use Statamic\Facades\Role;
 use Statamic\Facades\User;
 
@@ -355,7 +363,9 @@ class ConferenceTest extends TestCase
 
         $this->assertSame(Booking::STATUS_BOOKED, $booking->fresh()->status);
         $this->assertSame('failed', $this->state($booking)['status']);
-        $this->assertStringContainsString('HTTP 400', $this->state($booking)['error']);
+        // A refusal is one fixed code (the catch-up tries it again later); Zoom's own words stay in `detail`.
+        $this->assertSame('zoom_rejected', $this->state($booking)['error']);
+        $this->assertStringContainsString('HTTP 400', $this->state($booking)['detail']);
         Mail::assertQueued(ConferenceFailedMail::class, 1);
         Mail::assertQueued(ConferenceFailedMail::class, fn ($mail) => $mail->hasTo('host@example.com'));
 
@@ -836,6 +846,276 @@ class ConferenceTest extends TestCase
 
         $this->postJson('/cp/booking/event-types', ['conference_provider' => 'zoom'] + $data)->assertOk();
         $this->assertSame('zoom', EventType::query()->where('handle', 'call')->value('conference_provider'));
+    }
+
+    // Review round 1
+
+    public function test_a_lost_create_answer_is_found_again_by_its_agenda_and_never_becomes_a_second_meeting(): void
+    {
+        Log::spy();
+        $this->fakeZoom(fn (string $method) => $method === 'POST' ? throw new ConnectionException('timeout after Zoom made it') : null);
+        $booking = $this->book();
+        $this->assertNull($booking->fresh()->meeting_url);
+        $this->assertArrayHasKey('creating_at', $this->state($booking), 'written before the call');
+        Log::shouldHaveReceived('warning')->withArgs(fn ($message, $context = []) => ($context['booking_external_id'] ?? null) === $booking->external_id)->atLeast()->once();
+
+        $agenda = 'statamic-booking:'.$booking->external_id;
+        $this->fakeZoom(function (string $method, string $path) use ($agenda) {
+            if ($method === 'GET' && str_ends_with($path, '/meetings')) {
+                return Http::response(['meetings' => [
+                    ['id' => 1, 'agenda' => 'statamic-booking:someone-else', 'join_url' => 'https://zoom.example.com/j/1'],
+                    ['id' => 555000111222, 'agenda' => $agenda, 'join_url' => self::ZOOM_JOIN],
+                ]]);
+            }
+
+            return null;
+        });
+        Artisan::call('statamic:booking:conferences');
+
+        $booking->refresh();
+        $this->assertSame(0, $this->zoomCount('POST'), 'the meeting that exists is taken over');
+        $this->assertSame('555000111222', $this->state($booking)['id']);
+        $this->assertArrayNotHasKey('creating_at', $this->state($booking));
+        $this->assertSame(self::ZOOM_JOIN, $booking->meeting_url);
+        $this->assertSame('ok', $this->state($booking)['status']);
+        $this->assertSame(1, $this->zoomCount('PATCH'), 'brought up to date with the booking as it is now');
+        Mail::assertQueued(MeetingLinkMail::class, 1);
+    }
+
+    public function test_a_lost_create_answer_without_a_meeting_in_the_list_makes_a_new_one_and_a_clean_refusal_leaves_no_marker(): void
+    {
+        $this->fakeZoom(fn (string $method) => $method === 'POST' ? throw new ConnectionException('timeout') : null);
+        $booking = $this->book();
+
+        $this->fakeZoom(fn (string $method, string $path) => $method === 'GET' ? Http::response(['meetings' => [], 'next_page_token' => '']) : null);
+        Artisan::call('statamic:booking:conferences');
+
+        $this->assertSame(1, $this->zoomCount('GET'));
+        $this->assertSame(1, $this->zoomCount('POST'));
+        $this->assertSame('123456789012', $this->state($booking)['id']);
+
+        $this->fakeZoom(fn (string $method) => $method === 'POST' ? Http::response(['message' => 'no'], 400) : null);
+        $refused = $this->book(time: '2026-12-08T12:00:00Z');
+        $this->assertArrayNotHasKey('creating_at', $this->state($refused));
+    }
+
+    public function test_the_meeting_list_is_read_page_by_page_and_a_refused_list_falls_back_to_a_new_meeting(): void
+    {
+        $this->fakeZoom(fn (string $method) => $method === 'POST' ? throw new ConnectionException('timeout') : null);
+        $booking = $this->book();
+        $agenda = 'statamic-booking:'.$booking->external_id;
+
+        $pages = 0;
+        $this->fakeZoom(function (string $method) use (&$pages, $agenda) {
+            if ($method !== 'GET') {
+                return null;
+            }
+
+            return ++$pages === 1
+                ? Http::response(['meetings' => [], 'next_page_token' => 'page-2'])
+                : Http::response(['meetings' => [['id' => 77, 'agenda' => $agenda, 'join_url' => self::ZOOM_JOIN]]]);
+        });
+        $found = app(ZoomClient::class)->findMeetingByAgenda($agenda);
+        $this->assertSame(['id' => '77', 'join_url' => self::ZOOM_JOIN], $found);
+        Http::assertSent(fn (Request $request) => str_contains($request->url(), 'next_page_token=page-2'));
+
+        // The app may not read the list (scope missing): a warning and a new meeting, not a job that never ends.
+        $this->fakeZoom(fn (string $method) => $method === 'GET' ? Http::response(['code' => 4711, 'message' => 'Invalid access token, does not contain scopes'], 401) : null);
+        Log::spy();
+        Artisan::call('statamic:booking:conferences');
+        $this->assertSame(1, $this->zoomCount('POST'));
+        Log::shouldHaveReceived('warning')->withArgs(fn ($message) => str_contains((string) $message, 'meeting list could not be read'))->once();
+    }
+
+    public function test_cancelling_after_a_lost_create_answer_deletes_the_meeting_that_may_exist(): void
+    {
+        $this->fakeZoom(fn (string $method) => $method === 'POST' ? throw new ConnectionException('timeout') : null);
+        $booking = $this->book();
+        $agenda = 'statamic-booking:'.$booking->external_id;
+
+        $this->fakeZoom(fn (string $method, string $path) => $method === 'GET' ? Http::response(['meetings' => [['id' => 99, 'agenda' => $agenda, 'join_url' => self::ZOOM_JOIN]]]) : null);
+        app(BookingService::class)->cancelByHost($booking);
+
+        $this->assertSame(0, $this->zoomCount('POST'));
+        $this->assertSame(1, $this->zoomCount('DELETE'));
+        $this->assertArrayNotHasKey('creating_at', $this->state($booking));
+    }
+
+    public function test_the_cancellation_calendar_file_is_newer_than_every_link_mail(): void
+    {
+        $this->fakeZoom(fn (string $method) => $method === 'POST' ? Http::response([], 500) : null);
+        $booking = $this->book();
+        $this->fakeZoom();
+        Artisan::call('statamic:booking:conferences');
+        $this->assertSame(1, $this->state($booking)['links']);
+
+        app(BookingService::class)->cancelByHost($booking);
+
+        Mail::assertQueued(BookingCancelledMail::class, function (BookingCancelledMail $mail) {
+            $ics = (fn () => $this->calendarData)->call($mail);
+
+            return str_contains($ics, 'METHOD:CANCEL') && str_contains($ics, "SEQUENCE:2\r\n");
+        });
+        $this->assertSame(1, Conference::sequence($booking->fresh()));
+        $this->assertSame(2, Conference::sequence($booking->fresh(), cancellation: true));
+    }
+
+    public function test_a_zoom_refusal_is_tried_again_after_a_pause_and_the_host_is_told_only_once(): void
+    {
+        $this->fakeZoom(fn (string $method) => $method === 'POST' ? Http::response(['message' => 'Invalid access token.'], 401) : null);
+        $booking = $this->book();
+        $this->assertSame('zoom_rejected', $this->state($booking)['error']);
+        $this->assertContains('zoom_rejected', Conference::SETUP_ERRORS);
+
+        // Too early: not tried.
+        $this->fakeZoom();
+        Artisan::call('statamic:booking:conferences');
+        $this->assertSame(0, $this->zoomCount('POST'));
+
+        // Mended in Zoom, an hour later the catch-up makes the meeting.
+        $this->travel(61)->minutes();
+        Artisan::call('statamic:booking:conferences');
+
+        $booking->refresh();
+        $this->assertSame('ok', $this->state($booking)['status']);
+        $this->assertSame(self::ZOOM_JOIN, $booking->meeting_url);
+        Mail::assertQueued(ConferenceFailedMail::class, 1);
+        Mail::assertQueued(MeetingLinkMail::class, 1);
+    }
+
+    public function test_a_still_broken_zoom_does_not_mail_the_host_again_with_every_retry(): void
+    {
+        $this->fakeZoom(fn (string $method) => $method === 'POST' ? Http::response(['message' => 'nope'], 403) : null);
+        $booking = $this->book();
+
+        foreach ([1, 2, 3] as $_) {
+            $this->travel(61)->minutes();
+            Artisan::call('statamic:booking:conferences');
+        }
+
+        $this->assertSame('zoom_rejected', $this->state($booking)['error']);
+        $this->assertSame(4, $this->zoomCount('POST'));
+        Mail::assertQueued(ConferenceFailedMail::class, 1);
+    }
+
+    public function test_the_catch_up_does_not_pile_up_jobs_for_one_booking(): void
+    {
+        $this->fakeZoom(fn (string $method) => $method === 'POST' ? Http::response([], 500) : null);
+        $booking = $this->book();
+
+        Queue::fake();
+        foreach ([1, 2, 3] as $_) {
+            Artisan::call('statamic:booking:conferences');
+        }
+
+        Queue::assertPushed(SyncZoomMeeting::class, 1);
+        $this->assertSame($booking->external_id, (new SyncZoomMeeting($booking->external_id))->uniqueId());
+    }
+
+    public function test_a_job_that_only_waited_for_the_lock_is_not_declared_failed(): void
+    {
+        $this->fakeZoom(fn (string $method) => $method === 'POST' ? Http::response([], 500) : null);
+        $booking = $this->book();
+        $job = new SyncZoomMeeting($booking->external_id);
+
+        $this->assertTrue($job->retryUntil() > now());
+        $this->assertFalse(property_exists($job, 'tries'));
+
+        $job->failed(new MaxAttemptsExceededException('has been attempted too many times'));
+        $this->assertSame('pending', $this->state($booking)['status']);
+
+        $job->failed(new ZoomException('Zoom: HTTP 500', retryable: true, status: 500));
+        $this->assertSame('failed', $this->state($booking)['status']);
+    }
+
+    public function test_a_zoom_link_made_after_the_calendar_event_was_written_reaches_the_event(): void
+    {
+        $this->google();
+        $this->fakeGoogle(['id' => 'x']);
+        $this->fakeZoom(fn (string $method) => $method === 'POST' ? Http::response([], 500) : null);
+        $booking = $this->book();
+        Http::assertNotSent(fn (Request $request) => ($request->data()['location'] ?? null) === self::ZOOM_JOIN);
+
+        // The calendar job ran before the immediate attempt got its link.
+        $this->fakeZoom();
+        ImmediateAttempt::run($booking->fresh());
+
+        $this->assertSame(self::ZOOM_JOIN, $booking->fresh()->meeting_url);
+        Http::assertSent(fn (Request $request) => str_contains($request->url(), self::GOOGLE.'/calendars/primary/events')
+            && ($request->data()['location'] ?? null) === self::ZOOM_JOIN);
+    }
+
+    public function test_a_conference_state_that_cannot_be_saved_is_an_error_not_a_silent_success(): void
+    {
+        $booking = $this->book($this->type(null));
+        Booking::updating(fn () => false);
+
+        $this->expectException(RuntimeException::class);
+        Conference::record($booking, ['provider' => 'zoom', 'status' => 'pending']);
+    }
+
+    public function test_a_cancelled_booking_keeps_getting_its_meeting_deleted_long_after_the_appointment(): void
+    {
+        $this->fakeZoom();
+        $booking = $this->book();
+        $this->fakeZoom(fn (string $method) => $method === 'DELETE' ? Http::response([], 503) : null);
+        app(BookingService::class)->cancelByHost($booking);
+
+        $this->travel(40)->days();
+        $this->fakeZoom();
+        Artisan::call('statamic:booking:conferences');
+
+        $this->assertSame(1, $this->zoomCount('DELETE'));
+        $this->assertArrayNotHasKey('id', $this->state($booking));
+    }
+
+    public function test_pruning_names_the_zoom_meetings_it_leaves_behind_and_never_the_link(): void
+    {
+        $this->fakeZoom();
+        $booking = $this->book();
+        $this->fakeZoom(fn (string $method) => $method === 'DELETE' ? Http::response([], 503) : null);
+        app(BookingService::class)->cancelByHost($booking);
+        config(['statamic-booking.keep_days' => 1]);
+        $this->travel(10)->days();
+        Log::spy();
+
+        Artisan::call('statamic:booking:prune');
+
+        Log::shouldHaveReceived('warning')->withArgs(fn ($message, $context = []) => ($context['zoom_meeting_id'] ?? null) === '123456789012'
+            && ($context['booking_external_id'] ?? null) === $booking->external_id
+            && ! str_contains((string) json_encode($context), 'zoom.example.com'))->once();
+        $this->assertNull(Booking::query()->where('external_id', $booking->external_id)->first());
+    }
+
+    public function test_the_budget_hands_out_the_last_fraction_of_a_second_instead_of_a_whole_one(): void
+    {
+        $left = ConferenceBudget::within(1, function () {
+            usleep(600_000);
+
+            return ConferenceBudget::timeout(10);
+        });
+
+        $this->assertIsFloat($left);
+        $this->assertGreaterThan(0.0, $left);
+        $this->assertLessThan(0.5, $left);
+    }
+
+    public function test_a_teams_meeting_graph_refuses_to_add_ends_as_teams_unavailable(): void
+    {
+        $this->microsoft();
+        $this->fakeGraph([
+            ['/me/calendars/', ['id' => 'event-1']],
+            ['/me/events/', fn (Request $request) => $request->method() === 'PATCH' && isset($request->data()['isOnlineMeeting'])
+                ? Http::response(['error' => ['code' => 'ErrorInvalidRequest']], 400)
+                : Http::response(['isOnlineMeeting' => false])],
+        ]);
+        $booking = $this->book($this->type('teams', ['requires_confirmation' => true]));
+
+        app(BookingService::class)->confirm($booking);
+
+        $this->assertSame('teams_unavailable', $this->state($booking)['error']);
+        $this->assertSame('failed', $this->state($booking)['status']);
+        $this->assertSame(Booking::STATUS_BOOKED, $booking->fresh()->status);
     }
 
     public function test_pruning_a_booking_takes_its_meeting_state_with_it(): void

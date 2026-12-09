@@ -403,7 +403,7 @@ class MicrosoftClient
         return trim((string) config('statamic-booking.native.microsoft.'.$key));
     }
 
-    private function timeout(): int
+    private function timeout(): int|float
     {
         return ConferenceBudget::timeout(max(1, (int) config('statamic-booking.native.microsoft.timeout_seconds', 10)));
     }

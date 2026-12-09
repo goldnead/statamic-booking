@@ -419,7 +419,7 @@ class GoogleClient
         return Http::acceptJson()->asJson()->timeout($this->timeout());
     }
 
-    private function timeout(): int
+    private function timeout(): int|float
     {
         return ConferenceBudget::timeout(max(1, (int) config('statamic-booking.native.google.timeout_seconds', 10)));
     }
