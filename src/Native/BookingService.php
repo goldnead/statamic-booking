@@ -26,6 +26,7 @@ use Goldnead\StatamicBooking\Native\Mail\BookingCancelledMail;
 use Goldnead\StatamicBooking\Native\Mail\BookingConfirmationMail;
 use Goldnead\StatamicBooking\Native\Mail\BookingMail;
 use Goldnead\StatamicBooking\Native\Mail\HostNotificationMail;
+use Goldnead\StatamicBooking\Support\Language;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Support\Facades\Crypt;
 use Illuminate\Support\Facades\DB;
@@ -447,7 +448,7 @@ class BookingService
                 'email' => $booking->email,
                 'timezone' => $booking->timezone,
                 'meta' => $meta,
-            ] + $snapshot, $now);
+            ] + $snapshot, $now, language: Language::forBooking($booking));
 
             $oldMeta = $booking->meta ?? [];
             if ($keepsMeeting) {
@@ -599,7 +600,7 @@ class BookingService
             'event_type_id' => $type->id,
             'scheduled_at' => $start->utc(),
             'duration_minutes' => $type->duration_minutes,
-            'type_snapshot' => TypeSnapshot::capture($type, $language ?? app()->getLocale()),
+            'type_snapshot' => TypeSnapshot::capture($type, Language::forNew($type, $language)),
             // A video provider makes its own link after the commit (Native/Conference); only a fixed link is known now.
             'meeting_url' => $type->location_type === 'link' && ! in_array($type->conference_provider, Conference::API, true) ? $type->location_value : null,
             'status' => $type->requires_confirmation ? Booking::STATUS_REQUESTED : Booking::STATUS_BOOKED,

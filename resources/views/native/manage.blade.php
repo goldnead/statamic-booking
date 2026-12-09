@@ -1,5 +1,5 @@
 @php
-    $language = $booking->snapshotLanguage() ?? app()->getLocale();
+    $language = \Goldnead\StatamicBooking\Support\Language::forBooking($booking);
     $t = fn (string $key, array $replace = []) => __('statamic-booking::native.'.$key, $replace, $language);
 @endphp
 <!doctype html>

@@ -16,7 +16,10 @@ class ConferenceFailedMail extends BookingMail
 
         $error = (string) ($booking->meta['conference']['error'] ?? '');
         $key = 'statamic-booking::native.conference_error_'.$error;
-        $this->reason = $error !== '' && __($key) !== $key ? __($key) : __('statamic-booking::native.conference_error_generic');
+        // Made here, not in build(): the host reads the mail in the language of the booking, like the guest.
+        $this->reason = $error !== '' && __($key, [], $this->language) !== $key
+            ? __($key, [], $this->language)
+            : __('statamic-booking::native.conference_error_generic', [], $this->language);
     }
 
     public function build(): self

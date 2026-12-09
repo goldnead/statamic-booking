@@ -8,6 +8,7 @@ use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Native\Conference\Conference;
 use Goldnead\StatamicBooking\Native\Ics;
 use Goldnead\StatamicBooking\Native\TypeSnapshot;
+use Goldnead\StatamicBooking\Support\Language;
 use Illuminate\Mail\Mailable;
 use Symfony\Component\Mime\Email;
 use Symfony\Component\Mime\Header\Headers;
@@ -17,7 +18,14 @@ abstract class BookingMail extends Mailable
 {
     public readonly string $title;
 
+    /** Machine-readable local time (also the `start_local` placeholder of mail templates): `2026-12-10 14:30 CET`. */
     public readonly ?string $appointment;
+
+    /** The same moment written for a reader in the language of the booking. */
+    public readonly ?string $appointmentText;
+
+    /** The language of the booking. The mail is rendered in it (`BookingMailer` sets the locale), and texts made in the constructor use it explicitly. */
+    public readonly string $language;
 
     public readonly string $bookingStatus;
 
@@ -37,6 +45,9 @@ abstract class BookingMail extends Mailable
         $type = $booking->snapshot($type) ?? $type;
         $this->title = $type->title;
         $this->appointment = $booking->scheduled_at?->copy()->setTimezone($booking->timezone ?? 'UTC')->format('Y-m-d H:i T');
+        $this->language = Language::forBooking($booking);
+        $this->appointmentText = $booking->scheduled_at?->copy()->setTimezone($booking->timezone ?? 'UTC')
+            ->locale($this->language)->isoFormat(__('statamic-booking::native.mail_date', [], $this->language));
         $this->bookingStatus = $booking->status;
         $this->guestName = $booking->name;
         $this->guestEmail = $booking->email;
@@ -62,7 +73,7 @@ abstract class BookingMail extends Mailable
             if ($this->answers !== [] && in_array($kind, ['confirmed', 'requested', 'host'], true)) {
                 $extra .= '<dl>';
                 foreach ($this->answers as $answer) {
-                    $extra .= '<dt>'.e($answer['label']).'</dt><dd>'.nl2br(e(TypeSnapshot::answerText($answer['value']))).'</dd>';
+                    $extra .= '<dt>'.e($answer['label']).'</dt><dd>'.nl2br(e(TypeSnapshot::answerText($answer['value'], $this->language))).'</dd>';
                 }
                 $extra .= '</dl>';
             }

@@ -2,6 +2,7 @@
 
 namespace Goldnead\StatamicBooking\Http\Controllers\Native;
 
+use Goldnead\StatamicBooking\Support\Language;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Support\Js;
@@ -35,7 +36,7 @@ class PickerAssetController
         ];
         if ($file === 'embed.js') {
             $labels = [];
-            foreach (['de', 'en'] as $language) {
+            foreach (Language::available() as $language) {
                 $labels[$language] = [
                     'title' => __('statamic-booking::native.embed_title', [], $language),
                     'close' => __('statamic-booking::native.embed_close', [], $language),
@@ -80,7 +81,10 @@ class PickerAssetController
     public static function url(string $file): string
     {
         $version = $file === 'embed.js'
-            ? max(filemtime(self::path($file)), filemtime(__DIR__.'/../../../../lang/de/native.php'), filemtime(__DIR__.'/../../../../lang/en/native.php'))
+            ? max(filemtime(self::path($file)), ...array_map(
+                fn (string $language) => (int) @filemtime(__DIR__.'/../../../../lang/'.$language.'/native.php'),
+                Language::available(),
+            ))
             : filemtime(self::path($file));
 
         return route('statamic-booking.native.assets', ['file' => $file, 'v' => $version]);

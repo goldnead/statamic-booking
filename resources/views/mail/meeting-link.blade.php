@@ -1,7 +1,7 @@
 <x-mail::message>
 {{ __('statamic-booking::native.meeting_link_intro', ['title' => $title]) }}
 
-{{ $appointment }} ({{ $timezone }})
+{{ $appointmentText }} ({{ $timezone }})
 
 @if ($meetingUrl)
 <x-mail::button :url="$meetingUrl">

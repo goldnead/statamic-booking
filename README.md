@@ -200,7 +200,7 @@ Each one switches on only when the named addon is installed:
 | Parameter | Meaning |
 | --- | --- |
 | `type` | Handle of an active event type, required |
-| `locale` | Language for dates and labels, defaults to the language of the Statamic site |
+| `locale` | Language for dates and labels, defaults to the language of the event type, then of the Statamic site |
 | `class` | Additional CSS class on the calendar |
 | `month` | Optional start month as `YYYY-MM`, defaults to the current month |
 | `first_weekday` | `1` for Monday (default), `7` for Sunday |
@@ -644,6 +644,31 @@ Google calendar has to be the **target calendar** for bookings (Bookings, Google
 requested on the Outlook event (`isOnlineMeeting`, `teamsForBusiness`) and needs the **Microsoft 365** calendar as the
 target; Teams meetings need a work or school account. Without the matching target the form warns you and bookings run
 without a link. A rescheduled booking is a new calendar event, so Meet and Teams links change with it.
+
+## Languages
+
+German and English ship with the addon (`lang/de`, `lang/en`, namespace `statamic-booking::`). Every text a guest,
+a host or the Control Panel sees comes from these files: pages, the picker and calendar scripts (they read their
+texts from `data-` attributes), all mails, calendar entries, the Control Panel and the event type form. The files
+carry the same keys and placeholders in both languages; a test fails when one lacks a key.
+
+**Which language a booking uses.** Choose **Language** on the event type (empty means the application locale, then German).
+The booking page, the embed and the single-use link of that event type use it, and so do the mails. The
+`{{ booking:picker }}` and `{{ booking:calendar }}` tags accept `locale="en"` to override it, the embed accepts
+`?lang=en` (or `data-lang="en"` on the embed element) and only languages the addon ships are accepted.
+
+**A booking keeps its language.** It is stored with the booking (`type_snapshot.language`). Confirmation, reminder,
+cancellation, reschedule, the video-link follow-up, the manage page, the calendar file and the Google, Outlook and
+CalDAV entries all use it, whoever triggers them (a host in the Control Panel, a queue worker, the scheduler) and even
+after the event type changes language. Mails to the host about a booking use the booking's language too.
+Dates and times follow it (`dddd, MMMM D, YYYY, h:mm A` in English, 24 hours in German); prices use `Number::currency`.
+
+The Control Panel follows the language of the Control Panel user. Text you write yourself (event type titles,
+descriptions, question labels) is shown as written. Developer messages (logs, exceptions, calendar sync errors from
+a provider) stay in English.
+
+To add a language, copy `lang/en` to `lang/vendor/statamic-booking/<code>` in your application and translate it. It
+then shows up in the event type form, and the embed script gets its labels.
 
 ## Configuration
 

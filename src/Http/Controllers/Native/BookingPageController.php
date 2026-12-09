@@ -6,6 +6,7 @@ use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Models\SingleLink;
 use Goldnead\StatamicBooking\Native\Picker;
+use Goldnead\StatamicBooking\Support\Language;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -227,6 +228,12 @@ class BookingPageController
         $parent = $request->query('parent');
         if ($embedded && is_string($parent) && self::validOrigin($parent)) {
             $params['parent'] = $parent;
+        }
+
+        // `?lang=` picks one of the shipped languages for this page; month links and the form action keep it.
+        $lang = Language::normalize($request->query('lang'));
+        if ($embedded && $lang !== null) {
+            $params['lang'] = $lang;
         }
 
         $view = $this->picker->data($event, app()->getLocale(), month: $request->query('booking_month', ''), duration: $request->input('duration', $request->query('booking_duration')));

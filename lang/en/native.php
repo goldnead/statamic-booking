@@ -117,6 +117,8 @@ return [
     'calendar_one_time' => ':count available time',
     'calendar_many_times' => ':count available times',
     'calendar_choose_day' => 'Choose a day with available times.',
+    'mail_date' => 'dddd, MMMM D, YYYY, h:mm A',
+    'picker_trap' => 'Website',
     'meeting_link_subject' => 'Your meeting link: :title',
     'meeting_link_intro' => 'The link for your appointment ":title" is ready. Your calendar entry has been updated with it.',
     'manage_join' => 'Join the video meeting',

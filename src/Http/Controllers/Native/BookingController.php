@@ -19,6 +19,7 @@ use Goldnead\StatamicBooking\Native\NoCoachingCreditException;
 use Goldnead\StatamicBooking\Native\SingleLinkUnavailableException;
 use Goldnead\StatamicBooking\Native\SlotTakenException;
 use Goldnead\StatamicBooking\Native\TooManyOpenBookingsException;
+use Goldnead\StatamicBooking\Support\Language;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -177,7 +178,7 @@ class BookingController
                 ? response()->json(['status' => $result['booking']->status, 'manage_url' => null, 'check_email' => true])->header('Cache-Control', 'no-store')
                 : ($once === null
                     ? $back()->with('statamic-booking.check_email', $event->handle)
-                    : redirect()->route('statamic-booking.native.booked'));
+                    : redirect()->route('statamic-booking.native.booked', ['lang' => Language::forBooking($result['booking'])]));
         }
 
         $booking = $result['booking'];

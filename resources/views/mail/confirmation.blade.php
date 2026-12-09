@@ -1,7 +1,7 @@
 <x-mail::message>
 {{ __('statamic-booking::native.'.($bookingStatus === 'requested' ? 'requested' : 'confirmed'), ['title' => $title]) }}
 
-{{ $appointment }} ({{ $timezone }})
+{{ $appointmentText }} ({{ $timezone }})
 
 @if ($location)
 {!! \Goldnead\StatamicBooking\Support\MailText::markdown($location) !!}

@@ -1,7 +1,7 @@
 <x-mail::message>
 {{ $title }}
 
-{{ $appointment }} ({{ $timezone }})
+{{ $appointmentText }} ({{ $timezone }})
 
 @if ($location)
 {!! \Goldnead\StatamicBooking\Support\MailText::markdown($location) !!}
