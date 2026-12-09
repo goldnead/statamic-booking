@@ -41,6 +41,9 @@ use Statamic\Facades\User;
 #[PreserveGlobalState(false)]
 class CoachingBookingTest extends TestCase
 {
+    // Legt die Coaching-Tabellen von Hand an und wirft eine wieder weg.
+    protected bool $changesSchema = true;
+
     private const START = '2026-12-08T10:00:00Z';
 
     private EventType $type;
@@ -664,6 +667,9 @@ class CoachingBookingTest extends TestCase
     public function test_student_queries_run_outside_the_schedule_lock(): void
     {
         $this->purchase($this->student());
+        // RefreshDatabase haelt eine aeussere Transaktion offen; gezaehlt wird
+        // ab dort.
+        $base = DB::transactionLevel();
         $queries = [];
         DB::listen(function ($query) use (&$queries): void {
             if (str_contains($query->sql, 'select') && str_contains($query->sql, 'coaching_students')) {
@@ -673,8 +679,8 @@ class CoachingBookingTest extends TestCase
 
         $this->book()->assertOk();
         $this->assertStringContainsString('lower(trim(email))', $queries[0][0]);
-        $this->assertSame(0, $queries[0][1]);
-        $this->assertSame(1, $queries[1][1]);
+        $this->assertSame($base, $queries[0][1]);
+        $this->assertSame($base + 1, $queries[1][1]);
     }
 
     #[RunInSeparateProcess]

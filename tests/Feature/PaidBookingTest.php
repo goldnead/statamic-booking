@@ -33,6 +33,9 @@ use PHPUnit\Framework\Attributes\RunTestsInSeparateProcesses;
 #[PreserveGlobalState(false)]
 class PaidBookingTest extends TestCase
 {
+    // Legt die Tabelle `payments` von Hand an.
+    protected bool $changesSchema = true;
+
     private const PREFIX = '/!/statamic-booking/native/';
 
     private const START = '2026-12-08T10:00:00Z';

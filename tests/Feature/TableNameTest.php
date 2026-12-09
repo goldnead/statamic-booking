@@ -18,6 +18,9 @@ use PHPUnit\Framework\Attributes\Test;
  */
 class TableNameTest extends TestCase
 {
+    // Migriert mit einem anderen Tabellennamen als der Rest der Suite.
+    protected bool $changesSchema = true;
+
     protected function defineEnvironment($app): void
     {
         parent::defineEnvironment($app);

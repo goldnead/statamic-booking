@@ -68,6 +68,9 @@ class EventsAfterCommitTest extends TestCase
     #[Test]
     public function the_event_arrives_once_and_after_the_commit(): void
     {
+        // RefreshDatabase haelt eine aeussere Transaktion offen; "nach dem
+        // Commit" heisst: wieder auf deren Stand, nicht auf 0.
+        $base = DB::transactionLevel();
         $heard = [];
         Event::listen(BookingMade::class, function (BookingMade $event) use (&$heard) {
             $heard[] = [
@@ -79,7 +82,7 @@ class EventsAfterCommitTest extends TestCase
         $this->deliver($this->created())->assertOk();
 
         $this->assertCount(1, $heard);
-        $this->assertSame(0, $heard[0]['level']);
+        $this->assertSame($base, $heard[0]['level']);
         $this->assertSame(1, $heard[0]['rows']);
     }
 

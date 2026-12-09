@@ -19,6 +19,9 @@ use Statamic\Facades\User;
  */
 class SetupGuardTest extends TestCase
 {
+    // Wirft die Tabelle `bookings` weg.
+    protected bool $changesSchema = true;
+
     private function admin()
     {
         return tap(User::make()->email('setup@example.test')->makeSuper())->save();

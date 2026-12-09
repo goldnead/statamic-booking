@@ -56,6 +56,49 @@ jobs:
       - name: Run tests
         run: vendor/bin/phpunit
 
+  mysql:
+    runs-on: ubuntu-latest
+    name: MySQL (Sperren, Transaktionen, UTC-Zeiten)
+
+    # SQLite prueft `lockForUpdate` (Schedule::lockCurrent()), Transaktionen und
+    # die UTC-Ablage der Zeiten nicht wirklich. phpunit.mysql.xml fuehrt
+    # dieselbe Suite gegen einen echten Server aus.
+    services:
+      mysql:
+        image: mysql:8.0
+        env:
+          MYSQL_ROOT_PASSWORD: root
+          MYSQL_DATABASE: booking_test
+        ports: ['3306:3306']
+        options: >-
+          --health-cmd="mysqladmin ping -h 127.0.0.1 -uroot -proot"
+          --health-interval=10s
+          --health-timeout=5s
+          --health-retries=10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: '8.3'
+          extensions: dom, curl, libxml, mbstring, zip, pcntl, pdo, pdo_mysql, mysqli, intl, fileinfo
+          coverage: none
+
+      - name: Install dependencies
+        run: composer update --prefer-stable --prefer-dist --no-progress --no-interaction
+
+      - name: Run tests against MySQL
+        env:
+          DB_DRIVER: mysql
+          DB_HOST: 127.0.0.1
+          DB_PORT: '3306'
+          DB_DATABASE: booking_test
+          DB_USERNAME: root
+          DB_PASSWORD: root
+        run: vendor/bin/phpunit -c phpunit.mysql.xml
+
   lint:
     runs-on: ubuntu-latest
     name: Code style
