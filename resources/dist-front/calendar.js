@@ -43,13 +43,16 @@ for (const calendar of document.querySelectorAll('[data-booking-calendar]')) {
 	}
 	const inRange = target => target >= data.today.slice(0, 7) && target <= data.limit;
 	function navigation() {
-		for (const control of find('nav').children) {
+		const arrows = [...find('nav').children];
+		for (const control of arrows) {
 			const target = iso(monthDate(month, +control.dataset.step)).slice(0, 7);
 			control.dataset.target = target;
 			if (inRange(target)) control.href = link(target);
 			else control.removeAttribute('href');
 			control.ariaDisabled = String(!control.href);
-		}
+			control.ariaHidden = control.href ? null : 'true';		}
+		const focused = document.activeElement;
+		if (arrows.includes(focused) && !focused.href) arrows.find(control => control.href)?.focus();
 	}
 	const days = () => [...grid.querySelectorAll('[data-day]')];
 	function rove(day, focus = false) {
@@ -105,8 +108,7 @@ for (const calendar of document.querySelectorAll('[data-booking-calendar]')) {
 					day.href = link(month, key);
 					day.append(element('small', count));
 				} else {
-					day.role = 'link';
-					day.ariaDisabled = 'true';
+					day.role = 'button';					day.ariaDisabled = 'true';
 				}
 				if (key === data.today) day.ariaCurrent = 'date';
 				const label = count === 1 ? data.oneTime : count ? data.manyTimes : data.noTimes;

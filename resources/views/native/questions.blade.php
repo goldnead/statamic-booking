@@ -45,6 +45,6 @@
             @endif
         </div>
     @endif
-    <p id="{{ $questionId }}-error" data-field-error="{{ $field }}"
+    <p id="{{ $questionId }}-error" data-field-error="{{ $field }}" role="alert"
         @if (!$formErrors->has($field)) hidden @endif>{{ $formErrors->first($field) }}</p>
 @endforeach

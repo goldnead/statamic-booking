@@ -40,7 +40,7 @@ return [
         'today' => 'Heute',
         'previous' => 'Zurück',
         'next' => 'Weiter',
-        'show_cancelled' => 'Abgesagte zeigen',
+        'show_cancelled' => 'Abgesagte, abgelehnte und abgelaufene zeigen',
         'host_timezone' => 'Gastgeber-Zeitzone: :zone',
         'guest_timezone' => 'Gast-Zeitzone: :zone',
         'week_range' => ':start bis :end',

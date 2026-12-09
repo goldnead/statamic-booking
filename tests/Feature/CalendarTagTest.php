@@ -64,7 +64,7 @@ class CalendarTagTest extends TestCase
             'booking-calendar custom', '<caption', 'Dezember 2026</caption>',
             '<th scope="col" abbr="Montag">', 'aria-current="date"', 'aria-selected="true"',
             'aria-label="Montag, 7. Dezember 2026, 2 freie Zeiten"',
-            '<span role="link" data-day="2026-12-08"', 'aria-disabled="true"', 'aria-live="polite"',
+            '<span role="button" data-day="2026-12-08"', 'aria-disabled="true"', 'aria-live="polite"',
             'booking_month=2026-12&amp;booking_day=2026-12-07#booking-calendar-intro-1',
             'name="_token" value="test-calendar-token"', 'name="website" tabindex="-1"', 'name="answers[topic]"',
             'name="start" value="2026-12-07T09:00:00Z"', 'name="timezone" value="Europe/Berlin"',
@@ -73,6 +73,26 @@ class CalendarTagTest extends TestCase
         }
         $this->assertStringNotContainsString('booking_day=2026-12-08', $html);
         $this->assertStringNotContainsString('booking_month=2026-11', $html);
+    }
+
+    public function test_nothing_that_cannot_be_activated_claims_to_be_a_link(): void
+    {
+        $html = $this->render();
+
+        // Not a single role="link" (days without times are disabled buttons, the pattern of date pickers) and no tab stop on a dead arrow.
+        $this->assertStringNotContainsString('role="link"', $html);
+        $this->assertStringContainsString('<span role="button" data-day="2026-12-08" aria-label="Dienstag, 8. Dezember 2026, ', $html);
+        $this->assertStringNotContainsString('tabindex="0"', $html);
+        // Previous month lies before today's month: no href, no label announced, out of the accessibility tree.
+        $this->assertMatchesRegularExpression('/<a data-step="-1" aria-label="[^"]+"\s+aria-disabled="true" aria-hidden="true"\s*>/', $html);
+        // The next month is linked and needs neither role nor tabindex.
+        $this->assertMatchesRegularExpression('/<a data-step="1" aria-label="[^"]+"\s+href="[^"]+booking_month=2027-01/', $html);
+        // A day with times stays a real link.
+        $this->assertStringContainsString('<a data-day="2026-12-07" href=', $html);
+        // The script draws days without times the same way (a source check: the file is hand-written, not built).
+        $script = (string) file_get_contents(__DIR__.'/../../resources/dist-front/calendar.js');
+        $this->assertStringNotContainsString("'link'", $script);
+        $this->assertStringContainsString("day.role = 'button'", $script);
     }
 
     public function test_query_selects_a_day_and_navigation_stops_at_the_booking_horizon(): void
@@ -125,7 +145,7 @@ class CalendarTagTest extends TestCase
         ];
 
         $this->from($url)->post(self::PREFIX.'intro/book', $input)
-            ->assertRedirect($url)->assertSessionHasErrors('answers.topic');
+            ->assertRedirect($url.'#booking-calendar-intro-1')->assertSessionHasErrors('answers.topic');
         $message = session('errors')->first('answers.topic');
         $this->get($url)->assertOk()->assertSee('value="Maria"', false)
             ->assertSee('data-field-error="answers.topic"', false)

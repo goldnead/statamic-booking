@@ -2,6 +2,7 @@
 
 namespace Goldnead\StatamicBooking\Tests\Feature;
 
+use Goldnead\StatamicBooking\Http\Resources\Cp\ListedBooking;
 use Goldnead\StatamicBooking\Models\Block;
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\Override;
@@ -47,6 +48,8 @@ class AgendaTest extends TestCase
             ->assertJsonPath('props.view', 'month')
             ->assertJsonPath('props.date', '2027-01-14')
             ->assertJsonPath('props.cancelled', true)
+            // The legend lists every status the package knows, in this order.
+            ->assertJsonPath('props.statuses', Booking::statuses())
             ->assertJsonPath('props.eventsUrl', cp_route('booking.agenda.events'))
             ->assertJsonFragment(['display' => 'Calendar view'])
             ->assertJsonFragment(['url' => cp_route('booking.agenda')]);
@@ -111,6 +114,27 @@ class AgendaTest extends TestCase
             ->assertJsonPath('email', 'guest@example.test')
             ->assertJsonPath('answers.topic', '<b>Test</b>')
             ->assertJsonPath('timezone', 'America/New_York');
+    }
+
+    #[Test]
+    public function the_join_link_is_only_in_the_single_booking_never_in_lists(): void
+    {
+        $this->signIn();
+        $booking = $this->booking('2027-03-29T10:00:00Z');
+        $booking->update(['meeting_url' => 'https://meet.example.test/secret-room']);
+
+        $list = $this->getJson(self::PAGE.'/events?from=2027-03-29&to=2027-03-29')->assertOk()
+            ->assertJsonCount(1, 'bookings')
+            ->assertJsonMissingPath('bookings.0.meeting_url')
+            ->assertDontSee('secret-room');
+        $this->assertStringNotContainsString('secret-room', $list->getContent());
+
+        $this->getJson(self::PAGE.'/bookings/'.$booking->id)->assertOk()
+            ->assertJsonPath('meeting_url', 'https://meet.example.test/secret-room')
+            ->assertJsonPath('location', 'https://meet.example.test/secret-room');
+
+        $row = (new ListedBooking($booking->fresh()))->toArray(request());
+        $this->assertArrayNotHasKey('meeting_url', $row);
     }
 
     #[Test]

@@ -38,10 +38,14 @@
         <p role="alert">{{ $bookingError }}</p>
     @endif
     <input type="hidden" name="_booking_type" value="{{ $event->handle }}">
+    @if (! isset($embedProof))
+        {{-- Where a failed submit without JavaScript returns to (the fragment of the redirect). --}}
+        <input type="hidden" name="_booking_picker" value="{{ $id }}">
+    @endif
     <input type="hidden" name="language" value="{{ $language }}">
     @if (count($event->durations ?? []) > 1)
         <input type="hidden" name="duration" value="{{ $selection->duration_minutes }}">
-        <p id="{{ $id }}-duration-error" data-field-error="duration" @if (!$formErrors->has('duration')) hidden @endif>{{ $formErrors->first('duration') }}</p>
+        <p id="{{ $id }}-duration-error" data-field-error="duration" role="alert" @if (!$formErrors->has('duration')) hidden @endif>{{ $formErrors->first('duration') }}</p>
     @endif
     <label class="booking-picker__trap" aria-hidden="true">
         Website <input type="text" name="website" tabindex="-1" autocomplete="off">
@@ -79,7 +83,7 @@
             <p>{{ $unavailable ? $t('unavailable') : $t('empty', ['days' => $days]) }}</p>
         @endforelse
     </div>
-    <p id="{{ $id }}-start" data-field-error="start" @if (!$formErrors->has('start')) hidden @endif>{{ $formErrors->first('start') }}</p>
+    <p id="{{ $id }}-start" data-field-error="start" role="alert" @if (!$formErrors->has('start')) hidden @endif>{{ $formErrors->first('start') }}</p>
 
     @foreach (['name' => 'text', 'email' => 'email'] as $field => $inputType)
         <div>
@@ -88,7 +92,7 @@
                 autocomplete="{{ $field }}" maxlength="255" required
                 aria-describedby="{{ $id }}-{{ $field }}-error"
                 value="{{ is_string($valueFor($field)) ? $valueFor($field) : '' }}">
-            <p id="{{ $id }}-{{ $field }}-error" data-field-error="{{ $field }}"
+            <p id="{{ $id }}-{{ $field }}-error" data-field-error="{{ $field }}" role="alert"
                 @if (!$formErrors->has($field)) hidden @endif>{{ $formErrors->first($field) }}</p>
         </div>
     @endforeach

@@ -100,8 +100,11 @@ class BookingController
         try {
             return $this->submit($request, $event, $once);
         } catch (ValidationException $e) {
-            if ($once !== null && ! $request->expectsJson()) {
-                $e->redirectTo($this->onceUrl($request, $once));
+            if (! $request->expectsJson()) {
+                // Without JavaScript the guest lands back at the form, not at the top of the page.
+                $target = $once !== null ? $this->onceUrl($request, $once) : (string) strtok(url()->previous(), '#');
+                $fragment = $this->anchor($request);
+                $e->redirectTo($fragment === null ? $target : $target.'#'.$fragment);
             }
 
             throw $e;
@@ -110,7 +113,7 @@ class BookingController
 
     private function submit(Request $request, EventType $event, ?string $once): JsonResponse|RedirectResponse|Response
     {
-        $back = fn () => $once === null ? back() : redirect()->to($this->onceUrl($request, $once));
+        $back = fn () => $this->withAnchor($request, $once === null ? back() : redirect()->to($this->onceUrl($request, $once)));
 
         if ($request->filled('website')) {
             return $request->expectsJson()
@@ -173,7 +176,7 @@ class BookingController
             return $request->expectsJson()
                 ? response()->json(['status' => $result['booking']->status, 'manage_url' => null, 'check_email' => true])->header('Cache-Control', 'no-store')
                 : ($once === null
-                    ? back()->with('statamic-booking.check_email', $event->handle)
+                    ? $back()->with('statamic-booking.check_email', $event->handle)
                     : redirect()->route('statamic-booking.native.booked'));
         }
 
@@ -364,14 +367,30 @@ class BookingController
 
         $redirect = $token === null ? back() : redirect()->route('statamic-booking.native.manage', ['token' => $token]);
 
-        $redirect->withErrors(['start' => $message])->withInput();
+        return $this->withAnchor($request, $redirect->withErrors(['start' => $message])->withInput());
+    }
 
-        // Back to the calendar the guest was using, not to the top of the page.
-        $anchor = (string) $request->input('_booking_calendar');
-        if (preg_match('/^booking-calendar-[a-z0-9_-]+-\d+$/i', $anchor) === 1) {
-            $redirect->withFragment($anchor);
+    /**
+     * The calendar or picker the guest was using (hidden field of the form), as the fragment of the
+     * redirect: every failed submit without JavaScript lands at the form with its messages instead
+     * of at the top of the page. Only ids this package renders are taken over.
+     */
+    private function anchor(Request $request): ?string
+    {
+        foreach (['_booking_calendar', '_booking_picker'] as $field) {
+            $anchor = $request->input($field);
+            if (is_string($anchor) && preg_match('/^booking-(calendar|picker)-[a-z0-9_-]+-\d+$/i', $anchor) === 1) {
+                return $anchor;
+            }
         }
 
-        return $redirect;
+        return null;
+    }
+
+    private function withAnchor(Request $request, RedirectResponse $redirect): RedirectResponse
+    {
+        $anchor = $this->anchor($request);
+
+        return $anchor === null ? $redirect : $redirect->withFragment($anchor);
     }
 }

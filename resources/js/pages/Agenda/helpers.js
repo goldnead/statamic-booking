@@ -47,14 +47,23 @@ export function formatTime(instant, locale, timezone) {
     return formatInstant(instant, locale, timezone, { timeStyle: 'short' });
 }
 
-export const statusColor = (status) => ({
-    booked: 'green',
-    rescheduled: 'blue',
-    requested: 'amber',
-    held: 'amber',
-    cancelled: 'red',
-    rejected: 'red',
-}[status] ?? 'default');
+// Every status gets its own colour AND a second cue that survives without colour vision:
+// a symbol in front of the text plus a border or strike-through. The symbols are decorative
+// (aria-hidden in the templates); the status name stays part of the visible text and the label.
+const statusLook = {
+    booked: { color: 'green', symbol: '✓', classes: '' },
+    rescheduled: { color: 'blue', symbol: '↻', classes: '' },
+    requested: { color: 'amber', symbol: '?', classes: 'outline outline-1 outline-solid outline-offset-1 outline-current' },
+    held: { color: 'violet', symbol: '◔', classes: 'outline outline-1 outline-dashed outline-offset-1 outline-current' },
+    expired: { color: 'default', symbol: '–', classes: 'opacity-70' },
+    cancelled: { color: 'red', symbol: '⊘', classes: 'line-through' },
+    rejected: { color: 'rose', symbol: '✕', classes: 'outline outline-2 outline-dotted outline-offset-1 outline-current' },
+};
+// Outlines, not borders: the Badge drops its border in dark mode (`dark:border-none`), an outline stays.
+
+export const statusColor = (status) => statusLook[status]?.color ?? 'default';
+export const statusSymbol = (status) => statusLook[status]?.symbol ?? '•';
+export const statusClasses = (status) => statusLook[status]?.classes ?? '';
 
 export const statusKey = (status) => 'statamic-booking::messages.status_' + status;
 export const agendaKey = (key) => 'statamic-booking::cp.agenda.' + key;
