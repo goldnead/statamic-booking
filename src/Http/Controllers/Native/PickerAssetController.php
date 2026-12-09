@@ -17,6 +17,7 @@ class PickerAssetController
         'calendar.css' => 'text/css; charset=UTF-8',
         'embed.js' => 'text/javascript; charset=UTF-8',
         'embed-frame.js' => 'text/javascript; charset=UTF-8',
+        'booking-options.js' => 'text/javascript; charset=UTF-8',
     ];
 
     public function __invoke(Request $request, string $file): BinaryFileResponse|Response
@@ -28,7 +29,9 @@ class PickerAssetController
         $external = in_array($file, ['embed.js', 'embed-frame.js'], true);
         $headers = [
             'Content-Type' => self::TYPES[$file],
-            'Cache-Control' => $external ? 'public, max-age=3600' : 'public, max-age=31536000, immutable',
+            'Cache-Control' => $external ? 'public, max-age=3600' : ($file === 'booking-options.js'
+                ? 'public, max-age=0, must-revalidate'
+                : 'public, max-age=31536000, immutable'),
         ];
         if ($file === 'embed.js') {
             $labels = [];

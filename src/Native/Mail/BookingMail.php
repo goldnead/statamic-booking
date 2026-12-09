@@ -6,6 +6,7 @@ use Goldnead\StatamicBooking\Integrations\EmailTemplates\BookingTemplates;
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Native\Ics;
+use Goldnead\StatamicBooking\Native\TypeSnapshot;
 use Illuminate\Mail\Mailable;
 use Symfony\Component\Mime\Email;
 use Symfony\Component\Mime\Header\Headers;
@@ -23,12 +24,16 @@ abstract class BookingMail extends Mailable
 
     public readonly ?string $guestEmail;
 
-    protected readonly ?string $timezone;
+    public readonly string $timezone;
 
-    protected readonly ?string $location;
+    public readonly ?string $location;
+
+    /** @var list<array{handle: string, label: string, value: string|int|float|bool}> */
+    public readonly array $answers;
 
     public function __construct(Booking $booking, EventType $type)
     {
+        $type = $booking->snapshot($type) ?? $type;
         $this->title = $type->title;
         $this->appointment = $booking->scheduled_at?->copy()->setTimezone($booking->timezone ?? 'UTC')->format('Y-m-d H:i T');
         $this->bookingStatus = $booking->status;
@@ -36,6 +41,7 @@ abstract class BookingMail extends Mailable
         $this->guestEmail = $booking->email;
         $this->timezone = $booking->timezone ?? 'UTC';
         $this->location = $booking->meeting_url ?? $type->location_value;
+        $this->answers = TypeSnapshot::answers($booking);
     }
 
     protected function template(string $kind, string $subject, string $fallbackView, ?string $manageUrl = null, ?string $notice = null): static
@@ -51,10 +57,17 @@ abstract class BookingMail extends Mailable
 
         if ($template !== null) {
             $body = $template['body'];
-            if ($notice !== null) {
-                $paragraph = '<p>'.e($notice).'</p>';
+            $extra = $notice === null ? '' : '<p>'.e($notice).'</p>';
+            if ($this->answers !== [] && in_array($kind, ['confirmed', 'requested', 'host'], true)) {
+                $extra .= '<dl>';
+                foreach ($this->answers as $answer) {
+                    $extra .= '<dt>'.e($answer['label']).'</dt><dd>'.nl2br(e(TypeSnapshot::answerText($answer['value']))).'</dd>';
+                }
+                $extra .= '</dl>';
+            }
+            if ($extra !== '') {
                 $closingTag = strripos($body, '</body>');
-                $body = $closingTag === false ? $body.$paragraph : substr_replace($body, $paragraph, $closingTag, 0);
+                $body = $closingTag === false ? $body.$extra : substr_replace($body, $extra, $closingTag, 0);
             }
 
             $this->html($body);

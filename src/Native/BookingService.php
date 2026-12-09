@@ -43,8 +43,9 @@ class BookingService
      * @param  array<string, mixed>  $guest
      * @return array{booking: Booking, token: string, checkout_url: string|null}
      */
-    public function book(EventType $type, CarbonImmutable $startUtc, array $guest, ?CarbonImmutable $now = null, ?string $once = null): array
+    public function book(EventType $type, CarbonImmutable $startUtc, array $guest, ?CarbonImmutable $now = null, mixed $duration = null, ?string $once = null): array
     {
+        $type->forDuration($duration);
         $validated = GuestValidation::validate($type, $guest);
         CoachingBridge::requireCredit($type, $validated['email']);
         Schedule::current();
@@ -53,9 +54,9 @@ class BookingService
         }
         ExternalCalendars::refreshStale(60);
 
-        [$type, $result] = DB::transaction(function () use ($type, $startUtc, $guest, $now, $once): array {
+        [$type, $result] = DB::transaction(function () use ($type, $startUtc, $guest, $now, $duration, $once): array {
             $schedule = Schedule::lockCurrent();
-            $type = EventType::query()->find($type->id) ?? throw new SlotTakenException;
+            $type = (EventType::query()->find($type->id) ?? throw new SlotTakenException)->forDuration($duration);
             $link = null;
             $now ??= CarbonImmutable::now();
             if ($once !== null) {
@@ -84,7 +85,7 @@ class BookingService
                 'email' => $guest['email'],
                 'timezone' => $guest['timezone'] ?? $schedule->timezone,
                 'meta' => $meta,
-            ], $now, $paid);
+            ], $now, $paid, $guest['language'] ?? null);
 
             $link?->update(['used_at' => $now, 'booking_external_id' => $result['booking']->external_id]);
 
@@ -195,7 +196,7 @@ class BookingService
             unset($meta['checkout_manage_token'], $meta['reason']);
             $meta['payment_id'] = $paymentId;
             $booking->update([
-                'status' => $type->requires_confirmation && ! isset($meta['conflict']) ? Booking::STATUS_REQUESTED : Booking::STATUS_BOOKED,
+                'status' => $booking->snapshot($type)?->requires_confirmation && ! isset($meta['conflict']) ? Booking::STATUS_REQUESTED : Booking::STATUS_BOOKED,
                 'cancelled_at' => null,
                 'hold_expires_at' => null,
                 'meta' => $meta,
@@ -239,8 +240,13 @@ class BookingService
 
     public function paymentRefunded(string $externalId, int|string $paymentId): void
     {
+        Schedule::current();
         DB::transaction(function () use ($externalId, $paymentId): void {
+            Schedule::lockCurrent();
             $booking = $this->lockNativeBooking($externalId);
+            while (is_string($next = $booking?->meta['moved_to'] ?? null)) {
+                $booking = $this->lockNativeBooking($next);
+            }
             if ($booking === null || (string) ($booking->meta['payment_id'] ?? '') !== (string) $paymentId) {
                 $this->paymentProblem($externalId, $paymentId, $booking === null ? 'not_found' : 'payment_mismatch', $booking);
 
@@ -411,17 +417,26 @@ class BookingService
                 throw new CancelNotAllowedException;
             }
 
-            if ($type->price_cents !== null || isset($booking->meta['payment_id'])) {
+            if (! $this->canMovePayment($booking)) {
                 throw new CancelNotAllowedException;
             }
 
+            $type = $booking->snapshot($type) ?? $type;
             $this->close($booking, Booking::STATUS_CANCELLED, $now);
+            $snapshot = $booking->type_snapshot === null ? [] : [
+                'meeting_url' => $booking->meeting_url,
+                'type_snapshot' => $booking->type_snapshot,
+            ];
             $result = $this->reserve($type, $newStartUtc, [
                 'name' => $booking->name,
                 'email' => $booking->email,
                 'timezone' => $booking->timezone,
                 'meta' => array_replace($booking->meta ?? [], ['moved_from' => $booking->external_id]),
-            ], $now);
+            ] + $snapshot, $now);
+
+            if (isset($booking->meta['payment_id'])) {
+                $booking->update(['meta' => array_replace($booking->meta ?? [], ['moved_to' => $result['booking']->external_id])]);
+            }
 
             BookingRescheduled::dispatch($result['booking'], [], $booking->external_id);
             $this->notifyCancellation($booking, $type);
@@ -471,7 +486,20 @@ class BookingService
             return null;
         }
 
-        return $forCancellation && CoachingBridge::noticeHours($type, $booking) !== null ? 0 : $type->cancel_cutoff_hours;
+        return $forCancellation && CoachingBridge::noticeHours($type, $booking) !== null ? 0 : $booking->snapshot($type)?->cancel_cutoff_hours;
+    }
+
+    public function canMovePayment(Booking $booking): bool
+    {
+        if ($booking->snapshot()?->price_cents === null && ! isset($booking->meta['payment_id'])) {
+            return true;
+        }
+
+        return $booking->type_snapshot !== null
+            && isset($booking->meta['payment_id'])
+            && ! ($booking->meta['refunded'] ?? false)
+            && $booking->eventType !== null
+            && ! CoachingBridge::enabled($booking->eventType);
     }
 
     public function missesCoachingMoveDeadline(Booking $booking, ?CarbonImmutable $now = null): bool
@@ -480,7 +508,7 @@ class BookingService
         $noticeHours = $type === null ? null : CoachingBridge::noticeHours($type, $booking);
 
         return $noticeHours !== null && $booking->scheduled_at !== null
-            && $booking->scheduled_at->subHours(max($type->cancel_cutoff_hours, $noticeHours)) < ($now ?? CarbonImmutable::now());
+            && $booking->scheduled_at->subHours(max($booking->snapshot($type)->cancel_cutoff_hours ?? 0, $noticeHours)) < ($now ?? CarbonImmutable::now());
     }
 
     private function decide(Booking $b, bool $confirm): void
@@ -524,7 +552,7 @@ class BookingService
      * @param  array<string, mixed>  $guest
      * @return array{booking: Booking, token: string}
      */
-    private function reserve(EventType $type, CarbonImmutable $start, array $guest, ?CarbonImmutable $now, bool $hold = false): array
+    private function reserve(EventType $type, CarbonImmutable $start, array $guest, ?CarbonImmutable $now, bool $hold = false, ?string $language = null): array
     {
         if (! $this->slots->isFree($type, $start, $now)) {
             throw new SlotTakenException;
@@ -548,6 +576,7 @@ class BookingService
             'event_type_id' => $type->id,
             'scheduled_at' => $start->utc(),
             'duration_minutes' => $type->duration_minutes,
+            'type_snapshot' => TypeSnapshot::capture($type, $language ?? app()->getLocale()),
             'meeting_url' => $type->location_type === 'link' ? $type->location_value : null,
             'status' => $type->requires_confirmation ? Booking::STATUS_REQUESTED : Booking::STATUS_BOOKED,
             'token_hash' => hash('sha256', $token),
@@ -659,7 +688,7 @@ class BookingService
 
         // A request the host never hears about is a request nobody answers, so
         // it is logged every time. Without that duty it stays a once-per-process note.
-        if ($type->requires_confirmation) {
+        if ($booking->snapshot($type)?->requires_confirmation) {
             Log::error('statamic-booking: native.host_email is empty, the host was not told about a booking that needs confirmation.', [
                 'booking_external_id' => $booking->external_id,
             ]);

@@ -229,7 +229,7 @@ class BookingPageController
             $params['parent'] = $parent;
         }
 
-        $view = $this->picker->data($event, app()->getLocale(), month: $request->query('booking_month', ''));
+        $view = $this->picker->data($event, app()->getLocale(), month: $request->query('booking_month', ''), duration: $request->input('duration', $request->query('booking_duration')));
         $route = $embedded ? 'statamic-booking.native.embed' : 'statamic-booking.native.once';
         $month = $view['first']->startOfMonth();
         $pageUrl = fn (CarbonImmutable $date) => route($route, $params + ['booking_month' => $date->format('Y-m')]);

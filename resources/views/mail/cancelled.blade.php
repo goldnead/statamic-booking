@@ -1,7 +1,7 @@
 <x-mail::message>
 {{ __('statamic-booking::native.'.$bookingStatus.'_mail', ['title' => $title]) }}
 
-{{ $appointment }}
+{{ $appointment }} ({{ $timezone }})
 
 @if ($refundDue)
 {{ __('statamic-booking::native.refund_due') }}

@@ -37,12 +37,30 @@ final class Setup
             fn (string $table) => ! Schema::hasTable($table)
         ));
 
-        if ($missing === []) {
-            return null;
+        return $missing === [] ? null : self::missing($title, $missing);
+    }
+
+    public static function guardColumns(string $title, string $table, string ...$columns): ?Response
+    {
+        if ($setup = self::guard($title, $table)) {
+            return $setup;
         }
 
+        $missing = [];
+        foreach ($columns as $column) {
+            if (! Schema::hasColumn($table, $column)) {
+                $missing[] = $table.'.'.$column;
+            }
+        }
+
+        return $missing === [] ? null : self::missing($title, $missing);
+    }
+
+    /** @param list<string> $missing */
+    private static function missing(string $title, array $missing): Response
+    {
         Log::error(sprintf(
-            'statamic-booking: the CP page "%s" cannot load because these database tables do not exist: %s. Run `php artisan migrate`.',
+            'statamic-booking: the CP page "%s" cannot load because these database tables or columns do not exist: %s. Run `php artisan migrate`.',
             $title,
             implode(', ', $missing)
         ));

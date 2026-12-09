@@ -35,6 +35,7 @@ class Booking extends Tags
 
         $locale = str_replace('_', '-', (string) $this->params->get('locale', Site::current()->locale()));
         $language = strtolower(explode('-', $locale)[0]);
+        $selection = app(Picker::class)->selection($event, $this->requestedDuration($event));
         $timezone = Schedule::current()->timezone;
         $today = CarbonImmutable::today($timezone);
         $limit = $today->addDays($event->max_days_ahead);
@@ -54,7 +55,7 @@ class Booking extends Tags
         $gridStart = $first->startOfWeek($weekStart);
         $gridEnd = $last->endOfWeek(($weekStart + 6) % 7)->startOfDay();
         $slots = [];
-        foreach (app(SlotFinder::class)->slots($event, $first, $last) as $slot) {
+        foreach (app(SlotFinder::class)->slots($selection, $first, $last) as $slot) {
             $local = $slot['start']->setTimezone($timezone)->locale($locale);
             $slots[$local->toDateString()][$slot['start']->toIso8601ZuluString()] = $local->isoFormat('LT');
         }
@@ -66,7 +67,7 @@ class Booking extends Tags
         }
 
         return view('statamic-booking::calendar', compact(
-            'event', 'locale', 'language', 'timezone', 'today', 'currentMonth', 'lastMonth',
+            'event', 'selection', 'locale', 'language', 'timezone', 'today', 'currentMonth', 'lastMonth',
             'month', 'first', 'gridStart', 'gridEnd', 'weekStart', 'slots', 'selected',
         ) + [
             'class' => (string) $this->params->get('class', ''),
@@ -96,6 +97,16 @@ class Booking extends Tags
             $event,
             (string) $this->params->get('locale', Site::current()->locale()),
             (int) $this->params->get('days', 14),
+            duration: $this->requestedDuration($event),
         ) + ['class' => (string) $this->params->get('class', '')])->render();
+    }
+
+    private function requestedDuration(EventType $event): mixed
+    {
+        $type = request()->query('booking_type');
+        $previousType = old('_booking_type');
+        $duration = $previousType === $event->handle ? old('duration') : null;
+
+        return $duration ?? ($type === $event->handle ? request()->query('booking_duration') : null);
     }
 }

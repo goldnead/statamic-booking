@@ -115,6 +115,24 @@ class SingleLinkTest extends TestCase
             ->assertOk();
     }
 
+    public function test_a_single_use_link_books_the_chosen_duration_and_is_spent_once(): void
+    {
+        $this->type->update(['durations' => [
+            ['minutes' => 30, 'price_cents' => null, 'label' => null],
+            ['minutes' => 60, 'price_cents' => null, 'label' => null],
+        ]]);
+        $link = SingleLink::issue($this->type->id);
+        $url = route('statamic-booking.native.once', $link->token);
+
+        $this->get($url.'?booking_type=intro&booking_duration=60')->assertOk()
+            ->assertSee('name="duration" value="60"', false);
+        $this->postJson(self::PREFIX.'intro/book', self::GUEST + ['once' => $link->token, 'duration' => 60])->assertOk();
+        $this->assertSame(60, Booking::query()->sole()->duration_minutes);
+        $this->postJson(self::PREFIX.'intro/book', ['start' => '2026-12-08T11:00:00Z', 'once' => $link->token, 'duration' => 60] + self::GUEST)
+            ->assertStatus(410);
+        $this->assertSame(1, Booking::query()->count());
+    }
+
     public function test_expired_unknown_and_inactive_links_are_unavailable(): void
     {
         $expired = SingleLink::issue($this->type->id, expiresAt: CarbonImmutable::now());

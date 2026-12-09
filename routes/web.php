@@ -77,7 +77,7 @@ Route::prefix('/!/statamic-booking/native/embed')
     });
 
 Route::get('/!/statamic-booking/native/assets/{file}', PickerAssetController::class)
-    ->whereIn('file', ['picker.js', 'picker.css', 'calendar.js', 'calendar.css', 'embed.js', 'embed-frame.js'])
+    ->whereIn('file', ['picker.js', 'picker.css', 'calendar.js', 'calendar.css', 'booking-options.js', 'embed.js', 'embed-frame.js'])
     ->name('statamic-booking.native.assets');
 
 Route::middleware('throttle:statamic-booking')->group(function (): void {

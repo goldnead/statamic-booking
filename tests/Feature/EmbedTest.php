@@ -182,6 +182,27 @@ class EmbedTest extends TestCase
             ->assertJsonPath('status', Booking::STATUS_BOOKED)->assertJsonStructure(['manage_url']);
     }
 
+    public function test_embed_offers_durations_and_books_the_chosen_one_with_the_redirect_kept_in_json(): void
+    {
+        $this->type->update(['redirect_url' => 'https://example.test/thanks', 'durations' => [
+            ['minutes' => 30, 'price_cents' => null, 'label' => null],
+            ['minutes' => 60, 'price_cents' => null, 'label' => 'Extended'],
+        ]]);
+
+        $this->get(self::PATH.'?booking_type=intro&booking_duration=60')->assertOk()
+            ->assertSee('data-duration-form', false)
+            ->assertSee('name="duration" value="60"', false)
+            ->assertSee('Extended');
+        $this->get(self::PATH.'?booking_type=intro&booking_duration=45')->assertOk()
+            ->assertSee('name="duration" value="30"', false);
+
+        $proof = $this->proof();
+        $this->postJson(self::SUBMIT, self::GUEST + ['duration' => 60, '_embed_proof' => $proof])->assertOk()
+            ->assertJsonPath('status', Booking::STATUS_BOOKED)
+            ->assertJsonPath('redirect_url', fn ($url) => str_starts_with($url, 'https://example.test/thanks?'));
+        $this->assertSame(60, Booking::query()->sole()->duration_minutes);
+    }
+
     #[DataProvider('invalidProofs')]
     public function test_embed_post_requires_a_valid_proof(string $kind): void
     {

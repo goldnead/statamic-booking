@@ -123,6 +123,7 @@ class SlotFinder
             return false;
         }
 
+        $type = $booking->snapshot($type) ?? $type;
         $from = $booking->scheduled_at->subMinutes($type->buffer_before_minutes);
         $to = $booking->scheduled_at->addMinutes(($booking->duration_minutes ?? $type->duration_minutes) + $type->buffer_after_minutes);
         [$busy] = $this->bookingAvailability($type, $from, $to, $now, $booking);
@@ -175,7 +176,9 @@ class SlotFinder
             $duration = $booking->duration_minutes ?? $type->duration_minutes;
             if ($duration > 0) {
                 // Bookings without a type of their own (Cal.com) carry no buffers.
-                $own = $booking->event_type_id === null ? null : $buffers->get($booking->event_type_id);
+                $own = $booking->type_snapshot !== null
+                    ? $booking->snapshot($type)
+                    : ($booking->event_type_id === null ? null : $buffers->get($booking->event_type_id));
                 $blockStart = $start->subMinutes($own->buffer_before_minutes ?? 0);
                 $blockEnd = $start->addMinutes($duration + ($own->buffer_after_minutes ?? 0));
                 if ($blockEnd > $from && $blockStart < $to) {

@@ -1,8 +1,13 @@
 <x-mail::message>
 {{ __('statamic-booking::native.'.($bookingStatus === 'requested' ? 'requested' : 'confirmed'), ['title' => $title]) }}
 
-{{ $appointment }}
+{{ $appointment }} ({{ $timezone }})
 
+@if ($location)
+{!! \Goldnead\StatamicBooking\Support\MailText::markdown($location) !!}
+
+@endif
+@include('statamic-booking::mail.answers')
 @if ($manageUrl)
 <x-mail::button :url="$manageUrl">
 {{ __('statamic-booking::native.manage') }}

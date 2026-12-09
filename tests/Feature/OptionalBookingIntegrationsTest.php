@@ -124,7 +124,7 @@ class OptionalBookingIntegrationsTest extends TestCase
         Log::shouldHaveReceived('warning')->once();
     }
 
-    public function test_webhook_manager_receives_flat_payloads_for_the_four_events(): void
+    public function test_webhook_manager_receives_labelled_answers_for_the_four_events(): void
     {
         $triggers = app('webhook-manager')->triggers;
         $this->assertSame([
@@ -133,6 +133,8 @@ class OptionalBookingIntegrationsTest extends TestCase
         $this->assertSame(['booking.made', 'booking.requested', 'booking.rescheduled', 'booking.cancelled'], array_column($triggers, 'handle'));
 
         $booking = $this->booking();
+        $booking->eventType->update(['questions' => [['handle' => 'topic', 'label' => 'Your topic', 'type' => 'text']]]);
+        $booking->update(['meta' => ['answers' => ['topic' => 'Test']]]);
         foreach ($triggers as $event => $trigger) {
             $this->assertSame([
                 'reference' => 'abc',
@@ -146,6 +148,8 @@ class OptionalBookingIntegrationsTest extends TestCase
                 'email' => 'guest@example.com',
                 'meeting_url' => 'https://meeting.example.com',
                 'endpoint' => 'native:consultation',
+                'type_snapshot' => null,
+                'answers' => [['handle' => 'topic', 'label' => 'Your topic', 'value' => 'Test']],
             ], $trigger['payload'](new $event($booking)));
         }
     }
@@ -178,6 +182,8 @@ class OptionalBookingIntegrationsTest extends TestCase
         ];
         $booking = $this->booking();
         $type = $booking->eventType;
+        $type->update(['questions' => [['handle' => 'topic', 'label' => 'Your topic', 'type' => 'text']]]);
+        $booking->update(['meta' => array_replace($booking->meta, ['answers' => ['topic' => '<guest answer>']])]);
         $mailer = app(BookingMailer::class);
         $mailer->queue($booking, 'guest@example.com', new BookingConfirmationMail($booking, $type, 'host@example.com', 'https://example.com/manage'));
 
@@ -191,6 +197,7 @@ class OptionalBookingIntegrationsTest extends TestCase
         $this->assertSame('bookings@example.com', $confirmation->getFrom()[0]->getAddress());
         $this->assertSame('Your Consultation', $confirmation->getSubject());
         $this->assertStringContainsString('&lt;Maria&gt; · 2026-12-10 14:30 CET · Europe/Berlin · https://meeting.example.com · https://example.com/manage', $confirmation->getHtmlBody());
+        $this->assertStringContainsString('<dt>Your topic</dt><dd>&lt;guest answer&gt;</dd>', $confirmation->getHtmlBody());
         $this->assertStringContainsString('METHOD:REQUEST', $confirmation->getAttachments()[0]->getBody());
         $this->assertStringContainsString('Please refund the payment', $cancellation->getHtmlBody());
         $this->assertStringContainsString('METHOD:CANCEL', $cancellation->getAttachments()[0]->getBody());

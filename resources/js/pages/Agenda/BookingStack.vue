@@ -76,11 +76,24 @@ function displayTime(instant, zone) {
                             <dt class="font-medium">{{ __(agendaKey('duration')) }}</dt>
                             <dd>{{ __(agendaKey('minutes'), { count: detail.duration_minutes }) }}</dd>
                         </div>
+                        <div v-if="detail.location && !videoUrl">
+                            <dt class="font-medium">{{ __('statamic-booking::cp.location_value') }}</dt>
+                            <dd>{{ detail.location }}</dd>
+                        </div>
+                        <div v-if="detail.price_cents !== null && detail.currency">
+                            <dt class="font-medium">{{ __('statamic-booking::cp.price') }}</dt>
+                            <dd>{{ new Intl.NumberFormat(locale, { style: 'currency', currency: detail.currency }).format(detail.price_cents / 100) }}</dd>
+                        </div>
                     </dl>
-                    <dl v-if="Object.keys(detail.answers).length" class="my-4 space-y-2 break-words text-sm">
-                        <dt class="font-medium">{{ __(agendaKey('answers')) }}</dt>
-                        <dd v-for="(answer, question) in detail.answers" :key="question" class="whitespace-pre-wrap">{{ question }}: {{ String(answer) }}</dd>
-                    </dl>
+                    <div v-if="detail.labelled_answers?.length" class="my-4 space-y-2 break-words text-sm">
+                        <p class="font-medium">{{ __(agendaKey('answers')) }}</p>
+                        <dl>
+                            <div v-for="{ handle, label, value } in detail.labelled_answers" :key="handle">
+                                <dt>{{ label }}</dt>
+                                <dd class="whitespace-pre-wrap">{{ typeof value === 'boolean' ? __('statamic-booking::native.answer_' + (value ? 'yes' : 'no')) : value }}</dd>
+                            </div>
+                        </dl>
+                    </div>
                     <div class="flex flex-wrap gap-2">
                         <Button v-if="videoUrl" :href="videoUrl" target="_blank" :text="__(agendaKey('video'))" />
                         <Button :href="detail.listing_url" :text="__(agendaKey('open_listing'))" />

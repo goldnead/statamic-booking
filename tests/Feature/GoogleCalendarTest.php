@@ -12,6 +12,7 @@ use Goldnead\StatamicBooking\Models\GoogleConnection;
 use Goldnead\StatamicBooking\Models\GoogleEvent;
 use Goldnead\StatamicBooking\Models\Schedule;
 use Goldnead\StatamicBooking\Native\BookingService;
+use Goldnead\StatamicBooking\Native\Calendars\BookingEventDetails;
 use Goldnead\StatamicBooking\Native\Feeds\FeedHealth;
 use Goldnead\StatamicBooking\Native\Google\GoogleAlert;
 use Goldnead\StatamicBooking\Native\Google\GoogleBusySource;
@@ -344,6 +345,45 @@ class GoogleCalendarTest extends TestCase
         $this->assertSame($booking->external_id, $body['extendedProperties']['private']['statamic_booking']);
         $this->assertSame(1, GoogleEvent::query()->where('booking_external_id', $booking->external_id)->count());
         $this->assertNull($this->account()->write_error);
+    }
+
+    public function test_a_resynced_event_uses_the_snapshot_title_location_and_question_labels(): void
+    {
+        $this->type->update(['questions' => [['handle' => 'topic', 'label' => 'Consultation topic', 'type' => 'text']]]);
+        app(BookingService::class)->book($this->type, CarbonImmutable::parse('2026-12-08T10:00:00Z'), [
+            'name' => 'Maria', 'email' => 'guest@example.com', 'answers' => ['topic' => 'Introduction'],
+        ]);
+        $this->type->update(['title' => 'Edited title', 'location_value' => 'https://other.example.com', 'questions' => []]);
+        $this->connection();
+        Http::fake([
+            self::API.'/freeBusy' => Http::response($this->freeBusy()),
+            self::API.'/calendars/*' => Http::response(['id' => 'x']),
+        ]);
+
+        $this->artisan('statamic:booking:google')->assertSuccessful();
+
+        $body = $this->sentTo('POST', '/calendars/primary/events')->data();
+        $this->assertSame('Erstgespräch with Maria', $body['summary']);
+        $this->assertSame('https://meeting.example.com', $body['location']);
+        $this->assertStringContainsString('Consultation topic: Introduction', $body['description']);
+    }
+
+    public function test_google_and_the_shared_event_details_agree_on_the_snapshot_text(): void
+    {
+        $this->type->update(['questions' => [['handle' => 'topic', 'label' => 'Consultation topic', 'type' => 'text']]]);
+        $result = app(BookingService::class)->book($this->type, CarbonImmutable::parse('2026-12-08T10:00:00Z'), [
+            'name' => 'Maria', 'email' => 'guest@example.com', 'answers' => ['topic' => 'Introduction'],
+        ]);
+        $this->type->update(['title' => 'Edited title', 'questions' => []]);
+
+        $booking = $result['booking']->fresh();
+        $details = (new BookingEventDetails)->forBooking($booking, false);
+        $payload = app(GoogleEventSync::class)->payload($booking);
+
+        $this->assertSame($details['summary'], $payload['summary']);
+        $this->assertSame($details['description'], $payload['description']);
+        $this->assertSame('Erstgespräch with Maria', $details['summary']);
+        $this->assertStringContainsString('Consultation topic: Introduction', $details['description']);
     }
 
     public function test_mark_busy_makes_the_event_block_time_in_google(): void

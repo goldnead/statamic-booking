@@ -148,8 +148,9 @@ CSS class to the form. The picker inherits the page's fonts and colors. Set `--b
 on the form or an ancestor to customize it.
 
 The addon serves the picker assets directly. The first page of slots and the booking form
-work without JavaScript. JavaScript shows the slots for one available day at a time and displays times in the guest's
-time zone. Exclude picker pages from full-page caching so the first slots and the session's
+work without JavaScript in the host's time zone. With JavaScript, the picker and calendar
+detect the browser's time zone and let guests choose another one. The booking keeps that
+choice for the manage page, emails and calendar invitation. Exclude picker pages from full-page caching so the first slots and the session's
 CSRF token are rendered for each visitor.
 
 Configure Laravel's mail transport and run a queue worker if you use an asynchronous queue.
@@ -164,6 +165,21 @@ the manage page at `resources/views/vendor/statamic-booking/native/manage.blade.
 Run `php artisan schedule:run` every minute. Reminders (`statamic:booking:reminders`), calendar feed
 refreshes (`statamic:booking:feeds`) and expired hold cleanup (`statamic:booking:release-holds`)
 depend on the scheduler.
+
+### Event types
+
+- **Guest questions.** Add up to ten optional or required questions. Use short text, long text,
+  email, telephone, a dropdown, radio buttons or a checkbox. The host and guest emails, booking
+  list, agenda details and native booking events show the answers with their question labels.
+- **Duration and price.** Use the regular duration and price fields for one option, or add two
+  to six rows under **Durations**. The first row sets the defaults. Give each option a price
+  when the event type is paid. Coaching event types use one duration. Payments lists
+  `booking.<handle>` for the default and `booking.<handle>.<minutes>` for each priced duration.
+- **Booking settings.** New bookings keep their settings, including question labels, price,
+  cancellation deadline and reminder timing. Rescheduling carries those settings forward.
+- **Redirect after booking.** An optional HTTP or HTTPS address receives the booking status,
+  event type handle and UTC start time as query parameters for booked or requested appointments.
+  The manage link stays in the guest email. Coaching bookings and checkouts follow their usual flow.
 
 ### Optional integrations
 
@@ -285,6 +301,9 @@ Beide Antworten setzen `unavailable` auf `true`, wenn das Ergebnis leer ist und 
 Kalenderfeed die Buchung blockiert. Formatiere die UTC-Zeiten zur Anzeige im Browser z. B.
 mit `Intl.DateTimeFormat` und sende den ursprünglichen UTC-Wert zur Buchung zurück.
 
+`GET /slots`, `GET /days` und `POST /book` akzeptieren optional `duration` in Minuten.
+Ohne den Parameter gilt die Standarddauer. Eine Dauer außerhalb der Optionen liefert HTTP 422.
+
 **`POST /book`** akzeptiert JSON oder ein HTML-Formular. Bei JSON sende
 `Content-Type: application/json` sowie den CSRF-Token der aktuellen Sitzung im Header
 `X-CSRF-TOKEN` oder als Feld `_token`. Übermittle auch das Sitzungscookie.
@@ -295,6 +314,7 @@ mit `Intl.DateTimeFormat` und sende den ursprünglichen UTC-Wert zur Buchung zur
   "name": "Maria Beispiel",
   "email": "maria@example.com",
   "timezone": "Europe/Berlin",
+  "duration": 30,
   "answers": {"topic": "Kennenlernen"},
   "website": ""
 }
@@ -311,6 +331,7 @@ scheinbar erfolgreiche Antwort mit `manage_url: null` und legt keine Buchung an.
 | HTTP | JSON-Antwort |
 | --- | --- |
 | 200 | `{"status":"booked","manage_url":"…"}` oder `status: "requested"` bei Bestätigungspflicht |
+| 200 | `{"status":"booked","redirect_url":"…"}` bei konfigurierter Weiterleitung, auch mit `status: "requested"` möglich |
 | 200 | `{"status":"held","checkout_url":"…"}` für kostenpflichtige Termine |
 | 200 | `{"status":"booked","manage_url":null,"check_email":true}` bei Coaching, auch mit `status: "requested"` möglich |
 | 409 | `{"message":"…"}`, wenn der Termin nicht mehr verfügbar ist oder ein Feed die Buchung blockiert |
@@ -320,7 +341,7 @@ scheinbar erfolgreiche Antwort mit `manage_url: null` und legt keine Buchung an.
 | 502 | `{"message":"…"}`, wenn der Zahlungsdienst den Checkout technisch nicht erstellen konnte |
 | 503 | `{"message":"…"}`, wenn Coaching-Guthaben vorübergehend nicht geprüft werden kann |
 
-Bei `checkout_url` oder `manage_url` leite den Gast zur jeweiligen URL weiter. Bei
+Bei `checkout_url`, `redirect_url` oder `manage_url` leite den Gast zur jeweiligen URL weiter. Bei
 `check_email: true` erhält der Gast den Link per E-Mail. Bei 409 frage die Verfügbarkeit erneut ab.
 
 ## Embedding on other sites

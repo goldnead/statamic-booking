@@ -10,7 +10,7 @@ class GuestValidation
 {
     /**
      * @param  array<string, mixed>  $guest
-     * @return array{name: string, email: string, timezone?: string|null, answers?: array<string, mixed>|null}
+     * @return array{name: string, email: string, timezone?: string|null, language?: string|null, answers?: array<string, mixed>|null}
      */
     public static function validate(EventType $type, array $guest): array
     {
@@ -18,6 +18,7 @@ class GuestValidation
             'name' => ['required', 'string', 'max:200'],
             'email' => ['required', 'string', 'email', 'max:254'],
             'timezone' => ['nullable', 'timezone:all'],
+            'language' => ['nullable', 'string', 'max:35', 'regex:/^[a-z]{2,3}(?:[-_][a-z0-9]{2,8}){0,3}$/iD'],
             'answers' => ['nullable', 'array'],
         ];
 
@@ -34,7 +35,8 @@ class GuestValidation
                 ($question['required'] ?? false) ? 'required' : 'nullable',
                 ...match ($question['type']) {
                     'email' => ['string', 'email', 'max:254'],
-                    'select' => ['string', Rule::in($question['options'] ?? [])],
+                    'select', 'radio' => ['string', Rule::in($question['options'] ?? [])],
+                    'phone' => ['string', 'max:40', 'regex:/^\+?[0-9(). -]+$/D', 'regex:/^(?:\D*\d){5,15}\D*$/D'],
                     'checkbox' => [($question['required'] ?? false) ? 'accepted' : 'boolean'],
                     'textarea' => ['string', 'max:5000'],
                     default => ['string', 'max:2000'],
@@ -42,11 +44,12 @@ class GuestValidation
             ];
             $labels[$field] = $question['label'];
 
-            if ($question['type'] === 'checkbox' && is_array($guest['answers'] ?? null)) {
-                $value = $guest['answers'][$handle] ?? null;
-                if (in_array($value, ['yes', 'on', 'true'], true)) {
-                    $guest['answers'][$handle] = true;
-                }
+            if ($question['type'] === 'checkbox' && (is_array($guest['answers'] ?? null) || ! isset($guest['answers']))) {
+                $guest['answers'][$handle] = match ($guest['answers'][$handle] ?? null) {
+                    'yes', 'on', 'true', '1', 1 => true,
+                    '0', 0, null => false,
+                    default => $guest['answers'][$handle],
+                };
             }
         }
 

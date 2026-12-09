@@ -95,7 +95,18 @@ const statusColor = (status) => ({
             </template>
 
             <template #cell-endpoint="{ row }">
+                <span v-if="row.event_type" class="block">{{ row.event_type }}</span>
                 <span class="font-mono text-xs">{{ row.endpoint }}</span>
+            </template>
+
+            <template #cell-answers="{ row }">
+                <dl v-if="row.answers?.length" class="space-y-2 break-words text-sm">
+                    <div v-for="{ handle, label, value } in row.answers" :key="handle">
+                        <dt class="font-medium">{{ label }}</dt>
+                        <dd class="whitespace-pre-wrap">{{ typeof value === 'boolean' ? __('statamic-booking::native.answer_' + (value ? 'yes' : 'no')) : value }}</dd>
+                    </div>
+                </dl>
+                <span v-else>—</span>
             </template>
 
             <template #cell-created_at="{ row }">

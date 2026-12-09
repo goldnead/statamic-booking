@@ -1,0 +1,74 @@
+export function timezones(form, onChange) {
+    const field = form.elements.timezone;
+    const host = field.value;
+    const guest = Intl.DateTimeFormat().resolvedOptions().timeZone || host;
+    const wrapper = form.querySelector('[data-guest-zone]');
+    if (!wrapper) {
+        field.value = guest;
+        const label = form.querySelector('[data-zone]');
+        if (label) label.textContent = guest;
+        return field;
+    }
+
+    // ECMA-402 §8.3.2 https://tc39.es/ecma402/#sec-intl.supportedvaluesof
+    const zones = [...new Set([guest, host, ...(Intl.supportedValuesOf?.('timeZone') ?? [])])];
+    const select = wrapper.querySelector('select');
+    select.replaceChildren(...zones.map(zone => new Option(zone, zone)));
+    field.value = select.value = guest;
+    select.addEventListener('change', () => {
+        field.value = select.value;
+        onChange();
+    });
+    form.querySelector('[data-host-zone]').hidden = true;
+    wrapper.hidden = false;
+    return select;
+}
+
+export function durationChoice(id, form, load) {
+    const select = document.getElementById(id + '-duration');
+    if (!select) return null;
+
+    const choiceForm = select.form;
+    const field = form.elements.duration;
+    choiceForm.querySelector('[data-apply-duration]').hidden = true;
+    choiceForm.addEventListener('submit', event => event.preventDefault());
+    select.addEventListener('change', async () => {
+        const focused = document.activeElement === select;
+        const previous = field.value;
+        field.value = select.value;
+        if (!await load()) field.value = select.value = previous;
+        if (focused && document.activeElement === document.body) select.focus();
+    });
+    return select;
+}
+
+export function showFieldErrors(form, errors, messages, externalField) {
+    for (const error of errors) {
+        const message = messages?.[error.dataset.fieldError]?.[0];
+        if (!message) continue;
+        error.textContent = message;
+        error.hidden = false;
+        for (const field of form.querySelectorAll('[aria-describedby="' + error.id + '"]')) {
+            field.setAttribute('aria-invalid', 'true');
+        }
+        if (externalField?.getAttribute('aria-describedby') === error.id) externalField.ariaInvalid = 'true';
+    }
+
+    return form.querySelector('[aria-invalid]') || (externalField?.ariaInvalid === 'true' ? externalField : null);
+}
+
+export function slotsUrl(url, form, from, to) {
+    const query = new URLSearchParams({ from, to });
+    if (form.elements.duration) query.set('duration', form.elements.duration.value);
+    return `${url}?${query}`;
+}
+
+export function nextUrl(result) {
+    return result.checkout_url || result.redirect_url || result.manage_url;
+}
+
+export function clearFieldErrors(form, errors, externalField) {
+    for (const error of errors) error.hidden = true;
+    for (const field of form.querySelectorAll('[aria-invalid]')) field.removeAttribute('aria-invalid');
+    externalField?.removeAttribute('aria-invalid');
+}

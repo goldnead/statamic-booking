@@ -7,6 +7,7 @@ use Goldnead\StatamicBooking\Events\BookingMade;
 use Goldnead\StatamicBooking\Events\BookingRequested;
 use Goldnead\StatamicBooking\Events\BookingRescheduled;
 use Goldnead\StatamicBooking\Models\Booking;
+use Goldnead\StatamicBooking\Native\TypeSnapshot;
 use Illuminate\Support\Facades\Log;
 use Throwable;
 
@@ -45,14 +46,14 @@ class WebhookManagerBridge
         }
     }
 
-    /** @return array<string, int|string|null> */
+    /** @return array<string, mixed> */
     private static function payload(Booking $booking): array
     {
         return [
             'reference' => $booking->external_id,
             'external_id' => $booking->external_id,
             'status' => $booking->status,
-            'event_type' => $booking->eventType?->handle,
+            'event_type' => $booking->snapshot()?->handle,
             'scheduled_at' => $booking->scheduled_at?->utc()->toIso8601String(),
             'duration' => $booking->duration_minutes,
             'timezone' => $booking->timezone,
@@ -60,6 +61,6 @@ class WebhookManagerBridge
             'email' => $booking->email,
             'meeting_url' => $booking->meeting_url,
             'endpoint' => $booking->endpoint,
-        ];
+        ] + ($booking->isNative() ? TypeSnapshot::payload($booking) : []);
     }
 }

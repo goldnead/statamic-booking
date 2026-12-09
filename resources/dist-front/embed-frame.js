@@ -38,6 +38,7 @@ form?.addEventListener('booking:result', event => {
     link.hidden = false;
   }
   form.hidden = true;
+  for (const choice of page.querySelectorAll('[data-duration-form]')) choice.hidden = true;
   confirmation.hidden = false;
   confirmation.focus();
   if (result.status === 'held') return;

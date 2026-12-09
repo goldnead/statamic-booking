@@ -77,6 +77,51 @@ class EventTypeValidationTest extends TestCase
         }
     }
 
+    public function test_duration_grid_sets_defaults_and_uses_only_the_price_field(): void
+    {
+        $durations = [
+            ['minutes' => 60, 'price' => '25.50', 'label' => 'Regular'],
+            ['minutes' => 90, 'price' => '30', 'price_cents' => 1],
+        ];
+        $this->postJson('/cp/booking/event-types', $this->data(['durations' => $durations, 'redirect_url' => 'http://example.test/thanks']))->assertOk();
+        $type = EventType::query()->sole();
+        $this->assertSame(60, $type->duration_minutes);
+        $this->assertSame(2550, $type->price_cents);
+        $this->assertSame([
+            ['minutes' => 60, 'price_cents' => 2550, 'label' => 'Regular'],
+            ['minutes' => 90, 'price_cents' => 3000, 'label' => null],
+        ], $type->durations);
+        $this->assertSame('http://example.test/thanks', $type->redirect_url);
+        $this->getJson('/cp/booking/event-types/'.$type->id.'/edit')->assertOk()->assertJsonPath('values.durations.0.price', '25.50');
+    }
+
+    public static function invalidFormSettings(): array
+    {
+        $free = ['minutes' => 30];
+        $paid = ['minutes' => 60, 'price' => '12.00'];
+
+        return [
+            'one duration' => [['durations' => [$free]], 'durations'],
+            'seven durations' => [['durations' => array_fill(0, 7, $free)], 'durations'],
+            'duplicate minutes' => [['durations' => [$free, $free]], 'durations.1.minutes'],
+            'mixed prices' => [['durations' => [$free, $paid]], 'durations.1.price'],
+            'free options on paid type' => [['price' => '20', 'durations' => [$free, ['minutes' => 60]]], 'durations.0.price'],
+            'coaching' => [['durations' => [$free, ['minutes' => 60]], 'coaching_session_type_id' => 1], 'durations'],
+            'redirect with javascript' => [['redirect_url' => 'javascript:alert(1)'], 'redirect_url'],
+            'redirect with data' => [['redirect_url' => 'data:text/html,test'], 'redirect_url'],
+            'redirect without scheme' => [['redirect_url' => '//example.test'], 'redirect_url'],
+            'eleven questions' => [['questions' => array_fill(0, 11, ['handle' => 'a', 'label' => 'A', 'type' => 'text'])], 'questions'],
+            'radio without options' => [['questions' => [['handle' => 'a', 'label' => 'A', 'type' => 'radio']]], 'questions.0.options'],
+        ];
+    }
+
+    #[DataProvider('invalidFormSettings')]
+    public function test_invalid_form_settings_are_rejected(array $overrides, string $field): void
+    {
+        $this->postJson('/cp/booking/event-types', $this->data($overrides))->assertUnprocessable()->assertJsonValidationErrors($field);
+        $this->assertSame(0, EventType::query()->count());
+    }
+
     /** @param array<string, mixed> $overrides */
     private function data(array $overrides = []): array
     {

@@ -8,14 +8,16 @@ use Goldnead\StatamicBooking\Http\Controllers\Native\PickerAssetController;
 use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Models\Schedule;
 use Goldnead\StatamicBooking\Native\Feeds\FeedHealth;
+use Illuminate\Validation\ValidationException;
 
 class Picker
 {
     public function __construct(private readonly SlotFinder $finder) {}
 
     /** @return array<string, mixed> */
-    public function data(EventType $event, string $locale, int $days = 14, mixed $month = null): array
+    public function data(EventType $event, string $locale, int $days = 14, mixed $month = null, mixed $duration = null): array
     {
+        $selection = $this->selection($event, $duration);
         $days = max(1, min(42, $days));
         $locale = str_replace('_', '-', $locale);
         $language = strtolower(explode('-', $locale)[0]);
@@ -35,7 +37,7 @@ class Picker
         }
         $slots = [];
 
-        foreach ($this->finder->slots($event, $first, $last) as $slot) {
+        foreach ($this->finder->slots($selection, $first, $last) as $slot) {
             $local = $slot['start']->setTimezone($timezone)->locale($locale);
             $slots[$local->toDateString()]['day'] = $local->isoFormat('LL');
             $slots[$local->toDateString()]['times'][$slot['start']->toIso8601ZuluString()] = $local->isoFormat('LT');
@@ -43,9 +45,19 @@ class Picker
 
         $unavailable = $slots === [] && FeedHealth::anyBlocking();
 
-        return compact('event', 'days', 'locale', 'language', 'timezone', 'today', 'first', 'last', 'limit', 'slots', 'unavailable') + [
+        return compact('event', 'selection', 'days', 'locale', 'language', 'timezone', 'today', 'first', 'last', 'limit', 'slots', 'unavailable') + [
             'css' => PickerAssetController::url('picker.css'),
             'js' => PickerAssetController::url('picker.js'),
         ];
+    }
+
+    /** Die Terminart mit gewaehlter Dauer; eine unbekannte Dauer faellt auf die Standardart zurueck. */
+    public function selection(EventType $event, mixed $duration): EventType
+    {
+        try {
+            return $event->forDuration($duration);
+        } catch (ValidationException) {
+            return $event;
+        }
     }
 }

@@ -79,20 +79,26 @@
     </table>
 
     {{-- Available times and booking form --}}
-    <form method="post" action="{{ route('statamic-booking.native.book', $event->handle) }}">
+    @include('statamic-booking::native.duration')
+    <form method="post" action="{{ route('statamic-booking.native.book', $event->handle) }}" data-booking-form>
         @csrf
         <input type="hidden" name="_booking_calendar" value="{{ $id }}">
-        <input type="hidden" name="timezone" value="{{ $timezone }}">
+        <input type="hidden" name="_booking_type" value="{{ $event->handle }}">
+        <input type="hidden" name="language" value="{{ $language }}">
+        @if (count($event->durations ?? []) > 1)
+            <input type="hidden" name="duration" value="{{ $selection->duration_minutes }}">
+            <p id="{{ $id }}-duration-error" data-field-error="duration" @if (!$formErrors->has('duration')) hidden @endif>{{ $formErrors->first('duration') }}</p>
+        @endif
         <label class="booking-calendar__trap" aria-hidden="true">
             Website <input type="text" name="website" tabindex="-1" autocomplete="off">
         </label>
-        @if ($event->price_cents !== null)
+        @if ($event->price_cents !== null && count($event->durations ?? []) <= 1)
             <p>{{ \Illuminate\Support\Number::currency($event->price_cents / 100, $event->getAttribute('currency'), $locale) }}</p>
         @endif
         @if ($event->requires_confirmation)
             <p>{{ $t('confirmation') }}</p>
         @endif
-        <p>{{ $t('timezone') }} <span data-zone>{{ $timezone }}</span></p>
+        @include('statamic-booking::native.timezone')
         <template data-time><label><input type="radio" name="start" required aria-describedby="{{ $id }}-start"></label></template>
         <div data-slot-list>
             @if ($times)
@@ -127,38 +133,7 @@
             </div>
         @endforeach
 
-        @foreach ($event->questions ?? [] as $question)
-            @php
-                $field = 'answers.'.$question['handle'];
-                $questionId = $id.'-answer-'.$loop->index;
-                $name = 'answers['.$question['handle'].']';
-                $value = $previous ? old($field) : null;
-                $value = is_scalar($value) ? (string) $value : '';
-                $required = $question['required'] ?? false;
-            @endphp
-            <div>
-                <label for="{{ $questionId }}">{{ $question['label'] }}</label>
-                @if ($question['type'] === 'textarea')
-                    <textarea id="{{ $questionId }}" name="{{ $name }}" aria-describedby="{{ $questionId }}-error"
-                        @required($required)>{{ $value }}</textarea>
-                @elseif ($question['type'] === 'select')
-                    <select id="{{ $questionId }}" name="{{ $name }}" aria-describedby="{{ $questionId }}-error" @required($required)>
-                        <option value="">{{ $t('choose') }}</option>
-                        @foreach ($question['options'] ?? [] as $option)
-                            <option value="{{ $option }}" @selected($value === $option)>{{ $option }}</option>
-                        @endforeach
-                    </select>
-                @elseif ($question['type'] === 'checkbox')
-                    <input id="{{ $questionId }}" type="checkbox" name="{{ $name }}" value="1"
-                        aria-describedby="{{ $questionId }}-error" @checked($value === '1') @required($required)>
-                @else
-                    <input id="{{ $questionId }}" type="{{ $question['type'] === 'email' ? 'email' : 'text' }}"
-                        name="{{ $name }}" value="{{ $value }}" aria-describedby="{{ $questionId }}-error" @required($required)>
-                @endif
-                <p id="{{ $questionId }}-error" data-field-error="{{ $field }}"
-                    @if (!$formErrors->has($field)) hidden @endif>{{ $formErrors->first($field) }}</p>
-            </div>
-        @endforeach
+        @include('statamic-booking::native.questions')
         <p data-status aria-live="polite">@if (session('statamic-booking.check_email') === $event->handle){{ $t('check_email') }}@endif</p>
         <button type="submit" @disabled(!$times)>{{ $t($event->price_cents !== null ? 'pay' : 'book') }}</button>
     </form>

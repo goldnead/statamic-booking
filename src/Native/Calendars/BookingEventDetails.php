@@ -3,13 +3,15 @@
 namespace Goldnead\StatamicBooking\Native\Calendars;
 
 use Goldnead\StatamicBooking\Models\Booking;
+use Goldnead\StatamicBooking\Native\TypeSnapshot;
 
 class BookingEventDetails
 {
     /** @return array{summary: string, description: string, location: string|null} */
     public function forBooking(Booking $booking, bool $requested): array
     {
-        $type = $booking->eventType;
+        // Der Snapshot haelt Titel, Ort und Fragen so, wie der Gast sie gebucht hat.
+        $type = $booking->snapshot();
         $title = $type !== null ? $type->title : __('statamic-booking::native.google_event_fallback');
         $summary = __('statamic-booking::native.google_event_summary', ['title' => $title, 'name' => $this->line((string) $booking->name)]);
         if ($requested) {
@@ -19,9 +21,10 @@ class BookingEventDetails
         $location = $booking->meeting_url ?? ($type !== null && $type->location_type !== 'link' ? $type->location_value : null);
 
         $description = [__('statamic-booking::native.google_event_guest', ['name' => $this->line((string) $booking->name), 'email' => $this->line((string) $booking->email)])];
-        foreach ((array) ($booking->meta['answers'] ?? []) as $key => $answer) {
-            if (is_scalar($answer) && (string) $answer !== '') {
-                $description[] = $this->line((string) $key).': '.mb_substr($this->line((string) $answer), 0, 500);
+        foreach (TypeSnapshot::answers($booking) as $answer) {
+            $text = $this->line(TypeSnapshot::answerText($answer['value']));
+            if ($text !== '') {
+                $description[] = $this->line($answer['label']).': '.mb_substr($text, 0, 500);
             }
         }
 
