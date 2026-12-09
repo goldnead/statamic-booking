@@ -167,7 +167,7 @@ class LanguageTest extends TestCase
         $embed = self::PREFIX.'/embed/intro';
         $this->get($embed)->assertOk()->assertSee('lang="en"', false)->assertSee('>Book<', false)->assertSee('1:00 PM')->assertDontSee('Buchen');
         // Only a shipped language is taken from the query.
-        $this->get($embed.'?lang=de')->assertOk()->assertSee('>Buchen<', false)->assertSee('13:00')->assertDontSee('PM');
+        $this->get($embed.'?lang=de')->assertOk()->assertSee('>Buchen<', false)->assertSee('13:00')->assertDontSee('1:00 PM'); // not bare "PM": the random form proof can contain it
         $this->get($embed.'?lang=xx')->assertSee('>Book<', false);
         $this->get($embed.'?lang=../../etc')->assertSee('>Book<', false);
 

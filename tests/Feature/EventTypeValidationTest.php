@@ -87,7 +87,8 @@ class EventTypeValidationTest extends TestCase
         $type = EventType::query()->sole();
         $this->assertSame(60, $type->duration_minutes);
         $this->assertSame(2550, $type->price_cents);
-        $this->assertSame([
+        // assertEquals: MySQL's JSON type reorders object keys.
+        $this->assertEquals([
             ['minutes' => 60, 'price_cents' => 2550, 'label' => 'Regular'],
             ['minutes' => 90, 'price_cents' => 3000, 'label' => null],
         ], $type->durations);
