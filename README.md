@@ -207,6 +207,9 @@ Each one switches on only when the named addon is installed:
 | `class` | Additional CSS class on the calendar |
 | `month` | Optional start month as `YYYY-MM`, defaults to the current month |
 | `first_weekday` | `1` for Monday (default), `7` for Sunday |
+| `steps` | `true` shows the labels "Choose a day", "Choose a time" and "Your details" above the three parts of the flow. Each carries a box that gets a drawn tick once the step is done (a day is chosen, a time is chosen, name and email are filled). Default `false` |
+| `intro` | Trusted HTML from your template, shown beside the booking flow (from 64rem viewport width; stacked above it on narrow screens, sticky on wide ones). Adds the class `booking-calendar--split`. Default: none |
+| `counts` | `false` hides the number of free times under each day (the day's accessible name still carries it). Default `true` |
 
 The calendar shows free days in a month grid. The month navigation runs from the current month
 to the last month of the event type's booking horizon (`max_days_ahead`). The month and the
@@ -238,6 +241,24 @@ Set the variables on `.booking-calendar` or on an ancestor.
 | `--booking-radius`, `--booking-gap` | Corners and spacing |
 | `--booking-max-width`, `--booking-day-size` | Maximum calendar width and minimum height of the day cells |
 | `--booking-font` | Font family, inherited by default |
+| `--booking-tile` | Fill of a day with free times, a soft tile (default transparent) |
+| `--booking-day-border` | Border of a day, set `transparent` for tiles without a frame (default `--booking-border`) |
+| `--booking-day-gap` | Space between the day cells (default `0`) |
+| `--booking-month-size` | Font size of the month name above the grid, which sits centred with the two arrows at its right edge |
+| `--booking-time-gap` | Space between the times (default `.5rem`) |
+| `--booking-columns` | Width of the day grid when it stands beside the times (default `23rem`) |
+| `--booking-split-gap`, `--booking-intro-top` | Gap between `intro` and flow, and the sticky offset of `intro` (defaults `4.5rem`, `2rem`) |
+
+The days and the times stand side by side once the flow is at least `40rem` wide (a container query
+on the flow, so it works at any place of the page, not only by viewport width); the name, email and
+question fields and the button then run below both. Times are grouped under "Morning", "Afternoon"
+and "Evening" (before 12:00, before 18:00, from 18:00), in the guest's time zone when JavaScript
+runs. The times rise in one after another when a day is chosen, and the day tiles fade to their
+state; both stop under `prefers-reduced-motion`. The stagger uses `sibling-index()` and is simply
+absent in browsers without it.
+
+The addon rules below the root rule are written with `:where()`, so a class of yours with the
+same selectors (`.calendar-adg [data-day]`) always wins, wherever the stylesheet is loaded.
 
 ```css
 /* class="calendar-dark" on a dark background */

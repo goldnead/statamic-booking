@@ -198,6 +198,42 @@ class CalendarTagTest extends TestCase
         }
     }
 
+    public function test_layout_options_are_off_by_default(): void
+    {
+        $html = $this->render();
+
+        $this->assertStringNotContainsString('booking-calendar__step', $html);
+        $this->assertStringNotContainsString('booking-calendar__intro', $html);
+        $this->assertStringNotContainsString('booking-calendar--split', $html);
+        $this->assertStringNotContainsString('booking-calendar--no-counts', $html);
+        // The three parts of the flow are always there: days, times, details.
+        foreach (['booking-calendar__days', 'booking-calendar__when', 'booking-calendar__details'] as $part) {
+            $this->assertStringContainsString($part, $html);
+        }
+    }
+
+    public function test_steps_intro_and_counts_options(): void
+    {
+        $html = $this->render('{{ booking:calendar type="intro" locale="de-DE" steps="true" counts="false" intro="<h1>Such dir einen Termin.</h1>" }}');
+
+        foreach (['day' => 'Tag wählen', 'time' => 'Uhrzeit wählen', 'details' => 'Deine Angaben'] as $stage => $label) {
+            $this->assertMatchesRegularExpression('/data-stage="'.$stage.'">.*?<\/svg>'.preg_quote($label, '/').'<\/p>/s', $html);
+        }
+        $this->assertStringContainsString('<div class="booking-calendar__intro"><h1>Such dir einen Termin.</h1></div>', $html);
+        $this->assertStringContainsString('booking-calendar--split', $html);
+        $this->assertStringContainsString('booking-calendar--no-counts', $html);
+    }
+
+    public function test_times_are_grouped_by_part_of_the_day_without_javascript(): void
+    {
+        Schedule::current()->update(['weekly' => ['mon' => [['11:00', '11:30'], ['13:00', '13:30'], ['19:00', '19:30']]]]);
+        $html = $this->render('{{ booking:calendar type="intro" locale="de-DE" }}');
+
+        $this->assertStringContainsString('data-parts="Vormittag|Nachmittag|Abend"', $html);
+        $this->assertMatchesRegularExpression('/<span data-part>Vormittag<\/span>.*?<span data-part>Nachmittag<\/span>.*?<span data-part>Abend<\/span>/s', $html);
+        $this->assertSame(3, substr_count($html, '<span data-part>'));
+    }
+
     public function test_the_published_calendar_view_takes_precedence(): void
     {
         $paths = ServiceProvider::pathsToPublish(ServiceProvider::class, 'statamic-booking-calendar');

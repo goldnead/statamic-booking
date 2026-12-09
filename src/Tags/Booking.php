@@ -36,7 +36,12 @@ class Booking extends Tags
             in_array($this->params->get('first_weekday'), [7, '7'], true),
             $this->requestedDuration($event),
             request()->query('booking_day'),
-        ) + ['class' => (string) $this->params->get('class', '')])->render();
+        ) + [
+            'class' => (string) $this->params->get('class', ''),
+            'steps' => $this->params->bool('steps', false),
+            'counts' => $this->params->bool('counts', true),
+            'intro' => (string) $this->params->get('intro', ''),
+        ])->render();
     }
 
     public function picker(): string

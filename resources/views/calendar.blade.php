@@ -18,10 +18,21 @@
     $seats ??= [];
     $seatsLeft = fn (int $count) => trans_choice('statamic-booking::native.picker_seats_left', $count, [], $language);
     [$seatsOne, $seatsMany] = array_pad(explode('|', __('statamic-booking::native.picker_seats_left', [], $language)), 2, '');
+    // Layout options (tag parameters `steps`, `intro`, `counts`); a view published before they existed gets the old defaults.
+    $steps ??= false;
+    $intro ??= '';
+    $counts ??= true;
+    // Times grouped by part of the day, in the schedule's zone (the script regroups them in the guest's zone).
+    $partNames = [$c('part_morning'), $c('part_afternoon'), $c('part_evening')];
+    $partOf = fn (string $start) => ($hour = \Carbon\CarbonImmutable::parse($start)->setTimezone($timezone)->hour) < 12 ? 0 : ($hour < 18 ? 1 : 2);
+    $stepLabel = fn (string $stage) => $steps
+        ? '<p class="booking-calendar__step" data-stage="'.$stage.'"><svg viewBox="0 0 64 50" aria-hidden="true" focusable="false"><path pathLength="1" d="M6 28C10 31 15 37 22 45.5C28 34 44 14 60.5 3.2"/></svg>'.e($c('step_'.$stage)).'</p>'
+        : '';
 @endphp
 {!! empty($standalone) ? '<link rel="stylesheet" href="'.e($css).'">' : '' !!}
 <script type="module" src="{{ $js }}"></script>
-<section id="{{ $id }}" class="booking-calendar {{ $class }}" lang="{{ $locale }}" data-booking-calendar
+<section id="{{ $id }}" class="booking-calendar {{ $class }}@if ($intro !== '') booking-calendar--split @endif @if (!$counts) booking-calendar--no-counts @endif" lang="{{ $locale }}" data-booking-calendar
+    data-parts="{{ implode('|', $partNames) }}"
     data-slots="{{ route('statamic-booking.native.slots', $event->handle) }}"
     data-month="{{ $month }}" data-today="{{ $today->toDateString() }}" data-limit="{{ $lastMonth }}"
     data-week-start="{{ $weekStart }}" data-selected="{{ $selected }}"
@@ -31,7 +42,16 @@
     data-conflict="{{ $t('conflict') }}" data-validation="{{ $t('validation') }}"
     data-check-email="{{ $t('check_email') }}" data-unavailable="{{ $t('unavailable') }}"@if ($event->isGroup()) data-seats-one="{{ $seatsOne }}" data-seats-many="{{ $seatsMany }}"@endif>
 
+    @if ($intro !== '')
+        {{-- Trusted markup from the template (tag parameter `intro`): the context beside the booking flow. --}}
+        <div class="booking-calendar__intro">{!! $intro !!}</div>
+    @endif
+    <div class="booking-calendar__flow"><div class="booking-calendar__body">
+    @include('statamic-booking::native.duration')
     {{-- Month navigation and day grid --}}
+    <div class="booking-calendar__days">
+    {!! $stepLabel('day') !!}
+    <div class="booking-calendar__month">
     <nav class="booking-calendar__navigation" aria-label="{{ $t('days') }}">
         @foreach ([-1 => 'previous', 1 => 'next'] as $step => $direction)
             @php
@@ -88,11 +108,12 @@
             @endfor
         </tbody>
     </table>
+    </div>
+    </div>
 
     {{-- Available times and booking form --}}
-    @include('statamic-booking::native.duration')
     <form method="post" action="{{ $embedAction ?? route('statamic-booking.native.book', $event->handle) }}" data-booking-form>
-        {!! $embedded ? '<input type="hidden" name="_embed_proof" value="'.e($embedProof).'">' : csrf_field() !!}        @if (!empty($bookingError))<p role="alert">{{ $bookingError }}</p>@endif<input type="hidden" name="_booking_calendar" value="{{ $id }}">
+        {!! $embedded ? '<input type="hidden" name="_embed_proof" value="'.e($embedProof).'">' : csrf_field() !!}<input type="hidden" name="_booking_calendar" value="{{ $id }}">
         <input type="hidden" name="_booking_type" value="{{ $event->handle }}">
         <input type="hidden" name="language" value="{{ $language }}">
         @if (count($event->durations ?? []) > 1)
@@ -102,6 +123,9 @@
         <label class="booking-calendar__trap" aria-hidden="true">
             {{ $t('trap') }} <input type="text" name="website" tabindex="-1" autocomplete="off">
         </label>
+        <div class="booking-calendar__when">
+        {!! $stepLabel('time') !!}
+        @if (!empty($bookingError))<p role="alert">{{ $bookingError }}</p>@endif
         @if ($event->price_cents !== null && count($event->durations ?? []) <= 1)
             <p>{{ \Illuminate\Support\Number::currency($event->price_cents / 100, $event->getAttribute('currency'), $locale) }}</p>
         @endif
@@ -115,7 +139,11 @@
                 <fieldset>
                     <legend id="{{ $id }}-chosen">{{ \Carbon\CarbonImmutable::parse($selected, $timezone)->locale($locale)->isoFormat('LL') }}</legend>
                     <div class="booking-calendar__times">
+                        @php $lastPart = null; @endphp
                         @foreach ($times as $start => $time)
+                            @if (($part = $partOf($start)) !== $lastPart)
+                                <span data-part>{{ $partNames[$lastPart = $part] }}</span>
+                            @endif
                             <label>
                                 <input type="radio" name="start" value="{{ $start }}" required
                                     aria-describedby="{{ $id }}-start" @checked($valueFor('start') === $start)>
@@ -129,8 +157,11 @@
             @endif
         </div>
         <p id="{{ $id }}-start" data-field-error="start" role="alert" @if (!$formErrors->has('start')) hidden @endif>{{ $formErrors->first('start') }}</p>
+        </div>
 
         {{-- Guest details and event-specific questions --}}
+        <div class="booking-calendar__details">
+        {!! $stepLabel('details') !!}
         @foreach (['name' => 'text', 'email' => 'email'] as $field => $inputType)
             <div>
                 <label for="{{ $id }}-{{ $field }}">{{ $t($field) }}</label>
@@ -146,5 +177,7 @@
         @include('statamic-booking::native.questions')
         <p data-status aria-live="polite">@if (!$embedded && session('statamic-booking.check_email') === $event->handle){{ $t('check_email') }}@endif</p>
         <button type="submit" @disabled(!$times)>{{ $t($event->price_cents !== null ? 'pay' : 'book') }}</button>
+        </div>
     </form>
+    </div></div>
 </section>

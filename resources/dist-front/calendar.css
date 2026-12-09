@@ -1,134 +1,52 @@
-/* Theme on .booking-calendar: --booking-accent, --booking-accent-text,
-   --booking-bg, --booking-text, --booking-muted, --booking-border,
-   --booking-radius, --booking-gap, --booking-max-width, --booking-day-size,
-   --booking-font. */
 .booking-calendar {
-    position: relative;
-    box-sizing: border-box;
-    max-width: var(--booking-max-width, 32rem);
-    color: var(--booking-text, #1d2733);
-    background: var(--booking-bg, #fff);
-    font-family: var(--booking-font, inherit);
-    overflow-wrap: anywhere;
+    --_b: var(--booking-border, #d5dbe2); --_r: var(--booking-radius, .4rem); --_g: var(--booking-gap, .75rem);
+    --_a: var(--booking-accent, #204fb0); --_t: var(--booking-accent-text, #fff); --_m: var(--booking-muted, #566373);
+    position: relative; box-sizing: border-box; max-width: var(--booking-max-width, 32rem); color: var(--booking-text, #1d2733); background: var(--booking-bg, #fff); font-family: var(--booking-font, inherit); overflow-wrap: anywhere;
 }
-
-.booking-calendar table {
-    width: 100%;
-    table-layout: fixed;
-    border-collapse: collapse;
-    text-align: center;
+:where(.booking-calendar) {
+    & table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: var(--booking-day-gap, 0); text-align: center; }
+    & caption { padding: 0 0 var(--_g); font-size: var(--booking-month-size, inherit); font-weight: 700; line-height: 44px; }
+    & th, & td { padding: 0; }
+    & [data-day], & [data-step] { box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: max(44px, var(--booking-day-size, 44px)); border: 1px solid var(--booking-day-border, var(--_b)); border-radius: var(--_r); color: inherit; }
+    & a[data-day] { background: var(--booking-tile, transparent); transition: background-color .2s; }
+    & [data-step] { min-width: 44px; }
+    & [aria-disabled="true"] { color: var(--_m); }
+    & span[data-day] { border-color: transparent; }
+    & [aria-current="date"] { font-weight: 700; text-decoration: underline; }
+    & [aria-selected="true"] [data-day] { background: var(--_a); color: var(--_t); box-shadow: inset 0 0 0 2px currentColor; font-weight: 700; }
+    & :focus-visible { outline: 2px solid currentColor; outline-offset: -3px; }
+    & form { display: grid; gap: var(--_g); }
+    & fieldset { min-inline-size: 0; border: 1px solid var(--_b); border-radius: var(--_r); }
+    & [data-slot-list] label { display: inline-flex; align-items: center; gap: .35rem; min-height: 44px; padding-inline: .5rem; }
+    & input:not([type="radio"], [type="checkbox"]), & select, & textarea, & button { box-sizing: border-box; width: 100%; min-height: 44px; font: inherit; color: inherit; background: var(--booking-bg, #fff); border: 1px solid var(--_b); border-radius: var(--_r); padding: .5rem; }
+    & input[type="checkbox"] { min-width: 44px; min-height: 44px; vertical-align: middle; }
+    & button { color: var(--_t); background: var(--_a); }
+    & button:disabled { opacity: .65; }
+    & [hidden] { display: none; }
+    & [data-part] { flex: 0 0 100%; color: var(--_m); font-size: .85em; }
 }
-
-.booking-calendar caption {
-    padding-block: var(--booking-gap, .75rem);
-    font-weight: 700;
+.booking-calendar__month { position: relative; }
+.booking-calendar__navigation { position: absolute; inset: 0 0 auto auto; display: flex; gap: .25rem; }
+.booking-calendar__times { display: flex; flex-wrap: wrap; gap: var(--booking-time-gap, .5rem); }
+.booking-calendar__trap { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
+.booking-calendar--no-counts [data-day] small { display: none; }
+.booking-calendar__step { display: flex; align-items: center; gap: .6em; margin: 0 0 var(--booking-gap, .75rem); font-weight: 700; }
+.booking-calendar__step svg { box-sizing: border-box; flex: none; width: 1.3em; height: 1.3em; padding: .2em; border: 1.5px solid var(--booking-border, #d5dbe2); border-radius: 3px; fill: none; stroke: currentColor; stroke-width: 5; stroke-linecap: round; stroke-linejoin: round; }
+.booking-calendar__step path { stroke-dasharray: 1; stroke-dashoffset: 1; }
+.booking-calendar:has([aria-selected="true"]) [data-stage="day"] path, .booking-calendar:has([name="start"]:checked) [data-stage="time"] path, .booking-calendar:has([name="name"]:valid):has([name="email"]:valid) [data-stage="details"] path { stroke-dashoffset: 0; }
+.booking-calendar__flow { container-type: inline-size; }
+@container (min-width: 40rem) {
+    .booking-calendar__body { display: grid; grid-template-columns: minmax(0, var(--booking-columns, 23rem)) minmax(0, 1fr); gap: var(--booking-gap, .75rem) calc(var(--booking-gap, .75rem) * 2.5); align-items: start; }
+    .booking-calendar__body > form { display: contents; }
+    .booking-calendar__body > [data-duration-form], .booking-calendar__details { grid-column: 1 / -1; }
 }
-
-.booking-calendar th,
-.booking-calendar td {
-    padding: 0;
+.booking-calendar__intro { margin-bottom: var(--booking-gap, 1rem); }
+@media (min-width: 64rem) {
+    .booking-calendar--split { display: grid; grid-template-columns: minmax(0, 4fr) minmax(0, 8fr); gap: var(--booking-split-gap, 4.5rem); align-items: start; }
+    .booking-calendar__intro { position: sticky; top: var(--booking-intro-top, 2rem); margin: 0; }
 }
-
-.booking-calendar__navigation {
-    display: flex;
-    justify-content: space-between;
-}
-
-.booking-calendar [data-day],
-.booking-calendar [data-step] {
-    box-sizing: border-box;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
-    min-height: max(44px, var(--booking-day-size, 44px));
-    border: 1px solid var(--booking-border, #d5dbe2);
-    border-radius: var(--booking-radius, .4rem);
-    color: inherit;
-}
-
-.booking-calendar [data-step] {
-    min-width: 44px;
-}
-
-.booking-calendar [aria-disabled="true"] {
-    color: var(--booking-muted, #566373);
-}
-
-.booking-calendar [aria-current="date"] {
-    font-weight: 700;
-    text-decoration: underline;
-}
-
-.booking-calendar [aria-selected="true"] [data-day] {
-    background: var(--booking-accent, #204fb0);
-    color: var(--booking-accent-text, #fff);
-    box-shadow: inset 0 0 0 2px currentColor;
-    font-weight: 700;
-}
-
-.booking-calendar :focus-visible {
-    outline: 2px solid currentColor;
-    outline-offset: -3px;
-}
-
-.booking-calendar form {
-    display: grid;
-    gap: var(--booking-gap, .75rem);
-}
-
-.booking-calendar fieldset {
-    min-inline-size: 0;
-    border: 1px solid var(--booking-border, #d5dbe2);
-    border-radius: var(--booking-radius, .4rem);
-}
-
-.booking-calendar [data-slot-list] label {
-    display: inline-flex;
-    align-items: center;
-    gap: .35rem;
-    min-height: 44px;
-    padding-inline: .5rem;
-}
-
-.booking-calendar input:not([type="radio"], [type="checkbox"]),
-.booking-calendar select,
-.booking-calendar textarea,
-.booking-calendar button {
-    box-sizing: border-box;
-    width: 100%;
-    min-height: 44px;
-    font: inherit;
-    color: inherit;
-    background: var(--booking-bg, #fff);
-    border: 1px solid var(--booking-border, #d5dbe2);
-    border-radius: var(--booking-radius, .4rem);
-    padding: .5rem;
-}
-
-.booking-calendar input[type="checkbox"] {
-    min-width: 44px;
-    min-height: 44px;
-    vertical-align: middle;
-}
-
-.booking-calendar button {
-    color: var(--booking-accent-text, #fff);
-    background: var(--booking-accent, #204fb0);
-}
-
-.booking-calendar button:disabled {
-    opacity: .65;
-}
-
-.booking-calendar__trap {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-}
-
-.booking-calendar [hidden] {
-    display: none;
+@media (prefers-reduced-motion: no-preference) {
+ .booking-calendar [data-slot-list] fieldset > :not(legend) > * { animation: booking-in .4s cubic-bezier(.23, 1, .32, 1) backwards; animation-delay: calc(sibling-index() * 25ms); }
+ .booking-calendar__step path { transition: stroke-dashoffset .5s cubic-bezier(.5, 0, .2, 1); }
+ @keyframes booking-in { from { opacity: 0; transform: translateY(8px); } }
 }

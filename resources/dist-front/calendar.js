@@ -1,4 +1,4 @@
-import { clearFieldErrors, durationChoice, nextUrl, seatNote, seatsOf, showFieldErrors, slotsUrl, timezones } from './booking-options.js';
+import { clearFieldErrors, dayParts, durationChoice, nextUrl, seatNote, seatsOf, showFieldErrors, slotsUrl, timezones } from './booking-options.js';
 
 const iso = date => date.toISOString().slice(0, 10);
 const shift = (date, days) => new Date(+date + days * 86400000);
@@ -72,18 +72,21 @@ for (const calendar of document.querySelectorAll('[data-booking-calendar]')) {
 		for (const input of list.querySelectorAll('input')) {
 			input.nextSibling.textContent = (guestDate(input.value) === selected ? time : datedTime)(new Date(input.value));
 		}
+		dayParts(list, data.parts.split('|'), zone);
 	}
 	function times() {
 		const starts = groups.get(selected);
 		if (!starts) return list.replaceChildren(element('p', unavailable ? data.unavailable : groups.size ? data.chooseDay : data.empty));
 		const fieldset = element('fieldset');
-		fieldset.append(element('legend', dateLabel(new Date(selected))));
+		const box = element('div');
+		box.className = 'booking-calendar__times';
+		fieldset.append(element('legend', dateLabel(new Date(selected))), box);
 		for (const start of starts) {
 			const label = find('[data-time]').content.firstElementChild.cloneNode(true);
 			label.firstElementChild.value = start;
 			label.append(document.createTextNode(''));
 			if (seats.has(start)) label.append(seatNote(data, seats.get(start)));
-			fieldset.append(label);
+			box.append(label);
 		}
 		list.replaceChildren(fieldset);
 		showLocalTimes();
