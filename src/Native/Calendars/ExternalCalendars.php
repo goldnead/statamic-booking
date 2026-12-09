@@ -5,6 +5,7 @@ namespace Goldnead\StatamicBooking\Native\Calendars;
 use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Contracts\RefreshesBusySource;
 use Goldnead\StatamicBooking\Models\Booking;
+use Goldnead\StatamicBooking\Models\Host;
 use Goldnead\StatamicBooking\Native\Conference\Conference;
 use Goldnead\StatamicBooking\Native\Conference\SyncZoomMeeting;
 use Goldnead\StatamicBooking\Native\Conference\ZoomMeetingSync;
@@ -33,14 +34,19 @@ class ExternalCalendars
                     self::queue(new SyncZoomMeeting($externalId));
                 }
 
-                foreach (TargetCalendar::writers() as $writer) {
-                    if (! $writer->writes()) {
-                        continue;
+                // One job per event this booking is part of: its own, the session's (a group guest) or one for each
+                // participant (a collective booking). Each goes to the first writer that has a target for its host.
+                $subjects = $current === null ? [CalendarSubject::resolve($externalId)] : CalendarSubject::subjectsFor($current);
+                foreach ($subjects as $subject) {
+                    foreach (TargetCalendar::writers() as $writer) {
+                        if (! $writer->writes($subject->host)) {
+                            continue;
+                        }
+
+                        self::queue($writer->job($subject->key));
+
+                        break;
                     }
-
-                    self::queue($writer->job($externalId));
-
-                    return;
                 }
             } catch (Throwable $e) {
                 Log::warning('statamic-booking: the calendar sync could not be queued.', [
@@ -51,11 +57,14 @@ class ExternalCalendars
         });
     }
 
-    /** The lock every sync job of one booking shares (calendar writers and the Zoom meeting), also taken by the immediate attempt. */
-    public static function lockKey(string $externalId): string
+    /**
+     * The lock every sync job of one event shares (calendar writers and, for a booking, the Zoom meeting), also taken by the
+     * immediate attempt. `$key` is a calendar key ({@see CalendarSubject}); a booking's is its `external_id`.
+     */
+    public static function lockKey(string $key): string
     {
-        // The key Laravel's `WithoutOverlapping($externalId)->shared()` takes with its default prefix.
-        return (new WithoutOverlapping($externalId))->shared()->getLockKey(new \stdClass);
+        // The key Laravel's `WithoutOverlapping($key)->shared()` takes with its default prefix.
+        return (new WithoutOverlapping($key))->shared()->getLockKey(new \stdClass);
     }
 
     public static function queue(ShouldQueue $job): void
@@ -93,27 +102,38 @@ class ExternalCalendars
         }
     }
 
-    /** @return iterable<string> */
-    public static function previousBookings(string $provider): iterable
+    /**
+     * Keys that another provider still holds an event for, while `$provider` is now the target of their host (of `$host`, when given).
+     *
+     * @return iterable<string>
+     */
+    public static function previousBookings(string $provider, ?Host $host = null): iterable
     {
         foreach (TargetCalendar::writers() as $writer) {
-            if ($writer->key() !== $provider) {
-                yield from $writer->mappedBookings();
+            if ($writer->key() === $provider) {
+                continue;
+            }
+
+            foreach ($writer->mappedBookings() as $key) {
+                $subject = CalendarSubject::resolve($key);
+                if ((TargetCalendar::current($subject->host)['provider'] ?? null) === $provider && ($host === null || $subject->host->id === $host->id)) {
+                    yield $key;
+                }
             }
         }
     }
 
     /** Erst aufräumen, wenn der neue Anbieter den gewünschten Zustand geschrieben hat. */
-    public static function removePrevious(string $provider, string $externalId): void
+    public static function removePrevious(string $provider, string $key): void
     {
-        if ((TargetCalendar::current()['provider'] ?? null) !== $provider) {
+        if ((TargetCalendar::current(CalendarSubject::resolve($key)->host)['provider'] ?? null) !== $provider) {
             return;
         }
 
         foreach (TargetCalendar::writers() as $writer) {
             if ($writer->key() !== $provider) {
                 try {
-                    $writer->remove($externalId);
+                    $writer->remove($key);
                 } catch (Throwable $e) {
                     // Die Zuordnung bleibt für den nächsten Abgleich erhalten.
                     report($e);

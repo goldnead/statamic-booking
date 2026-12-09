@@ -110,6 +110,8 @@ return [
     'google_event_fallback' => 'Appointment',
     'google_event_guest' => 'Guest: :name (:email)',
     'google_event_guest_without_email' => 'Guest: :name',
+    'group_event_summary' => ':title (:taken/:capacity)',
+    'group_event_guests' => 'Guests (:count):',
     'booking_limit' => 'No further booking is possible for this email address right now. Please get in touch directly.',
     'calendar_previous' => 'Previous month',
     'calendar_next' => 'Next month',
