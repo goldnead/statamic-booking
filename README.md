@@ -358,6 +358,43 @@ guest email addresses, phone numbers and form answers.
 
 Unter **Buchungen → Kalenderansicht** zeigt die Wochen- oder Monatsansicht Buchungen, buchbare Zeitfenster und Sperren in der Gastgeber-Zeitzone. Ein Klick öffnet die Buchungsdetails mit einem Link zur Buchungsliste. Dort lassen sich Buchungen weiterhin bestätigen oder absagen. Die Ansicht benötigt das Recht `access bookings utility`.
 
+## Google Calendar
+
+Two-way link to the host's Google Calendar through OAuth (Control Panel: **Bookings → Google calendar**).
+Every site brings its own Google Cloud project, so no Google verification process is involved:
+
+1. In the [Google Cloud Console](https://console.cloud.google.com/) create a project, enable the **Google Calendar API**
+   and create an OAuth client of type **Web application**.
+2. Register the redirect URI shown on the Control Panel page (`<cp>/booking/google/callback`).
+3. Put the client in your `.env`: `BOOKING_GOOGLE_CLIENT_ID` and `BOOKING_GOOGLE_CLIENT_SECRET`.
+4. Open the page and press **Connect to Google**. Keep the consent screen on **In production** with yourself as the
+   only user. In "Testing" Google ends the refresh token after seven days
+   ([Google: refresh token expiration](https://developers.google.com/identity/protocols/oauth2#expiration)).
+
+The addon asks for two scopes, nothing broader: `calendar.freebusy` and `calendar.events.owned`.
+
+- **Reading.** Busy times of the chosen calendar (`primary` or a calendar ID) are one more source next to the calendar
+  feeds. They are copied every ten minutes by `statamic:booking:google` (scheduled) and refreshed when they are older
+  than a minute while somebody books. The same health rule as for feeds applies: if Google cannot be read for
+  `native.feeds.max_age_minutes` or the link needs a new consent, `native.feeds.when_unhealthy` decides (`block` closes
+  every slot and mails the host once, `ignore` keeps using the last copy).
+- **Writing.** Every new, confirmed, moved or cancelled booking is written as an event (`Guest name` in the title, the
+  guest is not invited). This happens **after** the booking transaction has committed, in a queued job (`SyncGoogleEvent`,
+  6 tries with growing pauses), so a Google outage never fails a booking. Run a queue worker for the retries; on the
+  `sync` queue the scheduled `statamic:booking:google` run catches up whatever failed. Events are `free` in Google by
+  default (`native.google.mark_busy` makes them `busy`): the booking table is authoritative, and a busy event would block
+  the guest's own old slot while rescheduling.
+- **Tokens** are stored encrypted (`encrypted` cast) and never serialised. **Disconnect** revokes the grant at Google,
+  deletes the tokens and the link between bookings and events; events already in Google stay.
+- **Lost authorisation.** When Google answers `invalid_grant` (revoked, expired, password changed, more than 100 tokens
+  per account and client) the connection switches to "new sign-in needed", reading falls under the health rule and the
+  host is mailed. Connect again; the next run writes everything that is missing.
+
+Not verified against the live service while this was written (no Cloud project at hand): whether `primary` is accepted as
+a calendar ID by `freebusy.query` (documented for the events methods, not for freebusy), whether `calendar.freebusy` counts
+as a sensitive scope that Google wants verified, and the largest range one `freebusy` call takes (the sync asks in chunks
+of 31 days). Re-check against the first real connection.
+
 ## Configuration
 
 Every key lives in `config/statamic-booking.php`.
