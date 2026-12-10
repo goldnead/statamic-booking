@@ -140,7 +140,7 @@ return [
     'currency' => 'Währungscode',
     'active' => 'Aktiv',
     'coaching_mode' => 'Coaching-Modus',
-    'coaching_mode_instructions' => 'Aus: normale Buchung. Sitzung erfassen: Jede Buchung wird im Coaching-Addon als Sitzung eingetragen, wenn der Gast dort als Klient:in bekannt ist. Guthaben voraussetzen: wie „Sitzung erfassen“, aber buchen kann nur, wer ein passendes Guthaben hat.',
+    'coaching_mode_instructions' => 'Aus: normale Buchung. Sitzung erfassen: Jede Buchung wird im Coaching-Addon als Sitzung eingetragen, wenn der Gast dort als Klient bekannt ist. Guthaben voraussetzen: wie „Sitzung erfassen“, aber buchen kann nur, wer ein passendes Guthaben hat.',
     'coaching_session_type_id' => 'Coaching-Typ',
     'coaching_session_type_id_instructions' => 'Welcher Sitzungstyp des Coaching-Addons gebucht wird. Bei „Guthaben voraussetzen“ zählen nur Pakete dieses Typs. Leer: kein bestimmter Typ.',
     'coaching_type_any' => 'Kein bestimmter Typ',
