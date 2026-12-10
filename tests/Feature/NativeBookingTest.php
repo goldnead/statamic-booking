@@ -176,6 +176,17 @@ class NativeBookingTest extends TestCase
         $this->assertSame(1, Booking::count());
     }
 
+    public function test_guest_cancellation_form_has_an_optional_reason_that_is_stored(): void
+    {
+        config(['mail.default' => 'array', 'queue.default' => 'sync']);
+        $result = $this->service->book($this->type, $this->start(), self::GUEST);
+        $url = self::PREFIX.'manage/'.$result['token'];
+
+        $this->get($url.'/cancel')->assertOk()->assertSee('name="reason"', false);
+        $this->post($url.'/cancel', ['reason' => 'Termin passt nicht mehr'])->assertRedirect($url);
+        $this->assertSame('Termin passt nicht mehr', $result['booking']->refresh()->meta['cancel_reason']);
+    }
+
     public function test_cancellation_and_confirmation_mails_render_calendar_attachments(): void
     {
         Event::fake([BookingCancelled::class]);

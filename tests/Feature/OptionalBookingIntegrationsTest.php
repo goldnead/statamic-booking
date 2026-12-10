@@ -185,7 +185,7 @@ class OptionalBookingIntegrationsTest extends TestCase
     {
         $definitions = app('email-templates.registry')->definitions;
         $this->assertSame(['booking-confirmed', 'booking-requested', 'booking-host', 'booking-cancelled', 'booking-cancelled-host', 'booking-reminder', 'booking-meeting-link'], array_keys($definitions));
-        $this->assertSame(['name', 'event_type', 'start_local', 'timezone', 'location', 'manage_url', 'first_name', 'email', 'start_text', 'status', 'meeting_url', 'timezone_note'], array_keys($definitions['booking-confirmed']['placeholders']));
+        $this->assertSame(['name', 'event_type', 'start_local', 'timezone', 'location', 'manage_url', 'first_name', 'email', 'start_text', 'status', 'meeting_url', 'timezone_note', 'reason_text'], array_keys($definitions['booking-confirmed']['placeholders']));
         $sender = new class implements SenderIdentityResolver
         {
             public array $brands = [];
@@ -252,6 +252,50 @@ class OptionalBookingIntegrationsTest extends TestCase
         $this->assertStringContainsString('https://meeting.example.com', $reminder->getHtmlBody());
         $this->assertSame('Link: Consultation', $link->getSubject());
         $this->assertStringNotContainsString('{{', $reminder->getHtmlBody().$link->getHtmlBody());
+    }
+
+    public function test_cancel_reason_shows_escaped_in_both_cancellation_mails_and_vanishes_without_reason(): void
+    {
+        $this->useBrandSender();
+        app('email-templates')->overrides = [
+            'booking-cancelled' => (object) ['subject' => 'Absage', 'body' => '<p>Hallo</p><p>Grund: {{ reason_text }}</p><p>Ende</p>'],
+            'booking-cancelled-host' => (object) ['subject' => 'Absage Host', 'body' => '<p>Hallo</p><p>Grund: {{ reason_text }}</p><p>Ende</p>'],
+        ];
+        $booking = $this->booking();
+        $type = $booking->eventType;
+        $mailer = app(BookingMailer::class);
+
+        $ohne = $booking->replicate();
+        $mailer->queue($ohne, 'guest@example.com', new \Goldnead\StatamicBooking\Native\Mail\BookingCancelledMail($ohne, $type, 'host@example.com'));
+        $mailer->queue($ohne, 'host@example.com', new \Goldnead\StatamicBooking\Native\Mail\BookingCancelledMail($ohne, $type, 'host@example.com', forHost: true));
+
+        $mit = $booking->replicate();
+        $mit->meta = ['cancel_reason' => 'Krank <script>alert(1)</script>'];
+        $mailer->queue($mit, 'guest@example.com', new \Goldnead\StatamicBooking\Native\Mail\BookingCancelledMail($mit, $type, 'host@example.com'));
+        $mailer->queue($mit, 'host@example.com', new \Goldnead\StatamicBooking\Native\Mail\BookingCancelledMail($mit, $type, 'host@example.com', forHost: true));
+
+        $messages = Mail::mailer('array')->getSymfonyTransport()->messages();
+        $this->assertCount(4, $messages);
+        foreach ([0, 1] as $i) {
+            $html = $messages[$i]->getOriginalMessage()->getHtmlBody();
+            $this->assertStringNotContainsString('Grund:', $html);
+            $this->assertStringContainsString('Ende', $html);
+        }
+        foreach ([2, 3] as $i) {
+            $html = $messages[$i]->getOriginalMessage()->getHtmlBody();
+            $this->assertStringContainsString('Grund: Krank &lt;script&gt;alert(1)&lt;/script&gt;', $html);
+            $this->assertStringNotContainsString('<script>', $html);
+        }
+    }
+
+    public function test_cancel_by_host_stores_the_reason_as_trimmed_text(): void
+    {
+        $this->useBrandSender();
+        $booking = $this->booking();
+        $booking->update(['scheduled_at' => now()->addDays(3)]);
+        app(\Goldnead\StatamicBooking\Native\BookingService::class)->cancelByHost($booking, '  '.str_repeat('ä', 600).'  ');
+
+        $this->assertSame(str_repeat('ä', 500), $booking->refresh()->meta['cancel_reason']);
     }
 
     public function test_link_without_target_is_dropped_with_its_paragraph_or_button(): void

@@ -52,6 +52,7 @@ return [
     'status_label' => 'Status:',
     'cancel_question' => 'Do you want to cancel this appointment?',
     'cancel_confirm' => 'Cancel appointment',
+    'cancel_reason' => 'Reason (optional)',
     'back_to_manage' => 'Back to appointment',
     'cancel_deadline' => '{0} You can cancel until the appointment starts.|{1} You can cancel up to one hour before the appointment.|[2,*] You can cancel up to :hours hours before the appointment.',
     'contact' => 'For questions, email us.',

@@ -363,9 +363,9 @@ class BookingService
         $this->notify($booking, $type, $token);
     }
 
-    public function cancel(Booking $b, ?CarbonImmutable $now = null): void
+    public function cancel(Booking $b, ?CarbonImmutable $now = null, ?string $reason = null): void
     {
-        DB::transaction(function () use ($b, $now): void {
+        DB::transaction(function () use ($b, $now, $reason): void {
             $booking = $this->lockBooking($b);
             $type = $booking->eventType;
             $now ??= CarbonImmutable::now();
@@ -375,6 +375,7 @@ class BookingService
             }
 
             $this->markRefundDue($booking);
+            $this->storeCancelReason($booking, $reason);
             $this->close($booking, Booking::STATUS_CANCELLED, $now);
             BookingCancelled::dispatch($booking, byGuest: true);
             $this->notifyCancellation($booking, $type);
@@ -382,9 +383,9 @@ class BookingService
         });
     }
 
-    public function cancelByHost(Booking $b): void
+    public function cancelByHost(Booking $b, ?string $reason = null): void
     {
-        DB::transaction(function () use ($b): void {
+        DB::transaction(function () use ($b, $reason): void {
             $booking = $this->lockBooking($b);
             $type = $booking->eventType;
 
@@ -394,6 +395,7 @@ class BookingService
             }
 
             $this->markRefundDue($booking);
+            $this->storeCancelReason($booking, $reason);
             $this->close($booking, Booking::STATUS_CANCELLED, CarbonImmutable::now());
             BookingCancelled::dispatch($booking, []);
             $this->notifyCancellation($booking, $type, tellGuestAboutRefund: true);
@@ -722,6 +724,15 @@ class BookingService
 
             return $cancelled;
         });
+    }
+
+    /** The optional reason of a cancellation: plain text, at most 500 characters, escaped wherever it is shown. */
+    private function storeCancelReason(Booking $booking, ?string $reason): void
+    {
+        $reason = mb_substr(trim((string) preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]/', '', (string) $reason)), 0, 500);
+        if ($reason !== '') {
+            $booking->meta = array_replace($booking->meta ?? [], ['cancel_reason' => $reason]);
+        }
     }
 
     private function markRefundDue(Booking $booking): void

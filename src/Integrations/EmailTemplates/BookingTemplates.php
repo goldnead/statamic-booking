@@ -46,6 +46,7 @@ class BookingTemplates
             'status' => 'Bestätigt',
             'meeting_url' => 'https://example.com/meet',
             'timezone_note' => '',
+            'reason_text' => 'Ich bin an dem Tag leider verhindert.',
         ] as $key => $example) {
             $placeholders[$key] = ['label' => $key, 'example' => $example];
         }
@@ -110,6 +111,12 @@ class BookingTemplates
                 return null;
             }
 
+            // A paragraph that only exists for an optional value (`Grund: {{ reason_text }}`) goes when the value is empty.
+            $body = (string) $template->body;
+            if (trim((string) ($variables['reason_text'] ?? '')) === '') {
+                $body = preg_replace('#<p>(?:(?!</p>).)*\{\{\s*reason_text\s*\}\}(?:(?!</p>).)*</p>\s*#s', '', $body) ?? $body;
+            }
+
             if (self::$variableProvider !== null && $bookingRef !== null) {
                 try {
                     $variables = (self::$variableProvider)($bookingRef, $kind) + $variables;
@@ -120,7 +127,7 @@ class BookingTemplates
 
             return [
                 'subject' => self::interpolate(trim($template->subject) ?: $subject, $variables, false),
-                'body' => self::dropLinksWithoutTarget(self::interpolate($template->body, $variables, true)),
+                'body' => self::dropLinksWithoutTarget(self::interpolate($body, $variables, true)),
                 // A template written for one event type says everything it wants to say itself.
                 'own' => $own,
             ];

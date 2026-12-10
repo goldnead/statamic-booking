@@ -267,7 +267,8 @@ class BookingController
         $booking = $this->byToken($token);
 
         try {
-            $this->bookings->cancel($booking);
+            $reason = $request->input('reason');
+            $this->bookings->cancel($booking, null, is_string($reason) ? $reason : null);
         } catch (CancelNotAllowedException) {
             return $this->conflict($request, 'closed', $token);
         }

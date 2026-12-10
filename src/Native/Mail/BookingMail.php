@@ -39,6 +39,9 @@ abstract class BookingMail extends Mailable
     /** The booking's external id, handed to the host app's variable provider ({@see BookingTemplates::variablesUsing()}). */
     public readonly string $bookingRef;
 
+    /** Optional reason given when the booking was cancelled (plain text). */
+    public readonly ?string $cancelReason;
+
     public readonly string $timezone;
 
     public readonly ?string $location;
@@ -61,6 +64,7 @@ abstract class BookingMail extends Mailable
         $this->guestEmail = $booking->email;
         $this->timezone = $booking->timezone ?? 'UTC';
         $this->location = Conference::location($booking, $type);
+        $this->cancelReason = is_string($booking->meta['cancel_reason'] ?? null) ? $booking->meta['cancel_reason'] : null;
         $this->answers = TypeSnapshot::answers($booking);
     }
 
@@ -80,6 +84,7 @@ abstract class BookingMail extends Mailable
             // Empty for Europe/Berlin (the German default needs no note), else " (America/New_York)".
             'timezone_note' => $this->timezone === 'Europe/Berlin' ? '' : ' ('.$this->timezone.')',
             'location' => $this->location,
+            'reason_text' => (string) ($this->cancelReason ?? ''),
             'manage_url' => $manageUrl,
             'status' => __('statamic-booking::native.status_'.$this->bookingStatus, [], $this->language),
         ], $this->typeHandle, $this->bookingRef);
