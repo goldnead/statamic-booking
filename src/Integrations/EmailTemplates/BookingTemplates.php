@@ -7,6 +7,21 @@ use Throwable;
 
 class BookingTemplates
 {
+    /** @var (\Closure(string, string): array<string, string|null>)|null */
+    private static ?\Closure $variableProvider = null;
+
+    /**
+     * Lets the host app add placeholders that only it knows (a preparation link, say). Called when a mail is rendered
+     * with the booking's external id and the kind (`confirmed`, `requested` …); returns `name => value`. The values
+     * are escaped like every other placeholder. A throwing provider costs the mail nothing but those placeholders.
+     *
+     * @param  \Closure(string, string): array<string, string|null>|null  $provider
+     */
+    public static function variablesUsing(?\Closure $provider): void
+    {
+        self::$variableProvider = $provider;
+    }
+
     private const FACADE = '\Goldnead\EmailTemplates\Facades\EmailTemplates';
 
     private const BINDING = 'email-templates.registry';
@@ -25,6 +40,11 @@ class BookingTemplates
             'timezone' => 'Europe/Berlin',
             'location' => 'https://example.com/meet',
             'manage_url' => 'https://example.com/manage',
+            'first_name' => 'Maria',
+            'email' => 'maria@example.com',
+            'start_text' => 'Donnerstag, 10. Dezember 2026, 14:30',
+            'status' => 'Bestätigt',
+            'meeting_url' => 'https://example.com/meet',
         ] as $key => $example) {
             $placeholders[$key] = ['label' => $key, 'example' => $example];
         }
@@ -36,6 +56,8 @@ class BookingTemplates
                 'requested' => 'requested',
                 'host' => 'host_subject',
                 'cancelled' => 'cancelled_mail',
+                'reminder' => 'reminder_subject',
+                'meeting-link' => 'meeting_link_subject',
             ] as $kind => $subjectKey) {
                 $subject = fn () => __('statamic-booking::native.'.$subjectKey, ['title' => '{{ event_type }}']);
                 $registry->register([
@@ -59,7 +81,7 @@ class BookingTemplates
      * @param  array<string, string|null>  $variables
      * @return array{subject: string, body: string}|null
      */
-    public static function render(string $kind, string $subject, array $variables): ?array
+    public static function render(string $kind, string $subject, array $variables, ?string $typeHandle = null, ?string $bookingRef = null): ?array
     {
         $facade = self::FACADE;
         if (! class_exists($facade)) {
@@ -67,9 +89,25 @@ class BookingTemplates
         }
 
         try {
-            $template = $facade::resolve('booking-'.$kind);
+            // One template per event type wins over the shared one: `booking-confirmed-<handle>`.
+            $template = null;
+            if ($typeHandle !== null && $typeHandle !== '') {
+                $own = $facade::resolve('booking-'.$kind.'-'.$typeHandle);
+                if (is_string($own->body ?? null) && trim($own->body) !== '') {
+                    $template = $own;
+                }
+            }
+            $template ??= $facade::resolve('booking-'.$kind);
             if (! is_string($template->body ?? null) || trim($template->body) === '') {
                 return null;
+            }
+
+            if (self::$variableProvider !== null && $bookingRef !== null) {
+                try {
+                    $variables = (self::$variableProvider)($bookingRef, $kind) + $variables;
+                } catch (Throwable $e) {
+                    Log::warning('statamic-booking: mail variable provider failed.', ['template' => $kind, 'exception' => $e->getMessage()]);
+                }
             }
 
             return [

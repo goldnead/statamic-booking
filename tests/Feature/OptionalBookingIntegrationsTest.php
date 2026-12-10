@@ -9,10 +9,13 @@ use Goldnead\StatamicBooking\Events\BookingMade;
 use Goldnead\StatamicBooking\Events\BookingRequested;
 use Goldnead\StatamicBooking\Events\BookingRescheduled;
 use Goldnead\StatamicBooking\Integrations\BrandContext\BookingMailer;
+use Goldnead\StatamicBooking\Integrations\EmailTemplates\BookingTemplates;
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Native\Mail\BookingCancelledMail;
 use Goldnead\StatamicBooking\Native\Mail\BookingConfirmationMail;
+use Goldnead\StatamicBooking\Native\Mail\BookingReminderMail;
+use Goldnead\StatamicBooking\Native\Mail\MeetingLinkMail;
 use Goldnead\StatamicBooking\Tests\TestCase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -180,8 +183,8 @@ class OptionalBookingIntegrationsTest extends TestCase
     public function test_managed_mail_uses_brand_sender_and_keeps_calendar_and_host_refund_notice(): void
     {
         $definitions = app('email-templates.registry')->definitions;
-        $this->assertSame(['booking-confirmed', 'booking-requested', 'booking-host', 'booking-cancelled'], array_keys($definitions));
-        $this->assertSame(['name', 'event_type', 'start_local', 'timezone', 'location', 'manage_url'], array_keys($definitions['booking-confirmed']['placeholders']));
+        $this->assertSame(['booking-confirmed', 'booking-requested', 'booking-host', 'booking-cancelled', 'booking-reminder', 'booking-meeting-link'], array_keys($definitions));
+        $this->assertSame(['name', 'event_type', 'start_local', 'timezone', 'location', 'manage_url', 'first_name', 'email', 'start_text', 'status', 'meeting_url'], array_keys($definitions['booking-confirmed']['placeholders']));
         $sender = new class implements SenderIdentityResolver
         {
             public array $brands = [];
@@ -224,6 +227,79 @@ class OptionalBookingIntegrationsTest extends TestCase
         $this->assertStringContainsString('METHOD:REQUEST', $confirmation->getAttachments()[0]->getBody());
         $this->assertStringContainsString('Please refund the payment', $cancellation->getHtmlBody());
         $this->assertStringContainsString('METHOD:CANCEL', $cancellation->getAttachments()[0]->getBody());
+    }
+
+    public function test_reminder_and_meeting_link_use_their_managed_template(): void
+    {
+        $this->useBrandSender();
+        app('email-templates')->overrides = [
+            'booking-reminder' => (object) ['subject' => 'Morgen: {{ event_type }}', 'body' => '<p>Hallo {{ first_name }}, {{ start_text }} · {{ meeting_url }}</p>'],
+            'booking-meeting-link' => (object) ['subject' => 'Link: {{ event_type }}', 'body' => '<p>{{ meeting_url }}</p>'],
+        ];
+        $booking = $this->booking();
+        $booking->update(['name' => 'Maria Beispiel']);
+        $type = $booking->eventType;
+        $mailer = app(BookingMailer::class);
+        $mailer->queue($booking, 'guest@example.com', new BookingReminderMail($booking, $type));
+        $mailer->queue($booking, 'guest@example.com', new MeetingLinkMail($booking, $type, 'host@example.com'));
+
+        $messages = Mail::mailer('array')->getSymfonyTransport()->messages();
+        $reminder = $messages[0]->getOriginalMessage();
+        $link = $messages[1]->getOriginalMessage();
+        $this->assertSame('Morgen: Consultation', $reminder->getSubject());
+        $this->assertStringContainsString('Hallo Maria,', $reminder->getHtmlBody());
+        $this->assertStringContainsString('https://meeting.example.com', $reminder->getHtmlBody());
+        $this->assertSame('Link: Consultation', $link->getSubject());
+        $this->assertStringNotContainsString('{{', $reminder->getHtmlBody().$link->getHtmlBody());
+    }
+
+    public function test_template_for_one_event_type_wins_and_host_app_adds_placeholders(): void
+    {
+        $this->useBrandSender();
+        app('email-templates')->overrides = [
+            'booking-confirmed' => (object) ['subject' => 'Allgemein', 'body' => '<p>allgemein</p>'],
+            'booking-confirmed-consultation' => (object) ['subject' => 'Eigene {{ event_type }}', 'body' => '<p>eigene {{ prep_url }} {{ first_name }}</p>'],
+        ];
+        BookingTemplates::variablesUsing(fn (string $ref, string $kind): array => ['prep_url' => "https://example.com/prep/{$ref}?k={$kind}&x=1"]);
+        $booking = $this->booking();
+        $mailer = app(BookingMailer::class);
+        $mailer->queue($booking, 'guest@example.com', new BookingConfirmationMail($booking, $booking->eventType, 'host@example.com', null));
+
+        // The same booking in a type without its own template falls back to the shared one.
+        $booking->eventType->update(['handle' => 'other']);
+        $mailer->queue($booking, 'guest@example.com', new BookingConfirmationMail($booking->refresh(), $booking->eventType, 'host@example.com', null));
+
+        $messages = Mail::mailer('array')->getSymfonyTransport()->messages();
+        $own = $messages[0]->getOriginalMessage();
+        $this->assertSame('Eigene Consultation', $own->getSubject());
+        $this->assertStringContainsString('eigene https://example.com/prep/abc?k=confirmed&amp;x=1 &lt;Maria&gt;', $own->getHtmlBody());
+        $this->assertSame('Allgemein', $messages[1]->getOriginalMessage()->getSubject());
+        BookingTemplates::variablesUsing(null);
+    }
+
+    public function test_failing_variable_provider_does_not_stop_the_mail(): void
+    {
+        $this->useBrandSender();
+        app('email-templates')->overrides = ['booking-confirmed' => (object) ['subject' => 'Ok', 'body' => '<p>{{ name }}</p>']];
+        BookingTemplates::variablesUsing(fn () => throw new RuntimeException('boom'));
+        $booking = $this->booking();
+        app(BookingMailer::class)->queue($booking, 'guest@example.com', new BookingConfirmationMail($booking, $booking->eventType, null, null));
+
+        $message = Mail::mailer('array')->getSymfonyTransport()->messages()[0]->getOriginalMessage();
+        $this->assertSame('Ok', $message->getSubject());
+        BookingTemplates::variablesUsing(null);
+    }
+
+    private function useBrandSender(): void
+    {
+        $this->app->instance(SenderIdentityResolver::class, new class implements SenderIdentityResolver
+        {
+            public function resolve(?int $brandId): SenderIdentity
+            {
+                return SenderIdentity::of('array', 'bookings@example.com', 'Booking host', 'en');
+            }
+        });
+        config(['queue.default' => 'sync']);
     }
 
     private function booking(): Booking

@@ -5,7 +5,6 @@ namespace Goldnead\StatamicBooking\Native\Mail;
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Native\Conference\Conference;
-use Illuminate\Mail\Mailables\Content;
 
 class BookingReminderMail extends BookingMail
 {
@@ -24,11 +23,11 @@ class BookingReminderMail extends BookingMail
 
     public function build(): self
     {
-        return $this->subject(__('statamic-booking::native.reminder_subject', ['title' => $this->title]));
-    }
-
-    public function content(): Content
-    {
-        return new Content(markdown: 'statamic-booking::mail.reminder');
+        return $this->template(
+            'reminder',
+            __('statamic-booking::native.reminder_subject', ['title' => $this->title]),
+            'statamic-booking::mail.reminder',
+            variables: ['meeting_url' => $this->meetingUrl],
+        );
     }
 }

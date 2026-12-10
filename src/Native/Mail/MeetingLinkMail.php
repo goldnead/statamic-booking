@@ -27,7 +27,11 @@ class MeetingLinkMail extends BookingMail
     {
         $this->calendarMime('REQUEST');
 
-        return $this->subject(__('statamic-booking::native.meeting_link_subject', ['title' => $this->title]))
-            ->markdown('statamic-booking::mail.meeting-link');
+        return $this->template(
+            'meeting-link',
+            __('statamic-booking::native.meeting_link_subject', ['title' => $this->title]),
+            'statamic-booking::mail.meeting-link',
+            variables: ['meeting_url' => $this->meetingUrl],
+        );
     }
 }

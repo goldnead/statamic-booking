@@ -544,9 +544,13 @@ class BookingService
             }
 
             if ($confirm) {
-                $booking->update(['status' => Booking::STATUS_BOOKED]);
+                // Only the hash of the manage token is stored, so the confirmation can only carry a manage link when
+                // a new token is issued. The link in the request mail stops working; the confirmation mail has the
+                // one that does.
+                $token = Str::random(40);
+                $booking->update(['status' => Booking::STATUS_BOOKED, 'token_hash' => hash('sha256', $token)]);
                 BookingMade::dispatch($booking, []);
-                $this->notify($booking, $type, null);
+                $this->notify($booking, $type, $token);
                 ExternalCalendars::booking($booking);
 
                 return;

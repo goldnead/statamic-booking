@@ -33,6 +33,12 @@ abstract class BookingMail extends Mailable
 
     public readonly ?string $guestEmail;
 
+    /** Handle of the event type: a template named `booking-<kind>-<handle>` takes the place of `booking-<kind>` for this type. */
+    public readonly string $typeHandle;
+
+    /** The booking's external id, handed to the host app's variable provider ({@see BookingTemplates::variablesUsing()}). */
+    public readonly string $bookingRef;
+
     public readonly string $timezone;
 
     public readonly ?string $location;
@@ -42,6 +48,8 @@ abstract class BookingMail extends Mailable
 
     public function __construct(Booking $booking, EventType $type)
     {
+        $this->typeHandle = (string) $type->handle;
+        $this->bookingRef = (string) $booking->external_id;
         $type = $booking->snapshot($type) ?? $type;
         $this->title = $type->title;
         $this->appointment = $booking->scheduled_at?->copy()->setTimezone($booking->timezone ?? 'UTC')->format('Y-m-d H:i T');
@@ -56,16 +64,23 @@ abstract class BookingMail extends Mailable
         $this->answers = TypeSnapshot::answers($booking);
     }
 
-    protected function template(string $kind, string $subject, string $fallbackView, ?string $manageUrl = null, ?string $notice = null): static
+    /**
+     * @param  array<string, string|null>  $variables  more placeholders for the template, e.g. `meeting_url`
+     */
+    protected function template(string $kind, string $subject, string $fallbackView, ?string $manageUrl = null, ?string $notice = null, array $variables = []): static
     {
-        $template = BookingTemplates::render($kind, $subject, [
+        $template = BookingTemplates::render($kind, $subject, $variables + [
             'name' => $this->guestName,
+            'first_name' => $this->firstName(),
+            'email' => $this->guestEmail,
             'event_type' => $this->title,
             'start_local' => $this->appointment,
+            'start_text' => $this->appointmentText,
             'timezone' => $this->timezone,
             'location' => $this->location,
             'manage_url' => $manageUrl,
-        ]);
+            'status' => __('statamic-booking::native.status_'.$this->bookingStatus, [], $this->language),
+        ], $this->typeHandle, $this->bookingRef);
 
         if ($template !== null) {
             $body = $template['body'];
@@ -88,6 +103,14 @@ abstract class BookingMail extends Mailable
         }
 
         return $this->subject($template['subject'] ?? $subject);
+    }
+
+    /** First word of the guest's name; "du" when there is none, so "Hallo {{ first_name }}," always reads right. */
+    private function firstName(): string
+    {
+        $first = preg_split('/\s+/u', trim((string) $this->guestName), 2)[0] ?? '';
+
+        return $first !== '' ? $first : 'du';
     }
 
     protected ?string $calendarData = null;
