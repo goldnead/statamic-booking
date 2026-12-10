@@ -310,7 +310,7 @@ class EventTypesController extends SetupListingController
 
         try {
             $types = $model::query()->where('is_active', true)->orderBy('sort_order')->orderBy('name')->get(['id', 'name'])
-                ->map(fn ($type) => ['key' => (string) $type->id, 'value' => (string) $type->name])->all();
+                ->map(fn ($type) => ['key' => (string) $type->getKey(), 'value' => (string) $type->getAttribute('name')])->all();
         } catch (Throwable $e) {
             report($e);
 
@@ -434,21 +434,21 @@ class EventTypesController extends SetupListingController
             // handle => [required, min, max, the unit the column counts in, the units the editor can pick, whether it explains itself]
             // The limits count in the column's unit, whatever the editor picks. SlotFinder looks for existing bookings
             // at most 1440 minutes back (MAX_DURATION_MINUTES).
-            'duration_minutes' => [true, 1, 1440, 'minutes', ['minutes'], false],
-            'buffer_before_minutes' => [true, 0, 65535, 'minutes', ['minutes', 'hours'], true],
-            'buffer_after_minutes' => [true, 0, 65535, 'minutes', ['minutes', 'hours'], true],
-            'min_notice_minutes' => [true, 0, 4294967295, 'minutes', ['minutes', 'hours', 'days'], true],
-            'max_days_ahead' => [true, 1, 65535, 'days', ['days', 'weeks'], true],
-            'slot_interval_minutes' => [false, 1, 65535, 'minutes', ['minutes', 'hours'], true],
-            'daily_limit' => [false, 1, 65535, null, [], true],
-            'cancel_cutoff_hours' => [true, 0, 65535, 'hours', ['hours', 'days'], true],
-            'reminder_minutes_before' => [false, 0, 4294967295, 'minutes', ['minutes', 'hours', 'days'], true],
-        ] as $handle => [$required, $minimum, $maximum, $base, $units, $explained]) {
+            'duration_minutes' => [true, 1, 1440, 'minutes', ['minutes']],
+            'buffer_before_minutes' => [true, 0, 65535, 'minutes', ['minutes', 'hours']],
+            'buffer_after_minutes' => [true, 0, 65535, 'minutes', ['minutes', 'hours']],
+            'min_notice_minutes' => [true, 0, 4294967295, 'minutes', ['minutes', 'hours', 'days']],
+            'max_days_ahead' => [true, 1, 65535, 'days', ['days', 'weeks']],
+            'slot_interval_minutes' => [false, 1, 65535, 'minutes', ['minutes', 'hours']],
+            'daily_limit' => [false, 1, 65535, null, []],
+            'cancel_cutoff_hours' => [true, 0, 65535, 'hours', ['hours', 'days']],
+            'reminder_minutes_before' => [false, 0, 4294967295, 'minutes', ['minutes', 'hours', 'days']],
+        ] as $handle => [$required, $minimum, $maximum, $base, $units]) {
             $timing[] = SetupBlueprint::field($handle, $base === null ? 'integer' : 'duration_unit', [
                 'width' => 50,
                 'validate' => [$required ? 'required' : 'nullable', 'integer', "min:$minimum", "max:$maximum"],
             ] + ($base === null ? [] : ['base' => $base, 'units' => $units])
-                + ($explained ? ['instructions' => __("statamic-booking::cp.{$handle}_instructions")] : []));
+                + ['instructions' => __("statamic-booking::cp.{$handle}_instructions")]);
         }
 
         // key/value pairs, not a keyed array: numeric keys would be read as a list and show the id instead of the name.

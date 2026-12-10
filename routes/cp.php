@@ -6,6 +6,7 @@ use Goldnead\StatamicBooking\Http\Controllers\Cp\AvailabilityController;
 use Goldnead\StatamicBooking\Http\Controllers\Cp\BookingActionController;
 use Goldnead\StatamicBooking\Http\Controllers\Cp\CalDavController;
 use Goldnead\StatamicBooking\Http\Controllers\Cp\CalendarsController;
+use Goldnead\StatamicBooking\Http\Controllers\Cp\ConnectedCalendarsController;
 use Goldnead\StatamicBooking\Http\Controllers\Cp\EventTypesController;
 use Goldnead\StatamicBooking\Http\Controllers\Cp\GoogleController;
 use Goldnead\StatamicBooking\Http\Controllers\Cp\HostsController;
@@ -38,6 +39,10 @@ Route::prefix('booking')->name('booking.')->group(function () {
             Route::post('/', 'store')->name('store');
             Route::delete('{link}', 'destroy')->whereNumber('link')->name('destroy');
         });
+
+        Route::get('connected', [ConnectedCalendarsController::class, 'index'])->name('connected.index');
+        Route::delete('connected/{provider}/{account}', [ConnectedCalendarsController::class, 'disconnect'])
+            ->whereIn('provider', ['google', 'microsoft', 'caldav'])->whereNumber('account')->name('connected.disconnect');
 
         foreach (['google' => GoogleController::class, 'microsoft' => MicrosoftController::class] as $path => $controller) {
             Route::prefix($path)->name($path.'.')->controller($controller)->group(function () {
