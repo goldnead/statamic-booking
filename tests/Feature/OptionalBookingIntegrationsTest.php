@@ -254,6 +254,25 @@ class OptionalBookingIntegrationsTest extends TestCase
         $this->assertStringNotContainsString('{{', $reminder->getHtmlBody().$link->getHtmlBody());
     }
 
+    public function test_link_without_target_is_dropped_with_its_paragraph_or_button(): void
+    {
+        $this->useBrandSender();
+        app('email-templates')->overrides = [
+            'booking-meeting-link' => (object) ['subject' => 'Link', 'body' => '<p>Hallo</p><p><a href="{{ meeting_url }}">Zum Meeting</a></p><table><tr><td><a href="{{ meeting_url }}">Knopf</a></td></tr></table><p>Ende</p>'],
+        ];
+        $booking = $this->booking();
+        $booking->update(['meeting_url' => null]);
+        $type = $booking->eventType;
+        app(BookingMailer::class)->queue($booking, 'guest@example.com', new MeetingLinkMail($booking, $type, 'host@example.com'));
+
+        $html = Mail::mailer('array')->getSymfonyTransport()->messages()[0]->getOriginalMessage()->getHtmlBody();
+        $this->assertStringContainsString('Hallo', $html);
+        $this->assertStringContainsString('Ende', $html);
+        $this->assertStringNotContainsString('Zum Meeting', $html);
+        $this->assertStringNotContainsString('Knopf', $html);
+        $this->assertStringNotContainsString('href=""', $html);
+    }
+
     public function test_template_for_one_event_type_wins_and_host_app_adds_placeholders(): void
     {
         $this->useBrandSender();

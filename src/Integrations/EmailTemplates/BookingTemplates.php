@@ -120,7 +120,7 @@ class BookingTemplates
 
             return [
                 'subject' => self::interpolate(trim($template->subject) ?: $subject, $variables, false),
-                'body' => self::interpolate($template->body, $variables, true),
+                'body' => self::dropLinksWithoutTarget(self::interpolate($template->body, $variables, true)),
                 // A template written for one event type says everything it wants to say itself.
                 'own' => $own,
             ];
@@ -143,5 +143,17 @@ class BookingTemplates
 
             return $escape ? e($value) : $value;
         }, $text) ?? $text;
+    }
+
+    /**
+     * A link whose placeholder came out empty (no location, no meeting link) would render as a dead link or an
+     * empty button. Drop the paragraph or the button table that holds it instead.
+     */
+    private static function dropLinksWithoutTarget(string $html): string
+    {
+        $empty = '<a\s[^>]*href=(?:""|\'\')[^>]*>';
+        $html = preg_replace('#<table(?:(?!<table|</table>).)*?'.$empty.'.*?</a>(?:(?!<table|</table>).)*?</table>\s*#s', '', $html) ?? $html;
+
+        return preg_replace('#<p>(?:(?!</p>).)*?'.$empty.'.*?</a>(?:(?!</p>).)*?</p>\s*#s', '', $html) ?? $html;
     }
 }
