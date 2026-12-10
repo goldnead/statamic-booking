@@ -184,8 +184,8 @@ class OptionalBookingIntegrationsTest extends TestCase
     public function test_managed_mail_uses_brand_sender_and_keeps_calendar_and_host_refund_notice(): void
     {
         $definitions = app('email-templates.registry')->definitions;
-        $this->assertSame(['booking-confirmed', 'booking-requested', 'booking-host', 'booking-cancelled', 'booking-cancelled-host', 'booking-reminder', 'booking-meeting-link'], array_keys($definitions));
-        $this->assertSame(['name', 'event_type', 'start_local', 'timezone', 'location', 'manage_url', 'first_name', 'email', 'start_text', 'status', 'meeting_url', 'timezone_note', 'reason_text'], array_keys($definitions['booking-confirmed']['placeholders']));
+        $this->assertSame(['booking-confirmed', 'booking-requested', 'booking-host', 'booking-cancelled', 'booking-cancelled-host', 'booking-rejected', 'booking-reminder', 'booking-meeting-link'], array_keys($definitions));
+        $this->assertSame(['name', 'event_type', 'start_local', 'timezone', 'location', 'manage_url', 'first_name', 'email', 'start_text', 'status', 'meeting_url', 'timezone_note', 'reason_text', 'location_url', 'location_text', 'booking_url'], array_keys($definitions['booking-confirmed']['placeholders']));
         $sender = new class implements SenderIdentityResolver
         {
             public array $brands = [];
@@ -288,6 +288,59 @@ class OptionalBookingIntegrationsTest extends TestCase
         }
     }
 
+    public function test_declined_request_uses_its_own_template_with_reason_and_booking_link_or_the_plain_fallback(): void
+    {
+        $this->useBrandSender();
+        $booking = $this->booking();
+        $type = $booking->eventType;
+        $mailer = app(BookingMailer::class);
+        $rejected = $booking->replicate();
+        $rejected->status = 'rejected';
+        $rejected->meta = ['cancel_reason' => "Zu kurzfristig\nTut mir leid <b>"];
+
+        // Without a template the plain texts of the addon go out (subject rejected_mail).
+        $mailer->queue($rejected, 'guest@example.com', new \Goldnead\StatamicBooking\Native\Mail\BookingCancelledMail($rejected, $type, 'host@example.com'));
+        $fallback = Mail::mailer('array')->getSymfonyTransport()->messages()[0]->getOriginalMessage();
+        $this->assertSame('Consultation was declined', $fallback->getSubject());
+
+        app('email-templates')->overrides = [
+            'booking-rejected' => (object) ['subject' => 'Anfrage {{ event_type }}', 'body' => '<p>Hallo {{ first_name }},</p><p>Grund: {{ reason_text }}</p><p><a href="{{ booking_url }}">Neuen Termin wählen</a></p>'],
+        ];
+        $mailer->queue($rejected, 'guest@example.com', new \Goldnead\StatamicBooking\Native\Mail\BookingCancelledMail($rejected, $type, 'host@example.com'));
+        $mail = Mail::mailer('array')->getSymfonyTransport()->messages()[1]->getOriginalMessage();
+        $html = $mail->getHtmlBody();
+        $this->assertSame('Anfrage Consultation', $mail->getSubject());
+        $this->assertStringContainsString('Grund: Zu kurzfristig<br>'."\n".'Tut mir leid &lt;b&gt;', $html, 'Grund escaped, Zeilenumbruch bleibt');
+        $this->assertStringContainsString('href="'.route('statamic-booking.native.embed', ['type' => 'consultation']).'"', $html);
+    }
+
+    public function test_buttons_need_a_real_web_address_otherwise_the_place_is_text_and_a_missing_first_name_reads_right(): void
+    {
+        $this->useBrandSender();
+        app('email-templates')->overrides = [
+            'booking-reminder' => (object) ['subject' => 'Erinnerung', 'body' => '<p>Hello {{ first_name }},</p><p><a href="{{ location_url }}">Zum Zoom-Meeting</a></p><p>Ort: {{ location_text }}</p>'],
+        ];
+        $booking = $this->booking();
+        $booking->update(['name' => '', 'meeting_url' => null]);
+        $type = $booking->eventType;
+        $mailer = app(BookingMailer::class);
+
+        foreach (['Keplerstraße 25, Frankfurt', 'https://zoom.example.com/j/1'] as $place) {
+            $type->update(['location_type' => 'address', 'location_value' => $place]);
+            $mailer->queue($booking, 'guest@example.com', new BookingReminderMail($booking->refresh(), $type->refresh()));
+        }
+        $messages = Mail::mailer('array')->getSymfonyTransport()->messages();
+
+        $text = $messages[0]->getOriginalMessage()->getHtmlBody();
+        $this->assertStringNotContainsString('Zoom-Meeting', $text, 'kein Knopf für eine Adresse');
+        $this->assertStringContainsString('Ort: Keplerstraße 25, Frankfurt', $text);
+        $this->assertStringContainsString('Hello,', $text, 'ohne Vornamen in en: "Hello,"');
+
+        $url = $messages[1]->getOriginalMessage()->getHtmlBody();
+        $this->assertStringContainsString('href="https://zoom.example.com/j/1"', $url);
+        $this->assertStringNotContainsString('Ort:', $url, 'bei einer Webadresse keine Textzeile');
+    }
+
     public function test_cancel_by_host_stores_the_reason_as_trimmed_text(): void
     {
         $this->useBrandSender();
@@ -302,7 +355,7 @@ class OptionalBookingIntegrationsTest extends TestCase
     {
         $this->useBrandSender();
         app('email-templates')->overrides = [
-            'booking-meeting-link' => (object) ['subject' => 'Link', 'body' => '<p>Hallo</p><p><a href="{{ meeting_url }}">Zum Meeting</a></p><table><tr><td><a href="{{ meeting_url }}">Knopf</a></td></tr></table><p>Ende</p>'],
+            'booking-meeting-link' => (object) ['subject' => 'Link', 'body' => '<p>Hallo</p><p><a href="{{ meeting_url }}">Zum Meeting</a></p><table><tr><td><a href="{{ meeting_url }}">Knopf</a></td></tr></table><ul><li><p>Vorher <a href="{{ meeting_url }}">Vorbereitung</a></p></li><li><p>bleibt</p></li></ul><p>Ende</p>'],
         ];
         $booking = $this->booking();
         $booking->update(['meeting_url' => null]);
@@ -314,6 +367,9 @@ class OptionalBookingIntegrationsTest extends TestCase
         $this->assertStringContainsString('Ende', $html);
         $this->assertStringNotContainsString('Zum Meeting', $html);
         $this->assertStringNotContainsString('Knopf', $html);
+        $this->assertStringNotContainsString('Vorbereitung', $html);
+        $this->assertStringNotContainsString('<li></li>', $html);
+        $this->assertStringContainsString('<li><p>bleibt</p></li>', $html);
         $this->assertStringNotContainsString('href=""', $html);
     }
 

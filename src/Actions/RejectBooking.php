@@ -17,8 +17,26 @@ class RejectBooking extends BookingStatusAction
 
     protected $dangerous = true;
 
-    protected function transition(BookingService $service, Booking $booking): void
+    protected function fieldItems(): array
     {
-        $service->reject($booking);
+        return [
+            'reason' => [
+                'type' => 'textarea',
+                'display' => __('statamic-booking::cp.cancel_reason'),
+                'instructions' => __('statamic-booking::cp.cancel_reason_instructions'),
+                'validate' => ['nullable', 'string', 'max:500'],
+            ],
+        ];
+    }
+
+    public function run($items, $values): void
+    {
+        $reason = $values['reason'] ?? null;
+        $this->transition(app(BookingService::class), $items->first(), is_string($reason) ? $reason : null);
+    }
+
+    protected function transition(BookingService $service, Booking $booking, ?string $reason = null): void
+    {
+        $service->reject($booking, $reason);
     }
 }
