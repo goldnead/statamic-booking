@@ -773,7 +773,7 @@ class BookingService
             }
 
             foreach ($hosts as $recipient) {
-                $this->queueMail($booking, $recipient, new BookingCancelledMail($booking, $type, $host, (bool) ($booking->meta['refund_due'] ?? false)));
+                $this->queueMail($booking, $recipient, new BookingCancelledMail($booking, $type, $host, (bool) ($booking->meta['refund_due'] ?? false), forHost: true));
             }
         });
     }

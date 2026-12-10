@@ -15,6 +15,7 @@ use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Native\Mail\BookingCancelledMail;
 use Goldnead\StatamicBooking\Native\Mail\BookingConfirmationMail;
 use Goldnead\StatamicBooking\Native\Mail\BookingReminderMail;
+use Goldnead\StatamicBooking\Native\Mail\HostNotificationMail;
 use Goldnead\StatamicBooking\Native\Mail\MeetingLinkMail;
 use Goldnead\StatamicBooking\Tests\TestCase;
 use Illuminate\Support\Facades\DB;
@@ -183,8 +184,8 @@ class OptionalBookingIntegrationsTest extends TestCase
     public function test_managed_mail_uses_brand_sender_and_keeps_calendar_and_host_refund_notice(): void
     {
         $definitions = app('email-templates.registry')->definitions;
-        $this->assertSame(['booking-confirmed', 'booking-requested', 'booking-host', 'booking-cancelled', 'booking-reminder', 'booking-meeting-link'], array_keys($definitions));
-        $this->assertSame(['name', 'event_type', 'start_local', 'timezone', 'location', 'manage_url', 'first_name', 'email', 'start_text', 'status', 'meeting_url'], array_keys($definitions['booking-confirmed']['placeholders']));
+        $this->assertSame(['booking-confirmed', 'booking-requested', 'booking-host', 'booking-cancelled', 'booking-cancelled-host', 'booking-reminder', 'booking-meeting-link'], array_keys($definitions));
+        $this->assertSame(['name', 'event_type', 'start_local', 'timezone', 'location', 'manage_url', 'first_name', 'email', 'start_text', 'status', 'meeting_url', 'timezone_note'], array_keys($definitions['booking-confirmed']['placeholders']));
         $sender = new class implements SenderIdentityResolver
         {
             public array $brands = [];
@@ -292,6 +293,31 @@ class OptionalBookingIntegrationsTest extends TestCase
         $message = Mail::mailer('array')->getSymfonyTransport()->messages()[0]->getOriginalMessage();
         $this->assertSame('Ok', $message->getSubject());
         BookingTemplates::variablesUsing(null);
+    }
+
+    public function test_answers_and_host_rows_go_to_the_layout_marker_and_timezone_note_hides_berlin(): void
+    {
+        $this->useBrandSender();
+        app('email-templates')->overrides = [
+            'booking-host' => (object) ['subject' => 'Host', 'body' => '<html><body><td>{{ event_type }}{{ timezone_note }}<!--booking-extra--></td><footer>f</footer></body></html>'],
+            'booking-cancelled' => (object) ['subject' => 'Gast', 'body' => '<p>gast</p>'],
+        ];
+        $booking = $this->booking();
+        $booking->eventType->update(['questions' => [['handle' => 'topic', 'label' => 'Your topic', 'type' => 'text']]]);
+        $booking->update(['meta' => array_replace($booking->meta, ['answers' => ['topic' => 'Answer']]), 'timezone' => 'America/New_York']);
+        $mailer = app(BookingMailer::class);
+        $mailer->queue($booking, 'host@example.com', new HostNotificationMail($booking, $booking->eventType));
+        $booking->status = Booking::STATUS_CANCELLED;
+        $mailer->queue($booking, 'host@example.com', new BookingCancelledMail($booking, $booking->eventType, 'host@example.com', false, forHost: true));
+
+        $messages = Mail::mailer('array')->getSymfonyTransport()->messages();
+        $html = $messages[0]->getOriginalMessage()->getHtmlBody();
+        $this->assertStringContainsString('Consultation (America/New_York)<dl><dt>Name</dt><dd>&lt;Maria&gt;</dd><dt>Email</dt><dd>guest@example.com</dd>', $html);
+        $this->assertStringContainsString('<dt>Your topic</dt><dd>Answer</dd></dl></td><footer>', $html, 'Inside the content cell, before the footer.');
+        $this->assertStringNotContainsString('booking-extra', $html);
+        // The host's cancellation falls back to the guest template when there is no own one, with the guest rows.
+        $this->assertSame('Gast', $messages[1]->getOriginalMessage()->getSubject());
+        $this->assertStringContainsString('<dt>Name</dt>', $messages[1]->getOriginalMessage()->getHtmlBody());
     }
 
     private function useBrandSender(): void

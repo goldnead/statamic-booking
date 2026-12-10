@@ -45,6 +45,7 @@ class BookingTemplates
             'start_text' => 'Donnerstag, 10. Dezember 2026, 14:30',
             'status' => 'Bestätigt',
             'meeting_url' => 'https://example.com/meet',
+            'timezone_note' => '',
         ] as $key => $example) {
             $placeholders[$key] = ['label' => $key, 'example' => $example];
         }
@@ -56,6 +57,7 @@ class BookingTemplates
                 'requested' => 'requested',
                 'host' => 'host_subject',
                 'cancelled' => 'cancelled_mail',
+                'cancelled-host' => 'cancelled_mail',
                 'reminder' => 'reminder_subject',
                 'meeting-link' => 'meeting_link_subject',
             ] as $kind => $subjectKey) {
@@ -100,6 +102,10 @@ class BookingTemplates
                 }
             }
             $template ??= $facade::resolve('booking-'.$kind);
+            if (! is_string($template->body ?? null) || trim($template->body) === '') {
+                // The host's cancellation mail falls back to the guest's template when nobody wrote its own.
+                $template = $kind === 'cancelled-host' ? $facade::resolve('booking-cancelled') : $template;
+            }
             if (! is_string($template->body ?? null) || trim($template->body) === '') {
                 return null;
             }

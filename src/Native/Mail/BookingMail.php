@@ -77,6 +77,8 @@ abstract class BookingMail extends Mailable
             'start_local' => $this->appointment,
             'start_text' => $this->appointmentText,
             'timezone' => $this->timezone,
+            // Empty for Europe/Berlin (the German default needs no note), else " (America/New_York)".
+            'timezone_note' => $this->timezone === 'Europe/Berlin' ? '' : ' ('.$this->timezone.')',
             'location' => $this->location,
             'manage_url' => $manageUrl,
             'status' => __('statamic-booking::native.status_'.$this->bookingStatus, [], $this->language),
@@ -85,16 +87,34 @@ abstract class BookingMail extends Mailable
         if ($template !== null) {
             $body = $template['body'];
             $extra = $notice === null ? '' : '<p>'.e($notice).'</p>';
+            $rows = [];
+            if (in_array($kind, ['host', 'cancelled-host'], true)) {
+                $rows[__('statamic-booking::native.row_name', [], $this->language)] = e((string) $this->guestName);
+                $rows[__('statamic-booking::native.row_email', [], $this->language)] = e((string) $this->guestEmail);
+                $rows[__('statamic-booking::native.row_status', [], $this->language)] = e(__('statamic-booking::native.status_'.$this->bookingStatus, [], $this->language));
+            }
             if ($this->answers !== [] && ! $template['own'] && in_array($kind, ['confirmed', 'requested', 'host'], true)) {
-                $extra .= '<dl>';
                 foreach ($this->answers as $answer) {
-                    $extra .= '<dt>'.e($answer['label']).'</dt><dd>'.nl2br(e(TypeSnapshot::answerText($answer['value'], $this->language))).'</dd>';
+                    $rows[$answer['label']] = nl2br(e(TypeSnapshot::answerText($answer['value'], $this->language)));
+                }
+            }
+            if ($rows !== []) {
+                $extra .= '<dl>';
+                foreach ($rows as $label => $value) {
+                    $extra .= '<dt>'.e((string) $label).'</dt><dd>'.$value.'</dd>';
                 }
                 $extra .= '</dl>';
             }
             if ($extra !== '') {
+                // A layout can say where this goes (inside its content cell) with the comment below; without it the
+                // text goes before the closing body tag, as before.
+                $marker = '<!--booking-extra-->';
                 $closingTag = strripos($body, '</body>');
-                $body = $closingTag === false ? $body.$extra : substr_replace($body, $extra, $closingTag, 0);
+                $body = match (true) {
+                    str_contains($body, $marker) => str_replace($marker, $extra, $body),
+                    $closingTag === false => $body.$extra,
+                    default => substr_replace($body, $extra, $closingTag, 0),
+                };
             }
 
             $this->html($body);

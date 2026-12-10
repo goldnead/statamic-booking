@@ -18,6 +18,7 @@ class BookingCancelledMail extends BookingMail
         ?string $host,
         public readonly bool $refundDue = false,
         bool $guestRefundDue = false,
+        public readonly bool $forHost = false,
     ) {
         parent::__construct($booking, $type);
         $this->guestRefundDue = $guestRefundDue;
@@ -45,7 +46,7 @@ class BookingCancelledMail extends BookingMail
         }
 
         return $this->template(
-            'cancelled',
+            $this->forHost ? 'cancelled-host' : 'cancelled',
             __('statamic-booking::native.'.$this->bookingStatus.'_mail', ['title' => $this->title]),
             'statamic-booking::mail.cancelled',
             notice: $notice,
