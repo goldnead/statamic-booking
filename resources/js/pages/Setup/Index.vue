@@ -1,8 +1,9 @@
 <script setup>
+import { ref } from 'vue';
 import { Head, Link } from '@statamic/cms/inertia';
 import {
-    Alert, Badge, Button, CommandPaletteItem, DropdownItem,
-    EmptyStateItem, EmptyStateMenu, Header, Icon, Input, Listing,
+    Alert, Badge, Button, CommandPaletteItem, Description, DropdownItem,
+    EmptyStateItem, EmptyStateMenu, Field, Header, Icon, Input, Listing, Modal,
 } from '@statamic/cms/ui';
 
 defineProps({
@@ -16,6 +17,9 @@ defineProps({
     sortColumn: String,
     hasAny: Boolean,
 });
+
+// The event type whose embed code the window shows.
+const embedding = ref(null);
 
 function formatPrice(row) {
     return row.price === null
@@ -56,10 +60,6 @@ function formatPrice(row) {
             <p>{{ __('statamic-booking::cp.calendar_delay') }}</p>
         </Alert>
 
-        <Alert v-if="page === 'event-types'" class="mb-6" :live="false">
-            {{ __('statamic-booking::cp.embed_origins_hint') }}
-        </Alert>
-
         <EmptyStateMenu v-if="!hasAny" :heading="__('statamic-booking::cp.empty_' + page)">
             <EmptyStateItem :href="createUrl" :icon="icon" :heading="__('statamic-booking::cp.create_' + page)" />
         </EmptyStateMenu>
@@ -75,11 +75,6 @@ function formatPrice(row) {
         >
             <template #cell-title="{ row }">
                 <Link :href="row.edit_url">{{ row.title }}</Link>
-                <Input class="mt-2" :model-value="row.snippet" :aria-label="__('statamic-booking::cp.snippet')" read-only copyable />
-                <template v-if="row.embed_snippet">
-                    <Input class="mt-2" :model-value="row.embed_snippet" :aria-label="__('statamic-booking::cp.embed_snippet')" read-only copyable />
-                    <p class="mt-1 text-xs text-gray-600 dark:text-gray-400">{{ __('statamic-booking::cp.embed_view_hint') }}</p>
-                </template>
             </template>
 
             <template #cell-name="{ row }">
@@ -143,7 +138,25 @@ function formatPrice(row) {
 
             <template #prepended-row-actions="{ row }">
                 <DropdownItem :href="row.edit_url" :text="__('Edit')" icon="edit" />
+                <DropdownItem v-if="row.snippet" :text="__('statamic-booking::cp.embed_action')" icon="code-block" @click="embedding = row" />
             </template>
         </Listing>
+
+        <Modal
+            :open="embedding !== null"
+            :title="__('statamic-booking::cp.embed_title', { title: embedding?.title ?? '' })"
+            @update:open="(open) => open || (embedding = null)"
+        >
+            <div v-if="embedding" class="space-y-5">
+                <Description>{{ __('statamic-booking::cp.embed_intro') }}</Description>
+                <Field :label="__('statamic-booking::cp.snippet')" :instructions="__('statamic-booking::cp.snippet_instructions')" id="embed-antlers">
+                    <Input id="embed-antlers" :model-value="embedding.snippet" read-only copyable />
+                </Field>
+                <Field :label="__('statamic-booking::cp.embed_snippet')" :instructions="__('statamic-booking::cp.embed_snippet_instructions')" id="embed-html">
+                    <Input id="embed-html" :model-value="embedding.embed_snippet" read-only copyable />
+                </Field>
+                <Description class="text-xs">{{ __('statamic-booking::cp.embed_view_hint') }} {{ __('statamic-booking::cp.embed_origins_hint') }}</Description>
+            </div>
+        </Modal>
     </div>
 </template>

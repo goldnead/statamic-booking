@@ -21,11 +21,18 @@ use Illuminate\Validation\ValidationException;
 use Inertia\Response;
 use Statamic\CP\PublishForm;
 use Statamic\Fields\Blueprint;
+use Throwable;
 
 class EventTypesController extends SetupListingController
 {
     /** @var list<string> */
     public const RESERVED_HANDLES = ['embed', 'once', 'manage', 'booked', 'assets', 'feed', 'slots', 'days'];
+
+    /** What the coaching mode select shows for "no coaching" (the column holds null). */
+    private const COACHING_OFF = 'off';
+
+    /** A new type reminds the guest a day before. An existing type with no value keeps none. */
+    private const DEFAULT_REMINDER_MINUTES = 1440;
 
     protected const PAGE = 'event-types';
 
@@ -110,6 +117,26 @@ class EventTypesController extends SetupListingController
                 [],
                 ['location_value' => __('statamic-booking::cp.location_value')],
             )->validate();
+        }
+
+        // A page of the site is saved as `entry::<id>`, anything else has to be a web address.
+        $redirect = $values['redirect_url'] ?? null;
+        if (filled($redirect) && ! str_starts_with((string) $redirect, 'entry::')) {
+            Validator::make(
+                ['redirect_url' => $redirect],
+                ['redirect_url' => ['url:http,https']],
+                [],
+                ['redirect_url' => __('statamic-booking::cp.redirect_url')],
+            )->validate();
+        }
+        $values['redirect_url'] = filled($redirect) ? (string) $redirect : null;
+
+        if (array_key_exists('coaching_mode', $values)) {
+            $values['coaching_mode'] = in_array($values['coaching_mode'], [EventType::COACHING_TRACK, EventType::COACHING_CREDIT], true) ? $values['coaching_mode'] : null;
+            // The type select is hidden while coaching is off: what stays in it from before must not bind the type to coaching.
+            if ($request->input('coaching_mode') === self::COACHING_OFF && array_key_exists('coaching_session_type_id', $values)) {
+                $values['coaching_session_type_id'] = null;
+            }
         }
 
         $values['language'] = ($values['language'] ?? null) ?: null;
@@ -268,6 +295,36 @@ class EventTypesController extends SetupListingController
         return trim(__('statamic-booking::cp.conference_instructions').' '.implode(' ', $warnings));
     }
 
+    /**
+     * The coaching types to pick from as key/value pairs, or null when the Coaching addon is not installed (or not set up).
+     * The type the record already names stays listed even if it is no longer active or belongs to another brand.
+     *
+     * @return list<array{key: string, value: string}>|null
+     */
+    private function coachingTypes(EventType $record): ?array
+    {
+        $model = 'Goldnead\\Coaching\\Models\\CoachingSessionType';
+        if (! class_exists($model)) {
+            return null;
+        }
+
+        try {
+            $types = $model::query()->where('is_active', true)->orderBy('sort_order')->orderBy('name')->get(['id', 'name'])
+                ->map(fn ($type) => ['key' => (string) $type->id, 'value' => (string) $type->name])->all();
+        } catch (Throwable $e) {
+            report($e);
+
+            return null;
+        }
+
+        $current = $record->getAttribute('coaching_session_type_id');
+        if ($current !== null && ! in_array((string) $current, array_column($types, 'key'), true)) {
+            $types[] = ['key' => (string) $current, 'value' => __('statamic-booking::cp.coaching_type_unknown', ['id' => $current])];
+        }
+
+        return $types;
+    }
+
     private function form(EventType $record, string $title): PublishForm
     {
         $values = $record->attributesToArray();
@@ -278,6 +335,12 @@ class EventTypesController extends SetupListingController
             'label' => $duration['label'],
         ], $record->durations ?? []);
         $values['host_id'] = (string) ($record->host_id ?? Host::default()->id);
+        $values['coaching_mode'] = $record->getAttribute('coaching_mode') ?: self::COACHING_OFF;
+        // A select holds its options' keys as text.
+        $values['coaching_session_type_id'] = $record->getAttribute('coaching_session_type_id') === null ? null : (string) $record->getAttribute('coaching_session_type_id');
+        if (! $record->exists) {
+            $values['reminder_minutes_before'] = self::DEFAULT_REMINDER_MINUTES;
+        }
         $values['participants'] = $record->exists ? $record->hosts()->get()->map(fn (Host $host) => [
             'host' => (string) $host->id,
             'required' => (bool) data_get($host, 'pivot.required'),
@@ -323,44 +386,69 @@ class EventTypesController extends SetupListingController
                 'instructions' => __('statamic-booking::cp.language_instructions'),
                 'validate' => ['nullable', (string) Rule::in(Language::available())],
             ]),
-            SetupBlueprint::field('redirect_url', 'text', [
+            // The `link` fieldtype keeps a page of the site as `entry::<id>` and anything typed in as it was typed, so a stored
+            // address stays what it was. That it is an address is checked in update(): a rule here cannot tell the two apart.
+            SetupBlueprint::field('redirect_url', 'link', [
                 'instructions' => __('statamic-booking::cp.redirect_url_instructions'),
-                'validate' => ['nullable', 'string', 'max:2048', 'url:http,https'],
+                'validate' => ['nullable', 'string', 'max:2048'],
             ]),
             SetupBlueprint::field('price', 'text', ['input_type' => 'number', 'validate' => ['nullable', 'numeric', 'min:0', 'max:42949672.95', 'decimal:0,2']]),
             SetupBlueprint::field('currency', 'text', ['validate' => ['required', 'regex:/^[A-Z]{3}$/D']]),
-            SetupBlueprint::field('requires_confirmation', 'toggle', ['validate' => ['boolean']]),
-            SetupBlueprint::field('active', 'toggle', ['validate' => ['boolean']]),
+            SetupBlueprint::field('requires_confirmation', 'toggle', [
+                'instructions' => __('statamic-booking::cp.requires_confirmation_instructions'),
+                'validate' => ['boolean'],
+            ]),
+            SetupBlueprint::field('active', 'toggle', [
+                'instructions' => __('statamic-booking::cp.active_instructions'),
+                'default' => true,
+                'validate' => ['boolean'],
+            ]),
         ];
 
         if (Schema::hasColumn($record->getTable(), 'coaching_mode')) {
+            // "off" is what the column keeps as null: a select cannot hold an empty choice, and an empty one tells nobody what it does.
             $settings[] = SetupBlueprint::field('coaching_mode', 'select', [
-                'options' => SetupBlueprint::options(['track', 'credit']),
-                'clearable' => true,
-                'validate' => ['nullable', 'in:track,credit'],
+                'options' => SetupBlueprint::options([self::COACHING_OFF, 'track', 'credit']),
+                'default' => self::COACHING_OFF,
+                'instructions' => __('statamic-booking::cp.coaching_mode_instructions'),
+                'validate' => ['nullable', 'in:'.self::COACHING_OFF.',track,credit'],
             ]);
         }
         if (Schema::hasColumn($record->getTable(), 'coaching_session_type_id')) {
-            $settings[] = SetupBlueprint::field('coaching_session_type_id', 'integer', ['validate' => ['nullable', 'integer', 'min:1']]);
+            $types = $this->coachingTypes($record);
+            // Without the Coaching addon there is nothing to pick from. The field stays in the blueprint (a value saved by
+            // other means keeps its rules and its server-side checks) and is only not shown.
+            $settings[] = SetupBlueprint::field('coaching_session_type_id', $types === null ? 'integer' : 'select', [
+                'validate' => ['nullable', 'integer', 'min:1'],
+            ] + ($types === null ? ['visibility' => 'hidden'] : [
+                'options' => $types,
+                'clearable' => true,
+                'placeholder' => __('statamic-booking::cp.coaching_type_any'),
+                'instructions' => __('statamic-booking::cp.coaching_session_type_id_instructions'),
+                'if' => ['coaching_mode' => 'not '.self::COACHING_OFF],
+            ]));
         }
 
         $timing = [];
         foreach ([
-            // SlotFinder looks for existing bookings at most 1440 minutes back (MAX_DURATION_MINUTES).
-            'duration_minutes' => [true, 1, 1440],
-            'buffer_before_minutes' => [true, 0, 65535],
-            'buffer_after_minutes' => [true, 0, 65535],
-            'min_notice_minutes' => [true, 0, 4294967295],
-            'max_days_ahead' => [true, 1, 65535],
-            'slot_interval_minutes' => [false, 1, 65535],
-            'daily_limit' => [false, 1, 65535],
-            'cancel_cutoff_hours' => [true, 0, 65535],
-            'reminder_minutes_before' => [false, 0, 4294967295],
-        ] as $handle => [$required, $minimum, $maximum]) {
-            $timing[] = SetupBlueprint::field($handle, 'integer', [
+            // handle => [required, min, max, the unit the column counts in, the units the editor can pick, whether it explains itself]
+            // The limits count in the column's unit, whatever the editor picks. SlotFinder looks for existing bookings
+            // at most 1440 minutes back (MAX_DURATION_MINUTES).
+            'duration_minutes' => [true, 1, 1440, 'minutes', ['minutes'], false],
+            'buffer_before_minutes' => [true, 0, 65535, 'minutes', ['minutes', 'hours'], true],
+            'buffer_after_minutes' => [true, 0, 65535, 'minutes', ['minutes', 'hours'], true],
+            'min_notice_minutes' => [true, 0, 4294967295, 'minutes', ['minutes', 'hours', 'days'], true],
+            'max_days_ahead' => [true, 1, 65535, 'days', ['days', 'weeks'], true],
+            'slot_interval_minutes' => [false, 1, 65535, 'minutes', ['minutes', 'hours'], true],
+            'daily_limit' => [false, 1, 65535, null, [], true],
+            'cancel_cutoff_hours' => [true, 0, 65535, 'hours', ['hours', 'days'], true],
+            'reminder_minutes_before' => [false, 0, 4294967295, 'minutes', ['minutes', 'hours', 'days'], true],
+        ] as $handle => [$required, $minimum, $maximum, $base, $units, $explained]) {
+            $timing[] = SetupBlueprint::field($handle, $base === null ? 'integer' : 'duration_unit', [
                 'width' => 50,
                 'validate' => [$required ? 'required' : 'nullable', 'integer', "min:$minimum", "max:$maximum"],
-            ]);
+            ] + ($base === null ? [] : ['base' => $base, 'units' => $units])
+                + ($explained ? ['instructions' => __("statamic-booking::cp.{$handle}_instructions")] : []));
         }
 
         // key/value pairs, not a keyed array: numeric keys would be read as a list and show the id instead of the name.
@@ -410,7 +498,7 @@ class EventTypesController extends SetupListingController
             'attendance' => $attendance,
             'event_settings' => $settings,
             'timing' => $timing,
-            'durations' => [
+            'durations_section' => [
                 SetupBlueprint::field('durations', 'grid', [
                     'max_rows' => 6,
                     'instructions' => __('statamic-booking::cp.durations_instructions'),
@@ -426,7 +514,7 @@ class EventTypesController extends SetupListingController
                     SetupBlueprint::field('handle', 'slug', ['from' => 'label', 'validate' => ['required', 'alpha_dash:ascii', 'distinct']]),
                     SetupBlueprint::field('label', 'text', ['validate' => ['required', 'string', 'max:255']]),
                     SetupBlueprint::field('type', 'select', ['options' => SetupBlueprint::options(['text', 'textarea', 'email', 'select', 'checkbox', 'phone', 'radio']), 'validate' => ['required', 'in:text,textarea,email,select,checkbox,phone,radio']]),
-                    SetupBlueprint::field('required', 'toggle'),
+                    SetupBlueprint::field('required', 'toggle', ['instructions' => __('statamic-booking::cp.question_required_instructions')]),
                     SetupBlueprint::field('options', 'list'),
                 ]]),
             ],

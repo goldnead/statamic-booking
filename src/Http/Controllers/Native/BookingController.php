@@ -25,6 +25,7 @@ use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
 use Illuminate\Validation\ValidationException;
+use Statamic\Facades\Entry;
 
 class BookingController
 {
@@ -342,6 +343,11 @@ class BookingController
     {
         $type = $booking->snapshot();
         $url = $type?->redirect_url;
+        // A page of the site is stored as `entry::<id>` (the `link` fieldtype): its address is whatever it is today.
+        if (is_string($url) && str_starts_with($url, 'entry::')) {
+            $page = Entry::find(substr($url, strlen('entry::')));
+            $url = $page?->published() ? $page->absoluteUrl() : null;
+        }
         if ($type === null || $url === null || filter_var($url, FILTER_VALIDATE_URL) === false
             || ! in_array(strtolower((string) parse_url($url, PHP_URL_SCHEME)), ['http', 'https'], true)) {
             return null;
