@@ -262,6 +262,8 @@ class OptionalBookingIntegrationsTest extends TestCase
         ];
         BookingTemplates::variablesUsing(fn (string $ref, string $kind): array => ['prep_url' => "https://example.com/prep/{$ref}?k={$kind}&x=1"]);
         $booking = $this->booking();
+        $booking->eventType->update(['questions' => [['handle' => 'topic', 'label' => 'Your topic', 'type' => 'text']]]);
+        $booking->update(['meta' => array_replace($booking->meta, ['answers' => ['topic' => 'Answer']])]);
         $mailer = app(BookingMailer::class);
         $mailer->queue($booking, 'guest@example.com', new BookingConfirmationMail($booking, $booking->eventType, 'host@example.com', null));
 
@@ -273,7 +275,9 @@ class OptionalBookingIntegrationsTest extends TestCase
         $own = $messages[0]->getOriginalMessage();
         $this->assertSame('Eigene Consultation', $own->getSubject());
         $this->assertStringContainsString('eigene https://example.com/prep/abc?k=confirmed&amp;x=1 &lt;Maria&gt;', $own->getHtmlBody());
+        $this->assertStringNotContainsString('<dt>', $own->getHtmlBody(), 'A template for one event type carries no automatic answer list.');
         $this->assertSame('Allgemein', $messages[1]->getOriginalMessage()->getSubject());
+        $this->assertStringContainsString('<dt>Your topic</dt><dd>Answer</dd>', $messages[1]->getOriginalMessage()->getHtmlBody());
         BookingTemplates::variablesUsing(null);
     }
 

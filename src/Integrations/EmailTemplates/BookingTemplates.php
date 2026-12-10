@@ -79,7 +79,7 @@ class BookingTemplates
 
     /**
      * @param  array<string, string|null>  $variables
-     * @return array{subject: string, body: string}|null
+     * @return array{subject: string, body: string, own: bool}|null
      */
     public static function render(string $kind, string $subject, array $variables, ?string $typeHandle = null, ?string $bookingRef = null): ?array
     {
@@ -91,10 +91,12 @@ class BookingTemplates
         try {
             // One template per event type wins over the shared one: `booking-confirmed-<handle>`.
             $template = null;
+            $own = false;
             if ($typeHandle !== null && $typeHandle !== '') {
-                $own = $facade::resolve('booking-'.$kind.'-'.$typeHandle);
-                if (is_string($own->body ?? null) && trim($own->body) !== '') {
-                    $template = $own;
+                $candidate = $facade::resolve('booking-'.$kind.'-'.$typeHandle);
+                if (is_string($candidate->body ?? null) && trim($candidate->body) !== '') {
+                    $template = $candidate;
+                    $own = true;
                 }
             }
             $template ??= $facade::resolve('booking-'.$kind);
@@ -113,6 +115,8 @@ class BookingTemplates
             return [
                 'subject' => self::interpolate(trim($template->subject) ?: $subject, $variables, false),
                 'body' => self::interpolate($template->body, $variables, true),
+                // A template written for one event type says everything it wants to say itself.
+                'own' => $own,
             ];
         } catch (Throwable $e) {
             Log::warning('statamic-booking: could not resolve mail template.', ['template' => $kind, 'exception' => $e->getMessage()]);

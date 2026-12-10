@@ -85,7 +85,7 @@ abstract class BookingMail extends Mailable
         if ($template !== null) {
             $body = $template['body'];
             $extra = $notice === null ? '' : '<p>'.e($notice).'</p>';
-            if ($this->answers !== [] && in_array($kind, ['confirmed', 'requested', 'host'], true)) {
+            if ($this->answers !== [] && ! $template['own'] && in_array($kind, ['confirmed', 'requested', 'host'], true)) {
                 $extra .= '<dl>';
                 foreach ($this->answers as $answer) {
                     $extra .= '<dt>'.e($answer['label']).'</dt><dd>'.nl2br(e(TypeSnapshot::answerText($answer['value'], $this->language))).'</dd>';
