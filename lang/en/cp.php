@@ -233,6 +233,8 @@ return [
     'reject_booking' => 'Decline',
     'reject_booking_confirm' => 'Decline this request and email the guest?',
     'cancel_booking' => 'Cancel appointment',
+    'cancel_reason' => 'Reason (sent to the guest)',
+    'cancel_reason_instructions' => 'Optional. Appears in the cancellation email.',
     'cancel_booking_confirm' => 'Cancel this appointment and email the guest?',
     'feeds_summary' => ':total feeds, :ok ok, :failed failed',
     'feed_unhealthy' => 'Unhealthy since',

@@ -18,6 +18,7 @@ class BookingCancelledMail extends BookingMail
         ?string $host,
         public readonly bool $refundDue = false,
         bool $guestRefundDue = false,
+        public readonly bool $forHost = false,
     ) {
         parent::__construct($booking, $type);
         $this->guestRefundDue = $guestRefundDue;
@@ -45,7 +46,8 @@ class BookingCancelledMail extends BookingMail
         }
 
         return $this->template(
-            'cancelled',
+            // A declined request has its own template; without one the plain texts of the addon go out.
+            $this->forHost ? 'cancelled-host' : ($this->bookingStatus === Booking::STATUS_REJECTED ? 'rejected' : 'cancelled'),
             __('statamic-booking::native.'.$this->bookingStatus.'_mail', ['title' => $this->title]),
             'statamic-booking::mail.cancelled',
             notice: $notice,

@@ -363,9 +363,9 @@ class BookingService
         $this->notify($booking, $type, $token);
     }
 
-    public function cancel(Booking $b, ?CarbonImmutable $now = null): void
+    public function cancel(Booking $b, ?CarbonImmutable $now = null, ?string $reason = null): void
     {
-        DB::transaction(function () use ($b, $now): void {
+        DB::transaction(function () use ($b, $now, $reason): void {
             $booking = $this->lockBooking($b);
             $type = $booking->eventType;
             $now ??= CarbonImmutable::now();
@@ -375,6 +375,7 @@ class BookingService
             }
 
             $this->markRefundDue($booking);
+            $this->storeCancelReason($booking, $reason);
             $this->close($booking, Booking::STATUS_CANCELLED, $now);
             BookingCancelled::dispatch($booking, byGuest: true);
             $this->notifyCancellation($booking, $type);
@@ -382,9 +383,9 @@ class BookingService
         });
     }
 
-    public function cancelByHost(Booking $b): void
+    public function cancelByHost(Booking $b, ?string $reason = null): void
     {
-        DB::transaction(function () use ($b): void {
+        DB::transaction(function () use ($b, $reason): void {
             $booking = $this->lockBooking($b);
             $type = $booking->eventType;
 
@@ -394,6 +395,7 @@ class BookingService
             }
 
             $this->markRefundDue($booking);
+            $this->storeCancelReason($booking, $reason);
             $this->close($booking, Booking::STATUS_CANCELLED, CarbonImmutable::now());
             BookingCancelled::dispatch($booking, []);
             $this->notifyCancellation($booking, $type, tellGuestAboutRefund: true);
@@ -483,9 +485,9 @@ class BookingService
         $this->decide($b, true);
     }
 
-    public function reject(Booking $b): void
+    public function reject(Booking $b, ?string $reason = null): void
     {
-        $this->decide($b, false);
+        $this->decide($b, false, $reason);
     }
 
     public function findByToken(string $token): ?Booking
@@ -533,9 +535,9 @@ class BookingService
             && $booking->scheduled_at->subHours(max($booking->snapshot($type)->cancel_cutoff_hours ?? 0, $noticeHours)) < ($now ?? CarbonImmutable::now());
     }
 
-    private function decide(Booking $b, bool $confirm): void
+    private function decide(Booking $b, bool $confirm, ?string $reason = null): void
     {
-        DB::transaction(function () use ($b, $confirm): void {
+        DB::transaction(function () use ($b, $confirm, $reason): void {
             $booking = $this->lockBooking($b);
             $type = $booking->eventType;
 
@@ -544,15 +546,20 @@ class BookingService
             }
 
             if ($confirm) {
-                $booking->update(['status' => Booking::STATUS_BOOKED]);
+                // Only the hash of the manage token is stored, so the confirmation can only carry a manage link when
+                // a new token is issued. The link in the request mail stops working; the confirmation mail has the
+                // one that does.
+                $token = Str::random(40);
+                $booking->update(['status' => Booking::STATUS_BOOKED, 'token_hash' => hash('sha256', $token)]);
                 BookingMade::dispatch($booking, []);
-                $this->notify($booking, $type, null);
+                $this->notify($booking, $type, $token);
                 ExternalCalendars::booking($booking);
 
                 return;
             }
 
             $this->markRefundDue($booking);
+            $this->storeCancelReason($booking, $reason);
             $this->close($booking, Booking::STATUS_REJECTED, CarbonImmutable::now());
             BookingCancelled::dispatch($booking, []);
             $this->notifyCancellation($booking, $type);
@@ -720,6 +727,15 @@ class BookingService
         });
     }
 
+    /** The optional reason of a cancellation: plain text, at most 500 characters, escaped wherever it is shown. */
+    private function storeCancelReason(Booking $booking, ?string $reason): void
+    {
+        $reason = mb_substr(trim((string) preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]/', '', (string) $reason)), 0, 500);
+        if ($reason !== '') {
+            $booking->meta = array_replace($booking->meta ?? [], ['cancel_reason' => $reason]);
+        }
+    }
+
     private function markRefundDue(Booking $booking): void
     {
         if (isset($booking->meta['payment_id']) && ! ($booking->meta['refunded'] ?? false)) {
@@ -769,7 +785,7 @@ class BookingService
             }
 
             foreach ($hosts as $recipient) {
-                $this->queueMail($booking, $recipient, new BookingCancelledMail($booking, $type, $host, (bool) ($booking->meta['refund_due'] ?? false)));
+                $this->queueMail($booking, $recipient, new BookingCancelledMail($booking, $type, $host, (bool) ($booking->meta['refund_due'] ?? false), forHost: true));
             }
         });
     }

@@ -54,6 +54,7 @@
         @endif
         <form method="post" action="{{ route('statamic-booking.native.cancel', ['token' => $token]) }}">
             @csrf
+            <p><label>{{ $t('cancel_reason') }}<br><textarea name="reason" rows="3" maxlength="500"></textarea></label></p>
             <button type="submit">{{ $t('cancel_confirm') }}</button>
         </form>
         <p><a href="{{ route('statamic-booking.native.manage', ['token' => $token]) }}">{{ $t('back_to_manage') }}</a></p>

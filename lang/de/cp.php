@@ -233,6 +233,8 @@ return [
     'reject_booking' => 'Ablehnen',
     'reject_booking_confirm' => 'Diese Anfrage ablehnen und den Gast per E-Mail informieren?',
     'cancel_booking' => 'Absagen',
+    'cancel_reason' => 'Grund (geht an den Gast)',
+    'cancel_reason_instructions' => 'Optional. Steht in der Absage-Mail.',
     'cancel_booking_confirm' => 'Diesen Termin absagen und den Gast per E-Mail informieren?',
     'feeds_summary' => ':total Feeds, :ok ok, :failed Fehler',
     'feed_unhealthy' => 'Ungesund seit',

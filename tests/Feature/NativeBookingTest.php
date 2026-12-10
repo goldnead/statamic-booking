@@ -147,6 +147,23 @@ class NativeBookingTest extends TestCase
         Event::assertDispatchedTimes(BookingCancelled::class, 1);
     }
 
+    public function test_confirming_a_request_sends_a_manage_link_that_works(): void
+    {
+        config(['mail.default' => 'array', 'queue.default' => 'sync']);
+        $this->type->update(['requires_confirmation' => true]);
+        $booking = $this->service->book($this->type, $this->start(), self::GUEST)['booking'];
+        $before = $booking->refresh()->token_hash;
+        $this->service->confirm($booking);
+
+        $this->assertNotSame($before, $booking->refresh()->token_hash);
+        $mails = collect(Mail::mailer()->getSymfonyTransport()->messages())->map(fn ($m) => $m->getOriginalMessage());
+        $confirmation = $mails->first(fn ($m) => str_contains((string) $m->getSubject(), 'bestätigt') || str_contains((string) $m->getSubject(), 'confirmed'));
+        $this->assertNotNull($confirmation);
+        preg_match('#href="([^"]*/manage/[^"]+)"#', $confirmation->getHtmlBody(), $match);
+        $this->assertNotEmpty($match, 'The confirmation mail has no manage link.');
+        $this->get(html_entity_decode($match[1]))->assertOk();
+    }
+
     public function test_http_rejects_duplicate_out_of_grid_and_short_notice_slots(): void
     {
         Mail::fake();
@@ -157,6 +174,17 @@ class NativeBookingTest extends TestCase
         $this->postJson($path, array_replace($input, ['start' => '2026-12-08T11:01:00Z']))->assertConflict();
         $this->postJson($path, array_replace($input, ['start' => '2026-12-07T08:30:00Z']))->assertConflict();
         $this->assertSame(1, Booking::count());
+    }
+
+    public function test_guest_cancellation_form_has_an_optional_reason_that_is_stored(): void
+    {
+        config(['mail.default' => 'array', 'queue.default' => 'sync']);
+        $result = $this->service->book($this->type, $this->start(), self::GUEST);
+        $url = self::PREFIX.'manage/'.$result['token'];
+
+        $this->get($url.'/cancel')->assertOk()->assertSee('name="reason"', false);
+        $this->post($url.'/cancel', ['reason' => 'Termin passt nicht mehr'])->assertRedirect($url);
+        $this->assertSame('Termin passt nicht mehr', $result['booking']->refresh()->meta['cancel_reason']);
     }
 
     public function test_cancellation_and_confirmation_mails_render_calendar_attachments(): void

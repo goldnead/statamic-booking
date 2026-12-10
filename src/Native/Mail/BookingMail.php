@@ -33,6 +33,15 @@ abstract class BookingMail extends Mailable
 
     public readonly ?string $guestEmail;
 
+    /** Handle of the event type: a template named `booking-<kind>-<handle>` takes the place of `booking-<kind>` for this type. */
+    public readonly string $typeHandle;
+
+    /** The booking's external id, handed to the host app's variable provider ({@see BookingTemplates::variablesUsing()}). */
+    public readonly string $bookingRef;
+
+    /** Optional reason given when the booking was cancelled (plain text). */
+    public readonly ?string $cancelReason;
+
     public readonly string $timezone;
 
     public readonly ?string $location;
@@ -42,6 +51,8 @@ abstract class BookingMail extends Mailable
 
     public function __construct(Booking $booking, EventType $type)
     {
+        $this->typeHandle = (string) $type->handle;
+        $this->bookingRef = (string) $booking->external_id;
         $type = $booking->snapshot($type) ?? $type;
         $this->title = $type->title;
         $this->appointment = $booking->scheduled_at?->copy()->setTimezone($booking->timezone ?? 'UTC')->format('Y-m-d H:i T');
@@ -53,33 +64,67 @@ abstract class BookingMail extends Mailable
         $this->guestEmail = $booking->email;
         $this->timezone = $booking->timezone ?? 'UTC';
         $this->location = Conference::location($booking, $type);
+        $this->cancelReason = is_string($booking->meta['cancel_reason'] ?? null) ? $booking->meta['cancel_reason'] : null;
         $this->answers = TypeSnapshot::answers($booking);
     }
 
-    protected function template(string $kind, string $subject, string $fallbackView, ?string $manageUrl = null, ?string $notice = null): static
+    /**
+     * @param  array<string, string|null>  $variables  more placeholders for the template, e.g. `meeting_url`
+     */
+    protected function template(string $kind, string $subject, string $fallbackView, ?string $manageUrl = null, ?string $notice = null, array $variables = []): static
     {
-        $template = BookingTemplates::render($kind, $subject, [
+        $template = BookingTemplates::render($kind, $subject, $variables + [
             'name' => $this->guestName,
+            'first_name' => $this->firstName(),
+            'email' => $this->guestEmail,
             'event_type' => $this->title,
             'start_local' => $this->appointment,
+            'start_text' => $this->appointmentText,
             'timezone' => $this->timezone,
+            // Empty for Europe/Berlin (the German default needs no note), else " (America/New_York)".
+            'timezone_note' => $this->timezone === 'Europe/Berlin' ? '' : ' ('.$this->timezone.')',
             'location' => $this->location,
+            // The place as a link (only a real http(s) address) or as plain text (a street, a room): a template puts a
+            // button on the first and a line `Ort: …` on the second, and the line that stays empty falls away.
+            'location_url' => $this->locationIsUrl() ? $this->location : '',
+            'location_text' => $this->locationIsUrl() ? '' : (string) $this->location,
+            'booking_url' => route('statamic-booking.native.embed', ['type' => $this->typeHandle]),
+            'reason_text' => (string) ($this->cancelReason ?? ''),
             'manage_url' => $manageUrl,
-        ]);
+            'status' => __('statamic-booking::native.status_'.$this->bookingStatus, [], $this->language),
+        ], $this->typeHandle, $this->bookingRef);
 
         if ($template !== null) {
             $body = $template['body'];
             $extra = $notice === null ? '' : '<p>'.e($notice).'</p>';
-            if ($this->answers !== [] && in_array($kind, ['confirmed', 'requested', 'host'], true)) {
-                $extra .= '<dl>';
+            $rows = [];
+            if (in_array($kind, ['host', 'cancelled-host'], true)) {
+                $rows[__('statamic-booking::native.row_name', [], $this->language)] = e((string) $this->guestName);
+                $rows[__('statamic-booking::native.row_email', [], $this->language)] = e((string) $this->guestEmail);
+                $rows[__('statamic-booking::native.row_status', [], $this->language)] = e(__('statamic-booking::native.status_'.$this->bookingStatus, [], $this->language));
+            }
+            if ($this->answers !== [] && ! $template['own'] && in_array($kind, ['confirmed', 'requested', 'host'], true)) {
                 foreach ($this->answers as $answer) {
-                    $extra .= '<dt>'.e($answer['label']).'</dt><dd>'.nl2br(e(TypeSnapshot::answerText($answer['value'], $this->language))).'</dd>';
+                    $rows[$answer['label']] = nl2br(e(TypeSnapshot::answerText($answer['value'], $this->language)));
+                }
+            }
+            if ($rows !== []) {
+                $extra .= '<dl>';
+                foreach ($rows as $label => $value) {
+                    $extra .= '<dt>'.e((string) $label).'</dt><dd>'.$value.'</dd>';
                 }
                 $extra .= '</dl>';
             }
             if ($extra !== '') {
+                // A layout can say where this goes (inside its content cell) with the comment below; without it the
+                // text goes before the closing body tag, as before.
+                $marker = '<!--booking-extra-->';
                 $closingTag = strripos($body, '</body>');
-                $body = $closingTag === false ? $body.$extra : substr_replace($body, $extra, $closingTag, 0);
+                $body = match (true) {
+                    str_contains($body, $marker) => str_replace($marker, $extra, $body),
+                    $closingTag === false => $body.$extra,
+                    default => substr_replace($body, $extra, $closingTag, 0),
+                };
             }
 
             $this->html($body);
@@ -88,6 +133,19 @@ abstract class BookingMail extends Mailable
         }
 
         return $this->subject($template['subject'] ?? $subject);
+    }
+
+    private function locationIsUrl(): bool
+    {
+        return is_string($this->location) && preg_match('#^https?://\S+$#i', trim($this->location)) === 1;
+    }
+
+    /** First word of the guest's name; "du" in German so "Hallo {{ first_name }}," reads right, empty in other languages (the template tidies the space). */
+    private function firstName(): string
+    {
+        $first = preg_split('/\s+/u', trim((string) $this->guestName), 2)[0] ?? '';
+
+        return $first !== '' ? $first : ($this->language === 'de' ? 'du' : '');
     }
 
     protected ?string $calendarData = null;
