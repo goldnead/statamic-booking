@@ -32,6 +32,12 @@ class BookingTemplates
     /** Placeholders whose paragraph falls away when the value is empty. */
     private const OPTIONAL_KEYS = ['reason_text', 'location_text'];
 
+    /**
+     * Placeholders inserted into the HTML body without e(): none. Every body value goes through e() in
+     * interpolate(); only the subject line is plain text and is filled raw, because a mail header is not HTML.
+     */
+    public const RAW_VARIABLES = [];
+
     /** Free text with line breaks. */
     private const MULTILINE_KEYS = ['reason_text'];
 

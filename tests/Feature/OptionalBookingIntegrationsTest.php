@@ -12,6 +12,7 @@ use Goldnead\StatamicBooking\Integrations\BrandContext\BookingMailer;
 use Goldnead\StatamicBooking\Integrations\EmailTemplates\BookingTemplates;
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Models\EventType;
+use Goldnead\StatamicBooking\Native\BookingService;
 use Goldnead\StatamicBooking\Native\Mail\BookingCancelledMail;
 use Goldnead\StatamicBooking\Native\Mail\BookingConfirmationMail;
 use Goldnead\StatamicBooking\Native\Mail\BookingReminderMail;
@@ -266,13 +267,13 @@ class OptionalBookingIntegrationsTest extends TestCase
         $mailer = app(BookingMailer::class);
 
         $ohne = $booking->replicate();
-        $mailer->queue($ohne, 'guest@example.com', new \Goldnead\StatamicBooking\Native\Mail\BookingCancelledMail($ohne, $type, 'host@example.com'));
-        $mailer->queue($ohne, 'host@example.com', new \Goldnead\StatamicBooking\Native\Mail\BookingCancelledMail($ohne, $type, 'host@example.com', forHost: true));
+        $mailer->queue($ohne, 'guest@example.com', new BookingCancelledMail($ohne, $type, 'host@example.com'));
+        $mailer->queue($ohne, 'host@example.com', new BookingCancelledMail($ohne, $type, 'host@example.com', forHost: true));
 
         $mit = $booking->replicate();
         $mit->meta = ['cancel_reason' => 'Krank <script>alert(1)</script>'];
-        $mailer->queue($mit, 'guest@example.com', new \Goldnead\StatamicBooking\Native\Mail\BookingCancelledMail($mit, $type, 'host@example.com'));
-        $mailer->queue($mit, 'host@example.com', new \Goldnead\StatamicBooking\Native\Mail\BookingCancelledMail($mit, $type, 'host@example.com', forHost: true));
+        $mailer->queue($mit, 'guest@example.com', new BookingCancelledMail($mit, $type, 'host@example.com'));
+        $mailer->queue($mit, 'host@example.com', new BookingCancelledMail($mit, $type, 'host@example.com', forHost: true));
 
         $messages = Mail::mailer('array')->getSymfonyTransport()->messages();
         $this->assertCount(4, $messages);
@@ -299,14 +300,14 @@ class OptionalBookingIntegrationsTest extends TestCase
         $rejected->meta = ['cancel_reason' => "Zu kurzfristig\nTut mir leid <b>"];
 
         // Without a template the plain texts of the addon go out (subject rejected_mail).
-        $mailer->queue($rejected, 'guest@example.com', new \Goldnead\StatamicBooking\Native\Mail\BookingCancelledMail($rejected, $type, 'host@example.com'));
+        $mailer->queue($rejected, 'guest@example.com', new BookingCancelledMail($rejected, $type, 'host@example.com'));
         $fallback = Mail::mailer('array')->getSymfonyTransport()->messages()[0]->getOriginalMessage();
         $this->assertSame('Consultation was declined', $fallback->getSubject());
 
         app('email-templates')->overrides = [
             'booking-rejected' => (object) ['subject' => 'Anfrage {{ event_type }}', 'body' => '<p>Hallo {{ first_name }},</p><p>Grund: {{ reason_text }}</p><p><a href="{{ booking_url }}">Neuen Termin wählen</a></p>'],
         ];
-        $mailer->queue($rejected, 'guest@example.com', new \Goldnead\StatamicBooking\Native\Mail\BookingCancelledMail($rejected, $type, 'host@example.com'));
+        $mailer->queue($rejected, 'guest@example.com', new BookingCancelledMail($rejected, $type, 'host@example.com'));
         $mail = Mail::mailer('array')->getSymfonyTransport()->messages()[1]->getOriginalMessage();
         $html = $mail->getHtmlBody();
         $this->assertSame('Anfrage Consultation', $mail->getSubject());
@@ -346,7 +347,7 @@ class OptionalBookingIntegrationsTest extends TestCase
         $this->useBrandSender();
         $booking = $this->booking();
         $booking->update(['scheduled_at' => now()->addDays(3)]);
-        app(\Goldnead\StatamicBooking\Native\BookingService::class)->cancelByHost($booking, '  '.str_repeat('ä', 600).'  ');
+        app(BookingService::class)->cancelByHost($booking, '  '.str_repeat('ä', 600).'  ');
 
         $this->assertSame(str_repeat('ä', 500), $booking->refresh()->meta['cancel_reason']);
     }
