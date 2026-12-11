@@ -11,6 +11,7 @@ import CalDavIndex from './pages/CalDav/Index.vue';
 import CalendarSubscription from './CalendarSubscription.vue';
 import GoogleIndex from './pages/Google/Index.vue';
 import HostSwitcher from './HostSwitcher.vue';
+import ProposalSlot from './ProposalSlot.vue';
 import MicrosoftIndex from './pages/Microsoft/Index.vue';
 import SetupIndex from './pages/Setup/Index.vue';
 import SetupRequired from './pages/SetupRequired.vue';
@@ -19,6 +20,7 @@ import SingleLinksIndex from './pages/SingleLinks/Index.vue';
 Statamic.booting(() => {
     Statamic.$components.register('calendar_subscription-fieldtype', CalendarSubscription);
     Statamic.$components.register('host_switcher-fieldtype', HostSwitcher);
+    Statamic.$components.register('proposal_slot-fieldtype', ProposalSlot);
     Statamic.$inertia.register('statamic-booking::Setup/Index', SetupIndex);
     Statamic.$inertia.register('statamic-booking::Bookings/Index', BookingsIndex);
     Statamic.$inertia.register('statamic-booking::Google/Index', GoogleIndex);

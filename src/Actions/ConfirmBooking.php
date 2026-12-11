@@ -15,8 +15,8 @@ class ConfirmBooking extends BookingStatusAction
 
     protected const STATUSES = [Booking::STATUS_REQUESTED];
 
-    protected function transition(BookingService $service, Booking $booking): void
+    public function run($items, $values): void
     {
-        $service->confirm($booking);
+        app(BookingService::class)->confirm($items->first());
     }
 }

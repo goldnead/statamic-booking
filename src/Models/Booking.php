@@ -145,7 +145,8 @@ class Booking extends Model
     public function scopeOccupying(Builder $query, CarbonInterface $now): Builder
     {
         return $query->where(function (Builder $query) use ($now): void {
-            $query->whereIn('status', [self::STATUS_BOOKED, self::STATUS_RESCHEDULED, self::STATUS_REQUESTED])
+            $query->whereIn('status', [self::STATUS_BOOKED, self::STATUS_RESCHEDULED])
+                ->orWhere(fn (Builder $query) => $query->where('status', self::STATUS_REQUESTED)->whereNull('meta->proposals'))
                 ->orWhere(function (Builder $query) use ($now): void {
                     $query->where('status', self::STATUS_HELD)
                         ->where('hold_expires_at', '>', UtcDateTime::format($now));

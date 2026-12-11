@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- Hosts can suggest up to three available times for an unpaid booking request. The guest confirms one from the email and the original time becomes available as soon as the suggestions are sent. Suggestions expire after 48 hours by default (`native.proposal_hold_hours`). Customize the email with `booking-proposed`.
+
 ## 1.10.0 (2026-12-10)
 
 ### Added

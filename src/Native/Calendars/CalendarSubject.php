@@ -162,7 +162,7 @@ final class CalendarSubject
     private function bookingDetails(string $provider): ?array
     {
         $booking = $this->booking;
-        if (! $this->applies || $booking === null || $booking->session_id !== null) {
+        if (! $this->applies || $booking === null || $booking->session_id !== null || isset($booking->meta['proposals'])) {
             return null;
         }
 
@@ -192,8 +192,8 @@ final class CalendarSubject
         // Held guests do not count, like a single appointment that is still waiting for payment.
         // A list of subjects (the catch-up run) loads the guests of all its sessions at once; the filter is the same either way.
         $guests = $session->relationLoaded('bookings')
-            ? $session->bookings->filter(fn (Booking $guest) => in_array($guest->status, self::STANDING, true) && $guest->cancelled_at === null)->sortBy('id')->values()
-            : $session->bookings()->whereIn('status', self::STANDING)->whereNull('cancelled_at')->orderBy('id')->get();
+            ? $session->bookings->filter(fn (Booking $guest) => in_array($guest->status, self::STANDING, true) && $guest->cancelled_at === null && ! isset($guest->meta['proposals']))->sortBy('id')->values()
+            : $session->bookings()->whereIn('status', self::STANDING)->whereNull('cancelled_at')->whereNull('meta->proposals')->orderBy('id')->get();
         if ($guests->isEmpty()) {
             return null;
         }

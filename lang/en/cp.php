@@ -1,6 +1,16 @@
 <?php
 
 return [
+    'propose_booking' => 'Suggest another time',
+    'propose_booking_confirm' => 'Choose up to three available times in the host’s time zone.',
+    'proposal_first' => 'First suggestion',
+    'proposal_second' => 'Second suggestion (optional)',
+    'proposal_third' => 'Third suggestion (optional)',
+    'proposal_note' => 'Note to the guest (optional)',
+    'proposal_time' => 'Select a time',
+    'proposal_loading' => 'Loading times …',
+    'proposal_no_slots' => 'There are no available times on this day.',
+    'proposal_slots_error' => 'Available times could not be loaded.',
     'embed_origins_hint' => 'Embedding is limited to this site by default. Allow specific origins with BOOKING_EMBED_ORIGINS. The wildcard (*) is unsafe because it lets any site frame your booking form.',
     'single_links' => [
         'title' => 'Single-use links',

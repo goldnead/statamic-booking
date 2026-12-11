@@ -15,6 +15,7 @@ use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Native\BookingService;
 use Goldnead\StatamicBooking\Native\Mail\BookingCancelledMail;
 use Goldnead\StatamicBooking\Native\Mail\BookingConfirmationMail;
+use Goldnead\StatamicBooking\Native\Mail\BookingProposedMail;
 use Goldnead\StatamicBooking\Native\Mail\BookingReminderMail;
 use Goldnead\StatamicBooking\Native\Mail\HostNotificationMail;
 use Goldnead\StatamicBooking\Native\Mail\MeetingLinkMail;
@@ -185,7 +186,7 @@ class OptionalBookingIntegrationsTest extends TestCase
     public function test_managed_mail_uses_brand_sender_and_keeps_calendar_and_host_refund_notice(): void
     {
         $definitions = app('email-templates.registry')->definitions;
-        $this->assertSame(['booking-confirmed', 'booking-requested', 'booking-host', 'booking-cancelled', 'booking-cancelled-host', 'booking-rejected', 'booking-reminder', 'booking-meeting-link'], array_keys($definitions));
+        $this->assertSame(['booking-confirmed', 'booking-requested', 'booking-host', 'booking-cancelled', 'booking-cancelled-host', 'booking-rejected', 'booking-proposed', 'booking-reminder', 'booking-meeting-link'], array_keys($definitions));
         $this->assertSame(['name', 'event_type', 'start_local', 'timezone', 'location', 'manage_url', 'first_name', 'email', 'start_text', 'status', 'meeting_url', 'timezone_note', 'reason_text', 'location_url', 'location_text', 'booking_url'], array_keys($definitions['booking-confirmed']['placeholders']));
         $sender = new class implements SenderIdentityResolver
         {
@@ -400,6 +401,29 @@ class OptionalBookingIntegrationsTest extends TestCase
         $this->assertSame('Allgemein', $messages[1]->getOriginalMessage()->getSubject());
         $this->assertStringContainsString('<dt>Your topic</dt><dd>Answer</dd>', $messages[1]->getOriginalMessage()->getHtmlBody());
         BookingTemplates::variablesUsing(null);
+    }
+
+    public function test_proposed_template_renders_the_escaped_note_and_choice_buttons(): void
+    {
+        $this->useBrandSender();
+        app('email-templates')->overrides = [
+            'booking-proposed' => (object) [
+                'subject' => 'Alternativen für {{ event_type }}',
+                'body' => '<html><body><p>{{ reason_text }}</p><!--booking-extra--></body></html>',
+            ],
+        ];
+        $booking = $this->booking();
+        $booking->meta = ['proposals' => ['2026-12-09T10:00:00Z', '2026-12-09T13:00:00Z']];
+        $mail = new BookingProposedMail($booking, $booking->eventType, str_repeat('a', 40), 'Hallo <Maria>');
+        app(BookingMailer::class)->queue($booking, 'guest@example.com', $mail);
+
+        $message = Mail::mailer('array')->getSymfonyTransport()->messages()[0]->getOriginalMessage();
+        $this->assertSame('Alternativen für Consultation', $message->getSubject());
+        $this->assertStringContainsString('Hallo &lt;Maria&gt;', $message->getHtmlBody());
+        foreach ($mail->choices as $choice) {
+            $this->assertStringContainsString('href="'.$choice['url'].'"', $message->getHtmlBody());
+        }
+        $this->assertStringContainsString('href="'.e($mail->bookingUrl).'"', $message->getHtmlBody());
     }
 
     public function test_failing_variable_provider_does_not_stop_the_mail(): void
