@@ -71,7 +71,7 @@ abstract class BookingMail extends Mailable
     /**
      * @param  array<string, string|null>  $variables  more placeholders for the template, e.g. `meeting_url`
      */
-    protected function template(string $kind, string $subject, string $fallbackView, ?string $manageUrl = null, ?string $notice = null, array $variables = []): static
+    protected function template(string $kind, string $subject, string $fallbackView, ?string $manageUrl = null, ?string $notice = null, array $variables = [], string $extraHtml = ''): static
     {
         $template = BookingTemplates::render($kind, $subject, $variables + [
             'name' => $this->guestName,
@@ -96,7 +96,7 @@ abstract class BookingMail extends Mailable
 
         if ($template !== null) {
             $body = $template['body'];
-            $extra = $notice === null ? '' : '<p>'.e($notice).'</p>';
+            $extra = $extraHtml.($notice === null ? '' : '<p>'.e($notice).'</p>');
             $rows = [];
             if (in_array($kind, ['host', 'cancelled-host'], true)) {
                 $rows[__('statamic-booking::native.row_name', [], $this->language)] = e((string) $this->guestName);

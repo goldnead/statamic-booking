@@ -1,6 +1,16 @@
 <?php
 
 return [
+    'proposed_mail' => 'Neue Terminvorschläge für :title',
+    'proposal_choices' => 'Wähle ein bis drei unterschiedliche Zeiten aus.',
+    'proposals_expired' => 'Die vorgeschlagenen Termine sind abgelaufen.',
+    'proposal_confirm' => 'Termin bestätigen',
+    'proposal_none' => 'Keiner passt',
+    'proposal_decline_confirm' => 'Anfrage schließen',
+    'proposals_declined' => 'Deine Terminanfrage wurde geschlossen.',
+    'proposals_declined_reason' => 'Keiner der vorgeschlagenen Termine passt.',
+    'proposal_rebook' => 'Neuen Termin auswählen',
+    'proposal_unavailable' => 'Dieser Terminvorschlag ist leider nicht mehr verfügbar. Du kannst einen neuen Termin auswählen.',
     'embed_title' => 'Termin buchen',
     'embed_close' => 'Buchung schließen',
     'embed_booked' => 'Dein Termin ist gebucht.',

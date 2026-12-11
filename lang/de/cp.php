@@ -1,6 +1,16 @@
 <?php
 
 return [
+    'propose_booking' => 'Anderen Termin vorschlagen',
+    'propose_booking_confirm' => 'Wähle bis zu drei freie Zeiten in der Zeitzone des Hosts.',
+    'proposal_first' => 'Erster Vorschlag',
+    'proposal_second' => 'Zweiter Vorschlag (optional)',
+    'proposal_third' => 'Dritter Vorschlag (optional)',
+    'proposal_note' => 'Notiz an den Gast (optional)',
+    'proposal_time' => 'Uhrzeit auswählen',
+    'proposal_loading' => 'Zeiten werden geladen …',
+    'proposal_no_slots' => 'An diesem Tag ist kein Termin frei.',
+    'proposal_slots_error' => 'Die freien Zeiten konnten nicht geladen werden.',
     'embed_origins_hint' => 'Standardmäßig kann nur diese Website die Buchung einbetten. Weitere Ursprünge lassen sich über BOOKING_EMBED_ORIGINS freigeben. Der Platzhalter (*) ist unsicher, weil jede Website damit das Buchungsformular einbetten kann.',
     'single_links' => [
         'title' => 'Einmal-Links',

@@ -51,6 +51,7 @@ return [
         'contact_email' => env('BOOKING_CONTACT_EMAIL'),
         'host_email' => env('BOOKING_HOST_EMAIL'),
         'hold_minutes' => 15,
+        'proposal_hold_hours' => 48,
         'embed' => [
             'allowed_origins' => array_values(array_filter(
                 preg_split('/[ \t]*,[ \t]*/', (string) env('BOOKING_EMBED_ORIGINS', '')) ?: [],

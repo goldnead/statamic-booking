@@ -4,6 +4,8 @@ namespace Goldnead\StatamicBooking\Actions;
 
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Native\BookingService;
+use Illuminate\Validation\ValidationException;
+use RuntimeException;
 
 class ConfirmBooking extends BookingStatusAction
 {
@@ -15,8 +17,13 @@ class ConfirmBooking extends BookingStatusAction
 
     protected const STATUSES = [Booking::STATUS_REQUESTED];
 
-    protected function transition(BookingService $service, Booking $booking): void
+    public function run($items, $values): void
     {
-        $service->confirm($booking);
+        try {
+            app(BookingService::class)->confirm($items->first());
+        } catch (ValidationException $e) {
+            // Statamic renders exceptions from run() as an unsuccessful action toast.
+            throw new RuntimeException($e->getMessage(), previous: $e);
+        }
     }
 }

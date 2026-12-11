@@ -53,6 +53,10 @@ Route::prefix('/!/statamic-booking/native')
         Route::get('once/{token}', [BookingPageController::class, 'once'])->where('token', '[A-Za-z0-9]{40}')->name('once');
         Route::get('booked', 'booked')->name('booked');
         Route::get('manage/{token}', 'manage')->where('token', '[A-Za-z0-9]{40}')->name('manage');
+        Route::get('manage/{token}/proposal/{choice}', 'confirmProposal')->where(['token' => '[A-Za-z0-9]{40}', 'choice' => '[0-2]'])->name('confirm-proposal');
+        Route::post('manage/{token}/proposal/{choice}', 'acceptProposal')->where(['token' => '[A-Za-z0-9]{40}', 'choice' => '[0-2]'])->name('accept-proposal');
+        Route::get('manage/{token}/decline-proposals', 'confirmDeclineProposals')->where('token', '[A-Za-z0-9]{40}')->name('confirm-decline-proposals');
+        Route::post('manage/{token}/decline-proposals', 'declineProposals')->where('token', '[A-Za-z0-9]{40}')->name('decline-proposals');
         Route::get('manage/{token}/cancel', 'confirmCancellation')->where('token', '[A-Za-z0-9]{40}')->name('confirm-cancellation');
         Route::post('manage/{token}/cancel', 'cancel')->where('token', '[A-Za-z0-9]{40}')->name('cancel');
         Route::post('manage/{token}/reschedule', 'reschedule')->where('token', '[A-Za-z0-9]{40}')->middleware('throttle:statamic-booking-book')->name('reschedule');

@@ -3,7 +3,6 @@
 namespace Goldnead\StatamicBooking\Actions;
 
 use Goldnead\StatamicBooking\Models\Booking;
-use Goldnead\StatamicBooking\Native\BookingService;
 use Statamic\Actions\Action;
 
 abstract class BookingStatusAction extends Action
@@ -37,11 +36,4 @@ abstract class BookingStatusAction extends Action
     {
         return $user->can('access bookings utility') && $user->can('manage bookings') && $this->visibleTo($item);
     }
-
-    public function run($items, $values): void
-    {
-        $this->transition(app(BookingService::class), $items->first());
-    }
-
-    abstract protected function transition(BookingService $service, Booking $booking): void;
 }

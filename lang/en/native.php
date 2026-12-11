@@ -1,6 +1,16 @@
 <?php
 
 return [
+    'proposed_mail' => 'New suggested times for :title',
+    'proposal_choices' => 'Choose one to three different times.',
+    'proposals_expired' => 'The suggested times have expired.',
+    'proposal_confirm' => 'Confirm appointment',
+    'proposal_none' => 'None of these work',
+    'proposal_decline_confirm' => 'Close request',
+    'proposals_declined' => 'Your appointment request has been closed.',
+    'proposals_declined_reason' => 'None of the suggested times work.',
+    'proposal_rebook' => 'Choose a new time',
+    'proposal_unavailable' => 'This suggested time is no longer available. You can choose a new time.',
     'embed_title' => 'Book an appointment',
     'embed_close' => 'Close booking',
     'embed_booked' => 'Your appointment is booked.',

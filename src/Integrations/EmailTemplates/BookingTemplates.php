@@ -78,6 +78,7 @@ class BookingTemplates
                 'cancelled' => 'cancelled_mail',
                 'cancelled-host' => 'cancelled_mail',
                 'rejected' => 'rejected_mail',
+                'proposed' => 'proposed_mail',
                 'reminder' => 'reminder_subject',
                 'meeting-link' => 'meeting_link_subject',
             ] as $kind => $subjectKey) {
@@ -89,8 +90,11 @@ class BookingTemplates
                     'placeholders' => $placeholders,
                     'defaults' => fn () => [
                         'subject' => $subject(),
-                        'body' => '<p>{{ name }}</p><p>'.$subject().'</p><p>{{ start_local }} · {{ timezone }}</p><p>{{ location }}</p>'
-                            .(in_array($kind, ['confirmed', 'requested'], true) ? '<p>{{ manage_url }}</p>' : ''),
+                        'body' => '<p>{{ name }}</p><p>'.$subject().'</p>'
+                            .($kind === 'proposed' ? '' : '<p>{{ start_local }} · {{ timezone }}</p><p>{{ location }}</p>')
+                            .(in_array($kind, ['confirmed', 'requested'], true) ? '<p>{{ manage_url }}</p>' : '')
+                            .(in_array($kind, ['rejected', 'proposed'], true) ? '<p>{{ reason_text }}</p>' : '')
+                            .($kind === 'rejected' ? '<p><a href="{{ booking_url }}">'.__('statamic-booking::native.proposal_rebook').'</a></p>' : ''),
                     ],
                 ]);
             }

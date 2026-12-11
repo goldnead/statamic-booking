@@ -27,6 +27,7 @@ use Goldnead\StatamicBooking\Native\Feeds\FeedFetcher;
 use Goldnead\StatamicBooking\Native\Mail\BookingCancelledMail;
 use Goldnead\StatamicBooking\Native\Mail\BookingConfirmationMail;
 use Goldnead\StatamicBooking\Native\Mail\BookingMail;
+use Goldnead\StatamicBooking\Native\Mail\BookingProposedMail;
 use Goldnead\StatamicBooking\Native\Mail\HostNotificationMail;
 use Goldnead\StatamicBooking\Support\Language;
 use Illuminate\Contracts\Encryption\DecryptException;
@@ -54,11 +55,7 @@ class BookingService
         $type->forDuration($duration);
         $validated = GuestValidation::validate($type, $guest);
         CoachingBridge::requireCredit($type, $validated['email']);
-        Schedule::ensureLockRow();
-        if (Feed::query()->where('active', true)->exists()) {
-            $this->feeds->refreshStale(60);
-        }
-        ExternalCalendars::refreshStale(60);
+        $this->prepareAvailability();
 
         [$type, $result] = DB::transaction(function () use ($type, $startUtc, $guest, $now, $duration, $once): array {
             Schedule::lockCurrent();
@@ -307,6 +304,19 @@ class BookingService
             }
         }
 
+        foreach (Booking::query()->where('status', Booking::STATUS_REQUESTED)
+            ->where('meta->proposals_expire_at', '<=', UtcDateTime::format($now))->lazyById() as $booking) {
+            try {
+                $reason = __('statamic-booking::native.proposals_expired', [], Language::forBooking($booking));
+                if ($this->decide($booking, false, $reason, expiredAt: $now)) {
+                    $released++;
+                }
+            } catch (Throwable $e) {
+                report($e);
+                $failed++;
+            }
+        }
+
         return compact('released', 'failed');
     }
 
@@ -374,13 +384,41 @@ class BookingService
                 throw new CancelNotAllowedException;
             }
 
-            $this->markRefundDue($booking);
-            $this->storeCancelReason($booking, $reason);
-            $this->close($booking, Booking::STATUS_CANCELLED, $now);
-            BookingCancelled::dispatch($booking, byGuest: true);
-            $this->notifyCancellation($booking, $type);
-            ExternalCalendars::booking($booking);
+            $this->closeByGuest($booking, $type, $now, $reason);
         });
+    }
+
+    public function canDeclineProposals(Booking $booking, ?CarbonImmutable $now = null): bool
+    {
+        return $booking->isNative() && ! $booking->isCancelled() && $booking->status === Booking::STATUS_REQUESTED
+            && $booking->eventType !== null && ! empty($booking->meta['proposals'])
+            && ($booking->meta['proposals_expire_at'] ?? '') > UtcDateTime::format($now ?? CarbonImmutable::now());
+    }
+
+    public function declineProposals(Booking $b, string $token): void
+    {
+        DB::transaction(function () use ($b, $token): void {
+            $booking = $this->lockBooking($b);
+            $now = CarbonImmutable::now();
+            $type = $booking->eventType;
+            if ($type === null || ! $this->canDeclineProposals($booking, $now)
+                || ! hash_equals((string) $booking->token_hash, hash('sha256', $token))) {
+                throw new CancelNotAllowedException;
+            }
+
+            $reason = __('statamic-booking::native.proposals_declined_reason', [], Language::forBooking($booking));
+            $this->closeByGuest($booking, $type, $now, $reason);
+        });
+    }
+
+    private function closeByGuest(Booking $booking, EventType $type, CarbonImmutable $now, ?string $reason): void
+    {
+        $this->markRefundDue($booking);
+        $this->storeCancelReason($booking, $reason);
+        $this->close($booking, Booking::STATUS_CANCELLED, $now);
+        BookingCancelled::dispatch($booking, byGuest: true);
+        $this->notifyCancellation($booking, $type);
+        ExternalCalendars::booking($booking);
     }
 
     public function cancelByHost(Booking $b, ?string $reason = null): void
@@ -406,11 +444,7 @@ class BookingService
     /** @return array{booking: Booking, token: string} */
     public function reschedule(Booking $b, CarbonImmutable $newStartUtc, ?CarbonImmutable $now = null): array
     {
-        Schedule::ensureLockRow();
-        if (Feed::query()->where('active', true)->exists()) {
-            $this->feeds->refreshStale(60);
-        }
-        ExternalCalendars::refreshStale(60);
+        $this->prepareAvailability();
 
         return DB::transaction(function () use ($b, $newStartUtc, $now): array {
             Schedule::lockCurrent();
@@ -535,36 +569,169 @@ class BookingService
             && $booking->scheduled_at->subHours(max($booking->snapshot($type)->cancel_cutoff_hours ?? 0, $noticeHours)) < ($now ?? CarbonImmutable::now());
     }
 
-    private function decide(Booking $b, bool $confirm, ?string $reason = null): void
+    public function proposalType(Booking $booking): ?EventType
     {
-        DB::transaction(function () use ($b, $confirm, $reason): void {
+        $live = $booking->eventType;
+        if (! $booking->isNative() || $booking->isCancelled() || $booking->status !== Booking::STATUS_REQUESTED
+            || ! $live?->active || $live->isGroup() || $live->isCollective()
+            || $booking->session_id !== null || $this->isPaid($booking)) {
+            return null;
+        }
+
+        $type = $booking->snapshot($live) ?? $live;
+
+        return (clone $type)->forceFill(['duration_minutes' => $booking->duration_minutes ?? $type->duration_minutes]);
+    }
+
+    /** @param list<CarbonImmutable> $starts */
+    public function propose(Booking $b, array $starts, ?string $note = null): void
+    {
+        $values = array_map(fn (CarbonImmutable $start) => $start->utc()->toIso8601ZuluString(), $starts);
+        if (count($values) < 1 || count($values) > 3 || count(array_unique($values)) !== count($values)) {
+            throw ValidationException::withMessages(['starts' => __('statamic-booking::native.proposal_choices')]);
+        }
+
+        $this->prepareAvailability();
+        DB::transaction(function () use ($b, $starts, $values, $note): void {
+            Schedule::lockCurrent();
+            $booking = $this->lockBooking($b);
+            $type = $this->proposalType($booking);
+            $now = CarbonImmutable::now();
+            foreach ($starts as $start) {
+                if ($type === null || $start->equalTo($booking->scheduled_at) || ! $this->slots->isFree($type, $start, $now, $booking)) {
+                    throw ValidationException::withMessages(['starts' => __('statamic-booking::native.slot_taken')]);
+                }
+            }
+
+            $token = Str::random(40);
+            $booking->update([
+                'token_hash' => hash('sha256', $token),
+                'meta' => array_replace($booking->meta ?? [], [
+                    'proposals' => $values,
+                    'proposals_expire_at' => UtcDateTime::format($now->addHours(max(1, (int) config('statamic-booking.native.proposal_hold_hours', 48)))),
+                    'proposal_host_ids' => [$type->resolveHost()->id],
+                ]),
+            ]);
+
+            ExternalCalendars::booking($booking);
+            $this->afterCommitForBrand($booking, function () use ($booking, $token, $note): void {
+                if ($booking->email !== null) {
+                    $this->queueMail($booking, $booking->email, new BookingProposedMail($booking, $booking->eventType, $token, $this->cleanReason($note)));
+                }
+            });
+        });
+    }
+
+    public function proposalStart(Booking $booking, int $choice, ?CarbonImmutable $now = null): ?CarbonImmutable
+    {
+        $now ??= CarbonImmutable::now();
+        $value = $booking->meta['proposals'][$choice] ?? null;
+        if ($this->proposalType($booking) === null || $value === null
+            || ($booking->meta['proposals_expire_at'] ?? '') <= UtcDateTime::format($now)) {
+            return null;
+        }
+
+        $start = CarbonImmutable::parse($value);
+
+        return $start > $now ? $start : null;
+    }
+
+    public function acceptProposal(Booking $b, string $token, int $choice): string
+    {
+        $this->prepareAvailability();
+
+        return DB::transaction(function () use ($b, $token, $choice): string {
+            Schedule::lockCurrent();
+            $booking = $this->lockBooking($b);
+            $now = CarbonImmutable::now();
+            $type = $this->proposalType($booking);
+            $start = $this->proposalStart($booking, $choice, $now);
+            if ($type === null || $start === null || ! hash_equals((string) $booking->token_hash, hash('sha256', $token))) {
+                throw new SlotTakenException;
+            }
+
+            // The notice period applied when the host offered the slot. The guest can take it until it starts.
+            $type->min_notice_minutes = 0;
+            $session = $this->reserveSlot($type, $start, $now, $booking->email, $booking);
+            $this->clearProposals($booking);
+            $booking->update([
+                'scheduled_at' => $start,
+                'host_id' => $type->resolveHost()->id,
+                'session_id' => $session?->id,
+            ]);
+            $this->assignCollectiveHosts($booking, $type, $start, $now);
+
+            return $this->confirmRequest($booking, $booking->eventType);
+        });
+    }
+
+    private function decide(Booking $b, bool $confirm, ?string $reason = null, ?CarbonImmutable $expiredAt = null): bool
+    {
+        if ($confirm) {
+            Schedule::ensureLockRow();
+        }
+
+        return DB::transaction(function () use ($b, $confirm, $reason, $expiredAt): bool {
+            if ($confirm) {
+                Schedule::lockCurrent();
+            }
             $booking = $this->lockBooking($b);
             $type = $booking->eventType;
 
-            if ($type === null || $booking->status !== Booking::STATUS_REQUESTED || $booking->isCancelled()) {
-                return;
+            if ($type === null || $booking->status !== Booking::STATUS_REQUESTED || $booking->isCancelled()
+                || ($expiredAt !== null && (! isset($booking->meta['proposals_expire_at'])
+                    || $booking->meta['proposals_expire_at'] > UtcDateTime::format($expiredAt)))) {
+                return false;
             }
 
+            if ($confirm && isset($booking->meta['proposals'])) {
+                $now = CarbonImmutable::now();
+                if ($this->slots->overlapsBooking($booking, $type, $now) || $this->sessionIsGoneOrFull($booking, $now)) {
+                    throw ValidationException::withMessages(['start' => __('statamic-booking::native.slot_taken')]);
+                }
+            }
+
+            $this->clearProposals($booking);
             if ($confirm) {
-                // Only the hash of the manage token is stored, so the confirmation can only carry a manage link when
-                // a new token is issued. The link in the request mail stops working; the confirmation mail has the
-                // one that does.
-                $token = Str::random(40);
-                $booking->update(['status' => Booking::STATUS_BOOKED, 'token_hash' => hash('sha256', $token)]);
-                BookingMade::dispatch($booking, []);
-                $this->notify($booking, $type, $token);
+                $this->confirmRequest($booking, $type);
+            } else {
+                $this->markRefundDue($booking);
+                $this->storeCancelReason($booking, $reason);
+                $this->close($booking, Booking::STATUS_REJECTED, CarbonImmutable::now());
+                BookingCancelled::dispatch($booking, []);
+                $this->notifyCancellation($booking, $type);
                 ExternalCalendars::booking($booking);
-
-                return;
             }
 
-            $this->markRefundDue($booking);
-            $this->storeCancelReason($booking, $reason);
-            $this->close($booking, Booking::STATUS_REJECTED, CarbonImmutable::now());
-            BookingCancelled::dispatch($booking, []);
-            $this->notifyCancellation($booking, $type);
-            ExternalCalendars::booking($booking);
+            return true;
         });
+    }
+
+    private function confirmRequest(Booking $booking, EventType $type): string
+    {
+        $token = Str::random(40);
+        $booking->update(['status' => Booking::STATUS_BOOKED, 'token_hash' => hash('sha256', $token)]);
+        BookingMade::dispatch($booking, []);
+        $this->notify($booking, $type, $token);
+        ExternalCalendars::booking($booking);
+
+        return $token;
+    }
+
+    private function clearProposals(Booking $booking): void
+    {
+        if (isset($booking->meta['proposals'])) {
+            $booking->meta = array_diff_key($booking->meta, array_flip(['proposals', 'proposals_expire_at', 'proposal_host_ids']));
+        }
+    }
+
+    private function prepareAvailability(): void
+    {
+        Schedule::ensureLockRow();
+        if (Feed::query()->where('active', true)->exists()) {
+            $this->feeds->refreshStale(60);
+        }
+        ExternalCalendars::refreshStale(60);
     }
 
     private function lockBooking(Booking $booking): Booking
@@ -583,16 +750,7 @@ class BookingService
      */
     private function reserve(EventType $type, CarbonImmutable $start, array $guest, ?CarbonImmutable $now, bool $hold = false, ?string $language = null): array
     {
-        if (($type->isGroup() || $type->isCollective()) && $type->coaching_session_type_id !== null) {
-            // A coaching credit is for one-to-one sessions. The event type form refuses the pair; this is the server's own refusal for one that got in anyway.
-            throw new LogicException('a group event type cannot be bound to coaching');
-        }
-
-        if (! $this->slots->isFree($type, $start, $now)) {
-            throw new SlotTakenException;
-        }
-
-        $session = $type->isGroup() ? $this->claimSeat($type, $start, $now ?? CarbonImmutable::now(), $guest['email'] ?? null) : null;
+        $session = $this->reserveSlot($type, $start, $now, $guest['email'] ?? null);
 
         $token = Str::random(40);
         if ($hold) {
@@ -621,15 +779,33 @@ class BookingService
             'token_hash' => hash('sha256', $token),
         ]);
 
-        if ($type->isCollective()) {
-            // Everybody who sits in it: the required hosts (all free, or isFree() would have said no) and the optional ones that are free.
-            $ids = $type->hosts()->get()->filter(fn (Host $host) => $host->isRequired())->pluck('id')
-                ->merge(collect($this->slots->freeOptionalHosts($type, $start, $now))->pluck('id'))
-                ->push($booking->host_id)->unique()->sort()->values()->all();
-            $booking->hosts()->attach($ids);
-        }
+        $this->assignCollectiveHosts($booking, $type, $start, $now);
 
         return ['booking' => $booking, 'token' => $token];
+    }
+
+    private function reserveSlot(EventType $type, CarbonImmutable $start, ?CarbonImmutable $now, ?string $email, ?Booking $ignore = null): ?GroupSession
+    {
+        if (($type->isGroup() || $type->isCollective()) && $type->coaching_session_type_id !== null) {
+            // A coaching credit is for one-to-one sessions. The event type form refuses the pair; this is the server's own refusal for one that got in anyway.
+            throw new LogicException('a group event type cannot be bound to coaching');
+        }
+
+        if (! $this->slots->isFree($type, $start, $now, $ignore)) {
+            throw new SlotTakenException;
+        }
+
+        return $type->isGroup() ? $this->claimSeat($type, $start, $now ?? CarbonImmutable::now(), $email) : null;
+    }
+
+    private function assignCollectiveHosts(Booking $booking, EventType $type, CarbonImmutable $start, ?CarbonImmutable $now): void
+    {
+        if ($type->isCollective()) {
+            $ids = $type->hosts()->get()->filter(fn (Host $host) => $host->isRequired())->pluck('id')
+                ->merge(collect($this->slots->freeOptionalHosts($type, $start, $now, $booking))->pluck('id'))
+                ->push($booking->host_id)->unique()->sort()->values()->all();
+            $booking->hosts()->sync($ids);
+        }
     }
 
     /** A late payment for a group seat: the session was cancelled meanwhile, or its other guests fill it. */
@@ -730,10 +906,15 @@ class BookingService
     /** The optional reason of a cancellation: plain text, at most 500 characters, escaped wherever it is shown. */
     private function storeCancelReason(Booking $booking, ?string $reason): void
     {
-        $reason = mb_substr(trim((string) preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]/', '', (string) $reason)), 0, 500);
+        $reason = $this->cleanReason($reason);
         if ($reason !== '') {
             $booking->meta = array_replace($booking->meta ?? [], ['cancel_reason' => $reason]);
         }
+    }
+
+    private function cleanReason(?string $reason): string
+    {
+        return mb_substr(trim((string) preg_replace('/[\x00-\x08\x0B\x0C\x0E-\x1F]/', '', (string) $reason)), 0, 500);
     }
 
     private function markRefundDue(Booking $booking): void
@@ -745,6 +926,7 @@ class BookingService
 
     private function close(Booking $booking, string $status, CarbonImmutable $now): void
     {
+        $this->clearProposals($booking);
         $booking->update([
             'status' => $status,
             'cancelled_at' => $now->utc(),

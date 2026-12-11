@@ -226,6 +226,82 @@ class BookingController
         return $this->managePage($request, $token, confirmingCancellation: true);
     }
 
+    public function confirmProposal(string $token, int $choice): Response
+    {
+        $booking = $this->byToken($token);
+
+        return $this->proposalPage($booking, $token, $choice, $this->bookings->proposalStart($booking, $choice));
+    }
+
+    public function acceptProposal(Request $request, string $token, int $choice): Response|JsonResponse|RedirectResponse
+    {
+        $booking = $this->byToken($token);
+
+        try {
+            $newToken = $this->bookings->acceptProposal($booking, $token, $choice);
+        } catch (SlotTakenException|ValidationException) {
+            return $this->proposalPage($booking, $token, $choice, null);
+        }
+
+        return $this->bookingResponse($request, $booking->refresh(), $newToken)
+            ->header('Cache-Control', 'no-store')->header('Referrer-Policy', 'no-referrer');
+    }
+
+    public function confirmDeclineProposals(string $token): Response
+    {
+        $booking = $this->byToken($token);
+        $canDecline = $this->bookings->canDeclineProposals($booking);
+
+        return $this->declineProposalsPage($booking, $token, canDecline: $canDecline, status: $canDecline ? 200 : 409);
+    }
+
+    public function declineProposals(string $token): Response
+    {
+        $booking = $this->byToken($token);
+
+        try {
+            $this->bookings->declineProposals($booking, $token);
+        } catch (CancelNotAllowedException) {
+            return $this->declineProposalsPage($booking, $token, status: 409);
+        }
+
+        return $this->declineProposalsPage($booking, $token, declined: true);
+    }
+
+    private function declineProposalsPage(Booking $booking, string $token, bool $canDecline = false, bool $declined = false, int $status = 200): Response
+    {
+        $language = Language::forBooking($booking);
+        $css = PickerAssetController::url('picker.css');
+        $bookingUrl = $this->proposalPickerUrl($booking, $language);
+
+        return response()->view('statamic-booking::native.decline-proposals', compact(
+            'token', 'canDecline', 'declined', 'language', 'css', 'bookingUrl',
+        ), $status)->header('Cache-Control', 'no-store')->header('Referrer-Policy', 'no-referrer');
+    }
+
+    private function proposalPage(Booking $booking, string $token, int $choice, ?CarbonImmutable $start): Response
+    {
+        $type = $booking->snapshot();
+        $language = Language::forBooking($booking);
+        $timezone = $booking->timezone ?? Host::siteTimezone();
+        $css = PickerAssetController::url('picker.css');
+        $bookingUrl = $this->proposalPickerUrl($booking, $language);
+        $canDecline = $this->bookings->canDeclineProposals($booking);
+
+        return response()->view('statamic-booking::native.proposal', compact(
+            'token', 'choice', 'start', 'type', 'language', 'timezone', 'css', 'bookingUrl', 'canDecline',
+        ), $start === null ? 409 : 200)->header('Cache-Control', 'no-store')->header('Referrer-Policy', 'no-referrer');
+    }
+
+    private function proposalPickerUrl(Booking $booking, string $language): string
+    {
+        $liveType = $booking->eventType;
+
+        return $liveType?->active
+            ? route('statamic-booking.native.embed', ['type' => $liveType->handle, 'lang' => $language])
+            : url('/');
+    }
+
     private function managePage(Request $request, string $token, bool $confirmingCancellation): Response|RedirectResponse
     {
         $booking = $this->byToken($token);

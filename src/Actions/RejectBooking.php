@@ -32,11 +32,6 @@ class RejectBooking extends BookingStatusAction
     public function run($items, $values): void
     {
         $reason = $values['reason'] ?? null;
-        $this->transition(app(BookingService::class), $items->first(), is_string($reason) ? $reason : null);
-    }
-
-    protected function transition(BookingService $service, Booking $booking, ?string $reason = null): void
-    {
-        $service->reject($booking, $reason);
+        app(BookingService::class)->reject($items->first(), is_string($reason) ? $reason : null);
     }
 }

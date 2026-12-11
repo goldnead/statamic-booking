@@ -25,6 +25,7 @@ Route::prefix('booking')->name('booking.')->group(function () {
 
     Route::middleware(['can:access bookings utility', 'can:manage bookings'])->group(function () {
         Route::post('agenda/sessions/{session}/cancel', [AgendaController::class, 'cancelSession'])->whereNumber('session')->name('agenda.session.cancel');
+        Route::get('bookings/{booking}/proposal-slots', [BookingActionController::class, 'proposalSlots'])->whereNumber('booking')->name('bookings.proposal-slots');
         Route::post('bookings/actions', [BookingActionController::class, 'run'])->name('bookings.actions');
         Route::post('bookings/actions/list', [BookingActionController::class, 'bulkActions']);
     });

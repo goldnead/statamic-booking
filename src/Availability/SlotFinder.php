@@ -96,7 +96,7 @@ class SlotFinder
     }
 
     /** The optional hosts of a collective type that are free at this start (the required ones are known to be). @return list<Host> */
-    public function freeOptionalHosts(EventType $type, CarbonImmutable $start, ?CarbonImmutable $now = null): array
+    public function freeOptionalHosts(EventType $type, CarbonImmutable $start, ?CarbonImmutable $now = null, ?Booking $ignore = null): array
     {
         $fine = clone $type;
         $fine->kind = EventType::KIND_SINGLE;
@@ -109,7 +109,7 @@ class SlotFinder
             }
 
             $day = $start->setTimezone(Schedule::forHost($host)->timezone);
-            foreach ($this->slotsForHost($host, $fine, $day, $day, $now, null, align: true) as $slot) {
+            foreach ($this->slotsForHost($host, $fine, $day, $day, $now, $ignore, align: true) as $slot) {
                 if ($slot['start']->equalTo($start)) {
                     $free[] = $host;
 
@@ -239,11 +239,11 @@ class SlotFinder
         return array_values($slots);
     }
 
-    public function isFree(EventType $type, CarbonImmutable $start, ?CarbonImmutable $now = null): bool
+    public function isFree(EventType $type, CarbonImmutable $start, ?CarbonImmutable $now = null, ?Booking $ignore = null): bool
     {
         $day = $start->setTimezone($type->hostTimezone());
 
-        foreach ($this->slots($type, $day, $day, $now) as $slot) {
+        foreach ($this->slots($type, $day, $day, $now, $ignore) as $slot) {
             if ($slot['start']->equalTo($start)) {
                 return true;
             }
@@ -346,6 +346,25 @@ class SlotFinder
                     } else {
                         $busy[] = [$blockStart, $blockEnd];
                     }
+                }
+            }
+        }
+
+        $proposals = Booking::query()->where('status', Booking::STATUS_REQUESTED)
+            ->where('meta->proposals_expire_at', '>', UtcDateTime::format($now))
+            ->whereJsonContains('meta->proposal_host_ids', $host->id);
+        if ($ignore !== null) {
+            $proposals->whereKeyNot($ignore->getKey());
+        }
+
+        foreach ($proposals->cursor() as $booking) {
+            $own = $booking->snapshot() ?? $type;
+            foreach ($booking->meta['proposals'] as $value) {
+                $start = CarbonImmutable::parse($value);
+                $blockStart = $start->subMinutes($own->buffer_before_minutes ?? 0);
+                $blockEnd = $start->addMinutes(($booking->duration_minutes ?? $own->duration_minutes) + ($own->buffer_after_minutes ?? 0));
+                if ($blockEnd > $from && $blockStart < $to) {
+                    $busy[] = [$blockStart, $blockEnd];
                 }
             }
         }
