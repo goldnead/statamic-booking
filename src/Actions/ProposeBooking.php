@@ -5,6 +5,8 @@ namespace Goldnead\StatamicBooking\Actions;
 use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Models\Booking;
 use Goldnead\StatamicBooking\Native\BookingService;
+use Illuminate\Validation\ValidationException;
+use RuntimeException;
 
 class ProposeBooking extends BookingStatusAction
 {
@@ -54,10 +56,15 @@ class ProposeBooking extends BookingStatusAction
     public function run($items, $values): void
     {
         $starts = array_filter(array_intersect_key($values, array_flip(['first', 'second', 'third'])));
-        app(BookingService::class)->propose(
-            $items->first(),
-            array_map(fn (string $start) => CarbonImmutable::parse($start), array_values($starts)),
-            $values['note'] ?? null,
-        );
+        try {
+            app(BookingService::class)->propose(
+                $items->first(),
+                array_map(fn (string $start) => CarbonImmutable::parse($start), array_values($starts)),
+                $values['note'] ?? null,
+            );
+        } catch (ValidationException $e) {
+            // Statamic renders exceptions from run() as an unsuccessful action toast.
+            throw new RuntimeException($e->getMessage(), previous: $e);
+        }
     }
 }

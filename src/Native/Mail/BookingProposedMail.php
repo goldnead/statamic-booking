@@ -11,6 +11,8 @@ class BookingProposedMail extends BookingMail
     /** @var list<array{label: string, url: string}> */
     public readonly array $choices;
 
+    public ?string $declineUrl = null;
+
     public readonly string $bookingUrl;
 
     public function __construct(Booking $booking, EventType $type, string $token, public readonly string $note)
@@ -26,6 +28,7 @@ class BookingProposedMail extends BookingMail
         }
         $this->choices = $choices;
         $this->bookingUrl = route('statamic-booking.native.embed', ['type' => $this->typeHandle, 'lang' => $this->language]);
+        $this->declineUrl = route('statamic-booking.native.confirm-decline-proposals', ['token' => $token]);
     }
 
     public function build(): self
@@ -40,7 +43,7 @@ class BookingProposedMail extends BookingMail
             __('statamic-booking::native.proposed_mail', ['title' => $this->title]),
             'statamic-booking::mail.proposed',
             variables: ['reason_text' => $this->note],
-            extraHtml: $buttons.'<p><a href="'.e($this->bookingUrl).'">'.e(__('statamic-booking::native.proposal_none')).'</a></p>',
+            extraHtml: $buttons.'<p><a href="'.e($this->declineUrl ?? $this->bookingUrl).'">'.e(__('statamic-booking::native.proposal_none', [], $this->language)).'</a></p>',
         );
     }
 }

@@ -146,7 +146,9 @@ class Booking extends Model
     {
         return $query->where(function (Builder $query) use ($now): void {
             $query->whereIn('status', [self::STATUS_BOOKED, self::STATUS_RESCHEDULED])
-                ->orWhere(fn (Builder $query) => $query->where('status', self::STATUS_REQUESTED)->whereNull('meta->proposals'))
+                ->orWhere(fn (Builder $query) => $query->where('status', self::STATUS_REQUESTED)
+                    ->where(fn (Builder $query) => $query->whereNull('meta->proposals')
+                        ->orWhere('meta->proposals_expire_at', '<=', UtcDateTime::format($now))))
                 ->orWhere(function (Builder $query) use ($now): void {
                     $query->where('status', self::STATUS_HELD)
                         ->where('hold_expires_at', '>', UtcDateTime::format($now));

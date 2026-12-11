@@ -3,8 +3,10 @@
 namespace Goldnead\StatamicBooking\Tests\Feature;
 
 use Carbon\CarbonImmutable;
+use Goldnead\StatamicBooking\Actions\ConfirmBooking;
 use Goldnead\StatamicBooking\Actions\ProposeBooking;
 use Goldnead\StatamicBooking\Availability\SlotFinder;
+use Goldnead\StatamicBooking\Events\BookingCancelled;
 use Goldnead\StatamicBooking\Events\BookingMade;
 use Goldnead\StatamicBooking\Models\Block;
 use Goldnead\StatamicBooking\Models\Booking;
@@ -59,12 +61,7 @@ class BookingProposalsTest extends TestCase
 
     public function test_cp_saves_proposals_holds_the_alternatives_and_frees_the_original(): void
     {
-        config(['statamic.editions.pro' => true]);
-        $role = Role::make('bookings')->addPermission('access cp')->addPermission('access bookings utility')->addPermission('manage bookings');
-        $role->save();
-        $user = User::make()->email('host@example.com')->assignRole($role);
-        $user->save();
-        $this->actingAs($user);
+        $this->signInAsHost();
 
         $url = '/cp/booking/bookings/actions';
         $selection = ['selections' => [$this->booking->id]];
@@ -132,12 +129,18 @@ class BookingProposalsTest extends TestCase
     {
         config(['statamic-booking.native.proposal_hold_hours' => 1]);
         $url = $this->offer();
+        Event::fake([BookingCancelled::class]);
         $this->travel(1)->hour();
+
+        $this->assertFalse(app(SlotFinder::class)->isFree($this->type, $this->original));
 
         $this->assertTrue(app(SlotFinder::class)->isFree($this->type, $this->alternative));
         $this->get($url)->assertConflict();
         $this->post($url)->assertConflict();
         $this->artisan('statamic:booking:release-holds')->assertSuccessful();
+        $this->artisan('statamic:booking:release-holds')->assertSuccessful();
+        Event::assertDispatchedTimes(BookingCancelled::class, 1);
+        $this->assertTrue(app(SlotFinder::class)->isFree($this->type, $this->original));
         $this->get($url)->assertConflict()->assertSee('Neuen Termin auswählen');
 
         $this->assertSame(Booking::STATUS_REJECTED, $this->booking->refresh()->status);
@@ -183,6 +186,127 @@ class BookingProposalsTest extends TestCase
 
         $this->post($url)->assertRedirect();
         $this->assertTrue($this->booking->refresh()->scheduled_at->equalTo($this->alternative));
+    }
+
+    public function test_cp_slot_conflicts_return_failure_toasts(): void
+    {
+        $this->signInAsHost();
+        $this->offer();
+        $this->service->book($this->type, $this->original, ['name' => 'Sam', 'email' => 'sam@example.com']);
+        $start = $this->alternative->addHours(2);
+        Block::create(['starts_at' => $start, 'ends_at' => $start->addHour()]);
+        $before = $this->booking->refresh()->getAttributes();
+
+        $url = '/cp/booking/bookings/actions';
+        $selection = ['selections' => [$this->booking->id]];
+        $message = __('statamic-booking::native.slot_taken');
+        $this->postJson($url, $selection + ['action' => ConfirmBooking::handle()])
+            ->assertOk()->assertJsonPath('success', false)->assertJsonPath('message', $message);
+        $this->postJson($url, $selection + [
+            'action' => ProposeBooking::handle(),
+            'values' => ['first' => $this->alternative->toIso8601ZuluString(), 'second' => $start->toIso8601ZuluString()],
+        ])->assertOk()->assertJsonPath('success', false)->assertJsonPath('message', $message);
+
+        $this->assertSame($before, $this->booking->refresh()->getAttributes());
+    }
+
+    public function test_paid_group_and_collective_bookings_cannot_be_offered_alternatives(): void
+    {
+        $this->signInAsHost();
+        foreach ([EventType::KIND_GROUP, EventType::KIND_COLLECTIVE, EventType::KIND_SINGLE] as $kind) {
+            $this->type->update(['kind' => $kind]);
+            $this->booking->update(['meta' => $kind === EventType::KIND_SINGLE
+                ? $this->booking->meta + ['payment_id' => 'paid-booking']
+                : $this->booking->meta]);
+            $before = $this->booking->refresh()->getAttributes();
+            $actions = $this->postJson('/cp/booking/bookings/actions/list', ['selections' => [$this->booking->id]])
+                ->assertOk()->json();
+            $this->assertNotContains(ProposeBooking::handle(), array_column($actions, 'handle'));
+
+            try {
+                $this->service->propose($this->booking, [$this->alternative]);
+                $this->fail('This booking cannot receive proposals.');
+            } catch (ValidationException) {
+                $this->assertSame($before, $this->booking->refresh()->getAttributes());
+            }
+        }
+
+        Mail::assertNotQueued(BookingProposedMail::class);
+    }
+
+    public function test_unknown_token_and_indices_outside_the_offer_cannot_accept(): void
+    {
+        $url = $this->offer();
+        $before = $this->booking->refresh()->getAttributes();
+
+        $foreignUrl = preg_replace('~/manage/[^/]+/~', '/manage/'.str_repeat('f', 40).'/', $url);
+        $this->post($foreignUrl)->assertNotFound();
+        $this->post(substr($url, 0, -1).'2')->assertConflict();
+        $this->post(substr($url, 0, -1).'3')->assertNotFound();
+
+        $this->assertSame($before, $this->booking->refresh()->getAttributes());
+    }
+
+    public function test_guest_can_close_the_request_without_accepting_a_proposal(): void
+    {
+        config(['statamic-booking.native.host_email' => 'host@example.com']);
+        Event::fake([BookingCancelled::class]);
+        $acceptUrl = $this->offer();
+        $mail = Mail::queued(BookingProposedMail::class)->last();
+        $url = $mail->declineUrl;
+        $this->travelTo($this->original);
+        $before = $this->booking->refresh()->getAttributes();
+
+        $this->assertStringContainsString($url, $mail->render());
+        $this->get($acceptUrl)->assertOk()->assertSee($url);
+        $foreignUrl = substr($url, 0, strpos($url, '/manage/')).'/manage/'.str_repeat('f', 40).'/decline-proposals';
+        $this->get($foreignUrl)->assertNotFound();
+        $this->post($foreignUrl)->assertNotFound();
+        $this->get($url)->assertOk()->assertSee('Anfrage schließen');
+        $this->assertSame($before, $this->booking->refresh()->getAttributes());
+        Event::assertNotDispatched(BookingCancelled::class);
+
+        $this->post($url)->assertOk()->assertSee('Deine Terminanfrage wurde geschlossen.')
+            ->assertSee(route('statamic-booking.native.embed', ['type' => $this->type->handle, 'lang' => 'de']));
+        $this->assertSame(Booking::STATUS_CANCELLED, $this->booking->refresh()->status);
+        $this->assertSame('Keiner der vorgeschlagenen Termine passt.', $this->booking->meta['cancel_reason']);
+        $this->assertArrayNotHasKey('proposals', $this->booking->meta);
+        $this->assertTrue(app(SlotFinder::class)->isFree($this->type, $this->alternative));
+        $this->post($url)->assertConflict();
+        $this->post($acceptUrl)->assertConflict();
+        Event::assertDispatchedTimes(BookingCancelled::class, 1);
+        Event::assertDispatched(BookingCancelled::class, fn ($event) => $event->byGuest);
+        Mail::assertQueued(BookingCancelledMail::class, fn ($mail) => $mail->forHost && $mail->hasTo('host@example.com'));
+    }
+
+    public function test_proposal_notes_and_cancellation_reasons_render_as_plain_text(): void
+    {
+        $text = '[Hier](https://evil.example) <script>
+# *fett* _kursiv_ `Code` ! \\';
+        $this->service->propose($this->booking, [$this->alternative], $text);
+        $proposal = Mail::queued(BookingProposedMail::class)->last();
+        $this->service->reject($this->booking, $text);
+        $cancellation = Mail::queued(BookingCancelledMail::class)->first();
+
+        foreach ([$proposal, $cancellation] as $mail) {
+            $html = $mail->render();
+            $this->assertStringNotContainsString('href="https://evil.example"', $html);
+            $this->assertStringNotContainsString('<script>', $html);
+            $this->assertStringContainsString('[Hier](https://evil.example) &lt;script&gt;', str_replace("\u{200B}", '', $html));
+            $this->assertStringContainsString('# *fett* _kursiv_ `Code` ! \\', $html);
+        }
+
+        $this->assertStringNotContainsString($proposal->appointmentText, $proposal->render());
+    }
+
+    private function signInAsHost(): void
+    {
+        config(['statamic.editions.pro' => true]);
+        $role = Role::make('bookings')->addPermission('access cp')->addPermission('access bookings utility')->addPermission('manage bookings');
+        $role->save();
+        $user = User::make()->email('host@example.com')->assignRole($role);
+        $user->save();
+        $this->actingAs($user);
     }
 
     private function offer(): string

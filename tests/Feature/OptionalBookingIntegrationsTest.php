@@ -188,6 +188,9 @@ class OptionalBookingIntegrationsTest extends TestCase
         $definitions = app('email-templates.registry')->definitions;
         $this->assertSame(['booking-confirmed', 'booking-requested', 'booking-host', 'booking-cancelled', 'booking-cancelled-host', 'booking-rejected', 'booking-proposed', 'booking-reminder', 'booking-meeting-link'], array_keys($definitions));
         $this->assertSame(['name', 'event_type', 'start_local', 'timezone', 'location', 'manage_url', 'first_name', 'email', 'start_text', 'status', 'meeting_url', 'timezone_note', 'reason_text', 'location_url', 'location_text', 'booking_url'], array_keys($definitions['booking-confirmed']['placeholders']));
+        $proposedBody = $definitions['booking-proposed']['defaults']()['body'];
+        $this->assertStringNotContainsString('{{ start_local }}', $proposedBody);
+        $this->assertStringNotContainsString('{{ location }}', $proposedBody);
         $sender = new class implements SenderIdentityResolver
         {
             public array $brands = [];
@@ -423,7 +426,7 @@ class OptionalBookingIntegrationsTest extends TestCase
         foreach ($mail->choices as $choice) {
             $this->assertStringContainsString('href="'.$choice['url'].'"', $message->getHtmlBody());
         }
-        $this->assertStringContainsString('href="'.e($mail->bookingUrl).'"', $message->getHtmlBody());
+        $this->assertStringContainsString('href="'.e($mail->declineUrl).'"', $message->getHtmlBody());
     }
 
     public function test_failing_variable_provider_does_not_stop_the_mail(): void

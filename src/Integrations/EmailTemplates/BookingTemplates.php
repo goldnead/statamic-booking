@@ -90,7 +90,8 @@ class BookingTemplates
                     'placeholders' => $placeholders,
                     'defaults' => fn () => [
                         'subject' => $subject(),
-                        'body' => '<p>{{ name }}</p><p>'.$subject().'</p><p>{{ start_local }} · {{ timezone }}</p><p>{{ location }}</p>'
+                        'body' => '<p>{{ name }}</p><p>'.$subject().'</p>'
+                            .($kind === 'proposed' ? '' : '<p>{{ start_local }} · {{ timezone }}</p><p>{{ location }}</p>')
                             .(in_array($kind, ['confirmed', 'requested'], true) ? '<p>{{ manage_url }}</p>' : '')
                             .(in_array($kind, ['rejected', 'proposed'], true) ? '<p>{{ reason_text }}</p>' : '')
                             .($kind === 'rejected' ? '<p><a href="{{ booking_url }}">'.__('statamic-booking::native.proposal_rebook').'</a></p>' : ''),

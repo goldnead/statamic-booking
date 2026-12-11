@@ -4,7 +4,7 @@
 {{ $appointmentText }} ({{ $timezone }})
 
 @if ($cancelReason !== null)
-{!! nl2br(e($cancelReason), false) !!}
+{!! nl2br(\Goldnead\StatamicBooking\Support\MailText::markdown($cancelReason), false) !!}
 @endif
 
 @if ($bookingStatus === \Goldnead\StatamicBooking\Models\Booking::STATUS_REJECTED && ! $forHost)

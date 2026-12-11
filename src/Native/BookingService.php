@@ -384,13 +384,41 @@ class BookingService
                 throw new CancelNotAllowedException;
             }
 
-            $this->markRefundDue($booking);
-            $this->storeCancelReason($booking, $reason);
-            $this->close($booking, Booking::STATUS_CANCELLED, $now);
-            BookingCancelled::dispatch($booking, byGuest: true);
-            $this->notifyCancellation($booking, $type);
-            ExternalCalendars::booking($booking);
+            $this->closeByGuest($booking, $type, $now, $reason);
         });
+    }
+
+    public function canDeclineProposals(Booking $booking, ?CarbonImmutable $now = null): bool
+    {
+        return $booking->isNative() && ! $booking->isCancelled() && $booking->status === Booking::STATUS_REQUESTED
+            && $booking->eventType !== null && ! empty($booking->meta['proposals'])
+            && ($booking->meta['proposals_expire_at'] ?? '') > UtcDateTime::format($now ?? CarbonImmutable::now());
+    }
+
+    public function declineProposals(Booking $b, string $token): void
+    {
+        DB::transaction(function () use ($b, $token): void {
+            $booking = $this->lockBooking($b);
+            $now = CarbonImmutable::now();
+            $type = $booking->eventType;
+            if ($type === null || ! $this->canDeclineProposals($booking, $now)
+                || ! hash_equals((string) $booking->token_hash, hash('sha256', $token))) {
+                throw new CancelNotAllowedException;
+            }
+
+            $reason = __('statamic-booking::native.proposals_declined_reason', [], Language::forBooking($booking));
+            $this->closeByGuest($booking, $type, $now, $reason);
+        });
+    }
+
+    private function closeByGuest(Booking $booking, EventType $type, CarbonImmutable $now, ?string $reason): void
+    {
+        $this->markRefundDue($booking);
+        $this->storeCancelReason($booking, $reason);
+        $this->close($booking, Booking::STATUS_CANCELLED, $now);
+        BookingCancelled::dispatch($booking, byGuest: true);
+        $this->notifyCancellation($booking, $type);
+        ExternalCalendars::booking($booking);
     }
 
     public function cancelByHost(Booking $b, ?string $reason = null): void
@@ -545,7 +573,8 @@ class BookingService
     {
         $live = $booking->eventType;
         if (! $booking->isNative() || $booking->isCancelled() || $booking->status !== Booking::STATUS_REQUESTED
-            || ! $live?->active || $this->isPaid($booking)) {
+            || ! $live?->active || $live->isGroup() || $live->isCollective()
+            || $booking->session_id !== null || $this->isPaid($booking)) {
             return null;
         }
 
@@ -574,14 +603,13 @@ class BookingService
                 }
             }
 
-            $hosts = $type->isCollective() ? $type->hosts()->get()->filter(fn (Host $host) => $host->isRequired())->pluck('id')->all() : [];
             $token = Str::random(40);
             $booking->update([
                 'token_hash' => hash('sha256', $token),
                 'meta' => array_replace($booking->meta ?? [], [
                     'proposals' => $values,
                     'proposals_expire_at' => UtcDateTime::format($now->addHours(max(1, (int) config('statamic-booking.native.proposal_hold_hours', 48)))),
-                    'proposal_host_ids' => array_values(array_unique([...$hosts, $type->resolveHost()->id])),
+                    'proposal_host_ids' => [$type->resolveHost()->id],
                 ]),
             ]);
 

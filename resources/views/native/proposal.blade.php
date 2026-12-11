@@ -20,8 +20,11 @@
         </form>
     @else
         <p role="status">{{ $t('proposal_unavailable') }}</p>
+        <p><a href="{{ $bookingUrl }}">{{ $t('proposal_rebook') }}</a></p>
     @endif
-    <p><a href="{{ $bookingUrl }}">{{ $t($start ? 'proposal_none' : 'proposal_rebook') }}</a></p>
+    @if ($canDecline)
+        <p><a href="{{ route('statamic-booking.native.confirm-decline-proposals', ['token' => $token]) }}">{{ $t('proposal_none') }}</a></p>
+    @endif
 </main>
 </body>
 </html>
