@@ -26,6 +26,21 @@ class BookingTemplates
 
     private const BINDING = 'email-templates.registry';
 
+    /** Placeholders that stand in a link target: only http(s) addresses get through. */
+    private const LINK_KEYS = ['meeting_url', 'location_url', 'manage_url', 'booking_url', 'prep_url'];
+
+    /** Placeholders whose paragraph falls away when the value is empty. */
+    private const OPTIONAL_KEYS = ['reason_text', 'location_text'];
+
+    /**
+     * Placeholders inserted into the HTML body without e(): none. Every body value goes through e() in
+     * interpolate(); only the subject line is plain text and is filled raw, because a mail header is not HTML.
+     */
+    public const RAW_VARIABLES = [];
+
+    /** Free text with line breaks. */
+    private const MULTILINE_KEYS = ['reason_text'];
+
     public static function register(): void
     {
         if (! class_exists(self::FACADE) || ! app()->bound(self::BINDING)) {
@@ -47,6 +62,9 @@ class BookingTemplates
             'meeting_url' => 'https://example.com/meet',
             'timezone_note' => '',
             'reason_text' => 'Ich bin an dem Tag leider verhindert.',
+            'location_url' => 'https://example.com/meet',
+            'location_text' => '',
+            'booking_url' => 'https://example.com/booking',
         ] as $key => $example) {
             $placeholders[$key] = ['label' => $key, 'example' => $example];
         }
@@ -59,6 +77,7 @@ class BookingTemplates
                 'host' => 'host_subject',
                 'cancelled' => 'cancelled_mail',
                 'cancelled-host' => 'cancelled_mail',
+                'rejected' => 'rejected_mail',
                 'reminder' => 'reminder_subject',
                 'meeting-link' => 'meeting_link_subject',
             ] as $kind => $subjectKey) {
@@ -111,11 +130,7 @@ class BookingTemplates
                 return null;
             }
 
-            // A paragraph that only exists for an optional value (`Grund: {{ reason_text }}`) goes when the value is empty.
             $body = (string) $template->body;
-            if (trim((string) ($variables['reason_text'] ?? '')) === '') {
-                $body = preg_replace('#<p>(?:(?!</p>).)*\{\{\s*reason_text\s*\}\}(?:(?!</p>).)*</p>\s*#s', '', $body) ?? $body;
-            }
 
             if (self::$variableProvider !== null && $bookingRef !== null) {
                 try {
@@ -125,9 +140,29 @@ class BookingTemplates
                 }
             }
 
+            // Only real web addresses go into a link; anything else leaves the placeholder empty.
+            foreach (self::LINK_KEYS as $key) {
+                if (isset($variables[$key]) && preg_match('#^https?://\S+$#i', trim((string) $variables[$key])) !== 1) {
+                    $variables[$key] = '';
+                }
+            }
+
+            // A paragraph that only exists for an optional value (`Grund: {{ reason_text }}`) goes when the value is empty.
+            foreach (self::OPTIONAL_KEYS as $key) {
+                if (trim((string) ($variables[$key] ?? '')) === '') {
+                    $body = preg_replace('#<p>(?:(?!</p>).)*\{\{\s*'.$key.'\s*\}\}(?:(?!</p>).)*</p>\s*#s', '', $body) ?? $body;
+                }
+            }
+
+            $html = self::dropLinksWithoutTarget(self::interpolate($body, $variables, true));
+            // No first name in a language without a polite stand-in: "Hello ," becomes "Hello,".
+            if (array_key_exists('first_name', $variables) && trim((string) $variables['first_name']) === '') {
+                $html = preg_replace('/[ \x{00A0}]+,/u', ',', $html) ?? $html;
+            }
+
             return [
                 'subject' => self::interpolate(trim($template->subject) ?: $subject, $variables, false),
-                'body' => self::dropLinksWithoutTarget(self::interpolate($body, $variables, true)),
+                'body' => $html,
                 // A template written for one event type says everything it wants to say itself.
                 'own' => $own,
             ];
@@ -148,7 +183,8 @@ class BookingTemplates
 
             $value = $variables[$match[1]] ?? '';
 
-            return $escape ? e($value) : $value;
+            // The reason of a cancellation is free text: escaped, line breaks kept.
+            return $escape ? (in_array($match[1], self::MULTILINE_KEYS, true) ? nl2br(e($value), false) : e($value)) : $value;
         }, $text) ?? $text;
     }
 
@@ -161,6 +197,9 @@ class BookingTemplates
         $empty = '<a\s[^>]*href=(?:""|\'\')[^>]*>';
         $html = preg_replace('#<table(?:(?!<table|</table>).)*?'.$empty.'.*?</a>(?:(?!<table|</table>).)*?</table>\s*#s', '', $html) ?? $html;
 
-        return preg_replace('#<p>(?:(?!</p>).)*?'.$empty.'.*?</a>(?:(?!</p>).)*?</p>\s*#s', '', $html) ?? $html;
+        $html = preg_replace('#<p>(?:(?!</p>).)*?'.$empty.'.*?</a>(?:(?!</p>).)*?</p>\s*#s', '', $html) ?? $html;
+
+        // A list item that only held such a paragraph is empty now.
+        return preg_replace('#<li>\s*</li>\s*#', '', $html) ?? $html;
     }
 }

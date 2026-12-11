@@ -485,9 +485,9 @@ class BookingService
         $this->decide($b, true);
     }
 
-    public function reject(Booking $b): void
+    public function reject(Booking $b, ?string $reason = null): void
     {
-        $this->decide($b, false);
+        $this->decide($b, false, $reason);
     }
 
     public function findByToken(string $token): ?Booking
@@ -535,9 +535,9 @@ class BookingService
             && $booking->scheduled_at->subHours(max($booking->snapshot($type)->cancel_cutoff_hours ?? 0, $noticeHours)) < ($now ?? CarbonImmutable::now());
     }
 
-    private function decide(Booking $b, bool $confirm): void
+    private function decide(Booking $b, bool $confirm, ?string $reason = null): void
     {
-        DB::transaction(function () use ($b, $confirm): void {
+        DB::transaction(function () use ($b, $confirm, $reason): void {
             $booking = $this->lockBooking($b);
             $type = $booking->eventType;
 
@@ -559,6 +559,7 @@ class BookingService
             }
 
             $this->markRefundDue($booking);
+            $this->storeCancelReason($booking, $reason);
             $this->close($booking, Booking::STATUS_REJECTED, CarbonImmutable::now());
             BookingCancelled::dispatch($booking, []);
             $this->notifyCancellation($booking, $type);

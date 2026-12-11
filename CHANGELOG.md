@@ -1,5 +1,21 @@
 # Changelog
 
+## 1.10.0 (2026-12-10)
+
+### Added
+
+- **Mail templates for reminder, meeting link, host and cancellation to the host.** `booking-reminder`, `booking-meeting-link` and the new kinds `booking-cancelled-host` (falls back to `booking-cancelled`) and `booking-rejected` (a declined request; without a template the plain texts `rejected_mail` go out) are managed templates. A template per event type (`booking-<kind>-<handle>`) wins over the shared one and then does not get the automatic answer list.
+- **New placeholders:** `reason_text`, `location_url`, `location_text`, `booking_url` (default: the embed page of the event type; a host app can supply its own page with `BookingTemplates::variablesUsing()`), plus anything the host app adds through that hook (`BookingTemplates::variablesUsing()`, e.g. a preparation link).
+- **Optional reason for a cancellation or declined request** (`reason_text`): a field "Reason (sent to the guest)" in the Control Panel actions Cancel and Reject, "Reason (optional)" on the guest's manage page. Stored as plain text in `meta.cancel_reason` (500 characters), escaped in mails with line breaks kept. `cancel()`, `cancelByHost()` and `reject()` take an optional `?string $reason`.
+- **Layouts can say where answers, notice and host rows go** with the comment `<!--booking-extra-->`.
+- **Mails to the host** (new booking, cancellation) list name, email, status and the answers as rows (`row_name`, `row_email`, `row_status`).
+
+### Changed
+
+- **`confirm()` issues a new manage token.** Only the hash is stored, so the confirmation mail can only carry a working manage link with a new token. The manage link in the request mail stops working once the request is confirmed; the confirmation mail has the one that works.
+- A paragraph, button or list item with a link whose placeholder came out empty (no meeting link, no location) is dropped from a managed template instead of leaving a dead link. A paragraph with an optional value (`Grund: {{ reason_text }}`, `Ort: {{ location_text }}`) is dropped when the value is empty. Link placeholders only take http(s) addresses.
+- Without a first name the placeholder `first_name` is "du" in German and empty in other languages; a space before a comma is removed then ("Hello ,").
+
 ## 1.9.0 (2026-12-09)
 
 ### Added

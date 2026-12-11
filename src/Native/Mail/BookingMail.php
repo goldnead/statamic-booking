@@ -84,6 +84,11 @@ abstract class BookingMail extends Mailable
             // Empty for Europe/Berlin (the German default needs no note), else " (America/New_York)".
             'timezone_note' => $this->timezone === 'Europe/Berlin' ? '' : ' ('.$this->timezone.')',
             'location' => $this->location,
+            // The place as a link (only a real http(s) address) or as plain text (a street, a room): a template puts a
+            // button on the first and a line `Ort: …` on the second, and the line that stays empty falls away.
+            'location_url' => $this->locationIsUrl() ? $this->location : '',
+            'location_text' => $this->locationIsUrl() ? '' : (string) $this->location,
+            'booking_url' => route('statamic-booking.native.embed', ['type' => $this->typeHandle]),
             'reason_text' => (string) ($this->cancelReason ?? ''),
             'manage_url' => $manageUrl,
             'status' => __('statamic-booking::native.status_'.$this->bookingStatus, [], $this->language),
@@ -130,12 +135,17 @@ abstract class BookingMail extends Mailable
         return $this->subject($template['subject'] ?? $subject);
     }
 
-    /** First word of the guest's name; "du" when there is none, so "Hallo {{ first_name }}," always reads right. */
+    private function locationIsUrl(): bool
+    {
+        return is_string($this->location) && preg_match('#^https?://\S+$#i', trim($this->location)) === 1;
+    }
+
+    /** First word of the guest's name; "du" in German so "Hallo {{ first_name }}," reads right, empty in other languages (the template tidies the space). */
     private function firstName(): string
     {
         $first = preg_split('/\s+/u', trim((string) $this->guestName), 2)[0] ?? '';
 
-        return $first !== '' ? $first : 'du';
+        return $first !== '' ? $first : ($this->language === 'de' ? 'du' : '');
     }
 
     protected ?string $calendarData = null;
