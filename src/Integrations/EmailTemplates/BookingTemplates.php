@@ -119,7 +119,7 @@ class BookingTemplates
      * @param  array<string, string|null>  $variables
      * @return array{subject: string, body: string, own: bool, hasProposalButtons: bool}|null
      */
-    public static function render(string $kind, string $subject, array $variables, ?string $typeHandle = null, ?string $bookingRef = null): ?array
+    public static function render(string $kind, string $subject, array $variables, ?string $typeHandle = null, ?string $bookingRef = null, ?string $mailGroup = null): ?array
     {
         $facade = self::FACADE;
         if (! class_exists($facade)) {
@@ -127,22 +127,22 @@ class BookingTemplates
         }
 
         try {
-            // One template per event type wins over the shared one: `booking-confirmed-<handle>`.
             $template = null;
             $own = false;
-            if ($typeHandle !== null && $typeHandle !== '') {
-                $candidate = $facade::resolve('booking-'.$kind.'-'.$typeHandle);
-                if (is_string($candidate->body ?? null) && trim($candidate->body) !== '') {
-                    $template = $candidate;
-                    $own = true;
+            $kinds = $kind === 'cancelled-host' ? [$kind, 'cancelled'] : [$kind];
+            $suffixes = array_filter([$typeHandle, $mailGroup], fn (?string $value) => $value !== null && $value !== '');
+            foreach ([...array_unique($suffixes), null] as $suffix) {
+                foreach ($kinds as $candidateKind) {
+                    $candidate = $facade::resolve('booking-'.$candidateKind.($suffix === null ? '' : '-'.$suffix));
+                    if (is_string($candidate->body ?? null) && trim($candidate->body) !== '') {
+                        $template = $candidate;
+                        $own = $suffix !== null;
+
+                        break 2;
+                    }
                 }
             }
-            $template ??= $facade::resolve('booking-'.$kind);
-            if (! is_string($template->body ?? null) || trim($template->body) === '') {
-                // The host's cancellation mail falls back to the guest's template when nobody wrote its own.
-                $template = $kind === 'cancelled-host' ? $facade::resolve('booking-cancelled') : $template;
-            }
-            if (! is_string($template->body ?? null) || trim($template->body) === '') {
+            if ($template === null) {
                 return null;
             }
 
@@ -180,7 +180,7 @@ class BookingTemplates
             return [
                 'subject' => self::interpolate(trim($template->subject) ?: $subject, $variables, false),
                 'body' => $html,
-                // A template written for one event type says everything it wants to say itself.
+                // Handle and group templates control their own answer layout.
                 'own' => $own,
                 'hasProposalButtons' => $hasProposalButtons,
             ];

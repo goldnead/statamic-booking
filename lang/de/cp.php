@@ -429,6 +429,8 @@ return [
     'caldav_unhealthy' => 'Nicht aktuell',
     'conference_provider' => 'Videokonferenz',
     'language' => 'Sprache',
+    'mail_group' => 'Mail-Vorlagengruppe',
+    'mail_group_instructions' => 'Gruppe für Mail-Vorlagen: `booking-<art>-<gruppe>`',
     'language_instructions' => 'Die Sprache der Buchungsseite, der Mails und der Kalendereinträge dieser Terminart. Leer heißt: die Sprache der Website. Eine Buchung behält die Sprache, in der sie gemacht wurde.',
     'conferences_summary' => ':queued eingeplant',
     'option_none' => 'Keine (Ort von oben verwenden)',

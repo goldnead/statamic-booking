@@ -287,7 +287,7 @@ class EventTypesController extends SetupListingController
         $title = __('statamic-booking::cp.event-types');
 
         return Setup::guard($title, (new Host)->getTable(), Booking::tableName().'_event_type_hosts')
-            ?? Setup::guardColumns($title, $this->model()->getTable(), 'durations', 'redirect_url', 'conference_provider', 'language', 'kind', 'capacity', 'host_id');
+            ?? Setup::guardColumns($title, $this->model()->getTable(), 'durations', 'redirect_url', 'conference_provider', 'language', 'kind', 'capacity', 'host_id', 'mail_group');
     }
 
     /**
@@ -392,6 +392,10 @@ class EventTypesController extends SetupListingController
                 'clearable' => true,
                 'instructions' => __('statamic-booking::cp.language_instructions'),
                 'validate' => ['nullable', (string) Rule::in(Language::available())],
+            ]),
+            SetupBlueprint::field('mail_group', 'text', [
+                'instructions' => __('statamic-booking::cp.mail_group_instructions'),
+                'validate' => ['nullable', 'string', 'max:64', 'regex:/^[a-z0-9-]+$/D'],
             ]),
             // The `link` fieldtype keeps a page of the site as `entry::<id>` and anything typed in as it was typed, so a stored
             // address stays what it was. That it is an address is checked in update(): a rule here cannot tell the two apart.
