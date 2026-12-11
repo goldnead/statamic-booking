@@ -202,7 +202,9 @@ class AvailabilityController extends CpController
                 ...$switcher,
                 SetupBlueprint::field('timezone', 'select', ['options' => array_combine($zones, $zones), 'validate' => ['required', 'timezone:all']]),
                 SetupBlueprint::field('weekly', 'grid', $grid + ['fields' => [
-                    SetupBlueprint::field('day', 'select', ['options' => SetupBlueprint::options(self::DAYS), 'validate' => ['required', 'in:'.implode(',', self::DAYS)]]),
+                    // Seven fixed days need no search. An open searchable select shows its search input, and that input's own width
+                    // widened the column and pushed the neighbouring ones.
+                    SetupBlueprint::field('day', 'select', ['searchable' => false, 'options' => SetupBlueprint::options(self::DAYS), 'validate' => ['required', 'in:'.implode(',', self::DAYS)]]),
                     SetupBlueprint::field('from', 'time', $time),
                     SetupBlueprint::field('to', 'time', $time),
                 ]]),

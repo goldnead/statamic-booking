@@ -229,6 +229,25 @@ class BookingFormTest extends TestCase
         Mail::assertQueued(BookingConfirmationMail::class, fn ($mail) => str_contains($mail->manageUrl, '/manage/'));
     }
 
+    public function test_relative_redirect_works_for_json_and_html_bookings(): void
+    {
+        $this->type->update(['redirect_url' => '/f/danke']);
+        $target = '/f/danke?booking_status=booked&event_type=intro&start=2026-12-08T10%3A00%3A00Z';
+        $this->postJson(self::PREFIX.'/book', self::GUEST)->assertJsonPath('redirect_url', $target);
+        $this->post(self::PREFIX.'/book', ['start' => '2026-12-08T10:30:00Z'] + self::GUEST)
+            ->assertHeader('Location', str_replace('T10%3A00', 'T10%3A30', $target));
+    }
+
+    public function test_unsafe_relative_redirects_keep_the_manage_link(): void
+    {
+        foreach (['//evil.test', '/\evil.test', "/\t/evil.test"] as $index => $url) {
+            $this->type->update(['redirect_url' => $url]);
+            $this->postJson(self::PREFIX.'/book', [
+                'start' => CarbonImmutable::parse(self::START)->addMinutes(30 * $index)->toIso8601ZuluString(),
+            ] + self::GUEST)->assertOk()->assertJsonMissingPath('redirect_url')->assertJsonStructure(['manage_url']);
+        }
+    }
+
     public function test_missing_or_unusable_redirect_keeps_the_manage_link(): void
     {
         foreach ([null, 'javascript:alert(1)', 'data:text/html,test'] as $index => $url) {
