@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.11.1 (2026-12-11)
+
+### Added
+
+- Managed `booking-proposed` templates can style their own buttons using `proposal_1_text`, `proposal_1_url`, `proposal_2_text`, `proposal_2_url`, `proposal_3_text`, `proposal_3_url` and `decline_url`. Buttons for missing proposals are removed. Templates without `proposal_1_url` still receive the standard buttons.
+
 ## 1.11.0 (2026-12-11)
 
 ### Added

@@ -27,7 +27,7 @@ class BookingTemplates
     private const BINDING = 'email-templates.registry';
 
     /** Placeholders that stand in a link target: only http(s) addresses get through. */
-    private const LINK_KEYS = ['meeting_url', 'location_url', 'manage_url', 'booking_url', 'prep_url'];
+    private const LINK_KEYS = ['meeting_url', 'location_url', 'manage_url', 'booking_url', 'prep_url', 'proposal_1_url', 'proposal_2_url', 'proposal_3_url', 'decline_url'];
 
     /** Placeholders whose paragraph falls away when the value is empty. */
     private const OPTIONAL_KEYS = ['reason_text', 'location_text'];
@@ -69,6 +69,17 @@ class BookingTemplates
             $placeholders[$key] = ['label' => $key, 'example' => $example];
         }
 
+        $proposalPlaceholders = [];
+        $proposalButtons = '';
+        for ($number = 1; $number <= 3; $number++) {
+            $textKey = "proposal_{$number}_text";
+            $urlKey = "proposal_{$number}_url";
+            $proposalPlaceholders[$textKey] = ['label' => $textKey, 'example' => 'Freitag, 11. Dezember 2026, '.(13 + $number).':30 (Europe/Berlin)'];
+            $proposalPlaceholders[$urlKey] = ['label' => $urlKey, 'example' => "https://example.com/booking/proposal/{$number}"];
+            $proposalButtons .= '<p><a href="{{ '.$urlKey.' }}">{{ '.$textKey.' }}</a></p>';
+        }
+        $proposalPlaceholders['decline_url'] = ['label' => 'decline_url', 'example' => 'https://example.com/booking/decline'];
+
         try {
             $registry = app(self::BINDING);
             foreach ([
@@ -87,13 +98,14 @@ class BookingTemplates
                     'slug' => 'booking-'.$kind,
                     'addon' => 'Booking',
                     'title' => $subject,
-                    'placeholders' => $placeholders,
+                    'placeholders' => $kind === 'proposed' ? $placeholders + $proposalPlaceholders : $placeholders,
                     'defaults' => fn () => [
                         'subject' => $subject(),
                         'body' => '<p>{{ name }}</p><p>'.$subject().'</p>'
                             .($kind === 'proposed' ? '' : '<p>{{ start_local }} · {{ timezone }}</p><p>{{ location }}</p>')
                             .(in_array($kind, ['confirmed', 'requested'], true) ? '<p>{{ manage_url }}</p>' : '')
                             .(in_array($kind, ['rejected', 'proposed'], true) ? '<p>{{ reason_text }}</p>' : '')
+                            .($kind === 'proposed' ? $proposalButtons.'<p><a href="{{ decline_url }}">'.__('statamic-booking::native.proposal_none').'</a></p>' : '')
                             .($kind === 'rejected' ? '<p><a href="{{ booking_url }}">'.__('statamic-booking::native.proposal_rebook').'</a></p>' : ''),
                     ],
                 ]);
@@ -105,7 +117,7 @@ class BookingTemplates
 
     /**
      * @param  array<string, string|null>  $variables
-     * @return array{subject: string, body: string, own: bool}|null
+     * @return array{subject: string, body: string, own: bool, hasProposalButtons: bool}|null
      */
     public static function render(string $kind, string $subject, array $variables, ?string $typeHandle = null, ?string $bookingRef = null): ?array
     {
@@ -135,6 +147,7 @@ class BookingTemplates
             }
 
             $body = (string) $template->body;
+            $hasProposalButtons = $kind === 'proposed' && preg_match('/\{\{\s*proposal_1_url\s*\}\}/', $body) === 1;
 
             if (self::$variableProvider !== null && $bookingRef !== null) {
                 try {
@@ -169,6 +182,7 @@ class BookingTemplates
                 'body' => $html,
                 // A template written for one event type says everything it wants to say itself.
                 'own' => $own,
+                'hasProposalButtons' => $hasProposalButtons,
             ];
         } catch (Throwable $e) {
             Log::warning('statamic-booking: could not resolve mail template.', ['template' => $kind, 'exception' => $e->getMessage()]);
@@ -180,7 +194,7 @@ class BookingTemplates
     /** @param array<string, string|null> $variables */
     private static function interpolate(string $text, array $variables, bool $escape): string
     {
-        return preg_replace_callback('/\{\{\s*([a-z_]+)\s*\}\}/', function (array $match) use ($variables, $escape): string {
+        return preg_replace_callback('/\{\{\s*([a-z_][a-z_0-9]*)\s*\}\}/', function (array $match) use ($variables, $escape): string {
             if (! array_key_exists($match[1], $variables)) {
                 return $match[0];
             }
@@ -199,9 +213,9 @@ class BookingTemplates
     private static function dropLinksWithoutTarget(string $html): string
     {
         $empty = '<a\s[^>]*href=(?:""|\'\')[^>]*>';
+        // Remove paragraphs first so a missing paragraph link does not take its layout table with it.
+        $html = preg_replace('#<p\b[^>]*>(?:(?!</p>).)*?'.$empty.'.*?</a>(?:(?!</p>).)*?</p>\s*#s', '', $html) ?? $html;
         $html = preg_replace('#<table(?:(?!<table|</table>).)*?'.$empty.'.*?</a>(?:(?!<table|</table>).)*?</table>\s*#s', '', $html) ?? $html;
-
-        $html = preg_replace('#<p>(?:(?!</p>).)*?'.$empty.'.*?</a>(?:(?!</p>).)*?</p>\s*#s', '', $html) ?? $html;
 
         // A list item that only held such a paragraph is empty now.
         return preg_replace('#<li>\s*</li>\s*#', '', $html) ?? $html;

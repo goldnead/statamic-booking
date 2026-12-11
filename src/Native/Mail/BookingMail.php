@@ -96,7 +96,7 @@ abstract class BookingMail extends Mailable
 
         if ($template !== null) {
             $body = $template['body'];
-            $extra = $extraHtml.($notice === null ? '' : '<p>'.e($notice).'</p>');
+            $extra = ($template['hasProposalButtons'] ? '' : $extraHtml).($notice === null ? '' : '<p>'.e($notice).'</p>');
             $rows = [];
             if (in_array($kind, ['host', 'cancelled-host'], true)) {
                 $rows[__('statamic-booking::native.row_name', [], $this->language)] = e((string) $this->guestName);

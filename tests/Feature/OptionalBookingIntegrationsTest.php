@@ -191,6 +191,10 @@ class OptionalBookingIntegrationsTest extends TestCase
         $proposedBody = $definitions['booking-proposed']['defaults']()['body'];
         $this->assertStringNotContainsString('{{ start_local }}', $proposedBody);
         $this->assertStringNotContainsString('{{ location }}', $proposedBody);
+        foreach (['proposal_1_text', 'proposal_1_url', 'proposal_2_text', 'proposal_2_url', 'proposal_3_text', 'proposal_3_url', 'decline_url'] as $key) {
+            $this->assertNotEmpty($definitions['booking-proposed']['placeholders'][$key]['example']);
+            $this->assertStringContainsString('{{ '.$key.' }}', $proposedBody);
+        }
         $sender = new class implements SenderIdentityResolver
         {
             public array $brands = [];
@@ -426,7 +430,42 @@ class OptionalBookingIntegrationsTest extends TestCase
         foreach ($mail->choices as $choice) {
             $this->assertStringContainsString('href="'.$choice['url'].'"', $message->getHtmlBody());
         }
+        $this->assertSame(2, substr_count($message->getHtmlBody(), 'background:#1f2937'));
         $this->assertStringContainsString('href="'.e($mail->declineUrl).'"', $message->getHtmlBody());
+    }
+
+    public function test_proposed_template_uses_its_own_buttons_and_removes_the_missing_choice(): void
+    {
+        $this->useBrandSender();
+        app('email-templates')->overrides = [
+            'booking-proposed' => (object) [
+                'subject' => 'Alternativen',
+                'body' => '<html><body><table><tr><td>'
+                    .'<p><a class="button" href="{{proposal_1_url}}">{{ proposal_1_text }}</a></p>'
+                    .'<p><a class="button" href="{{ proposal_2_url }}">{{ proposal_2_text }}</a></p>'
+                    .'<p class="third"><a class="button" href="{{ proposal_3_url }}">{{ proposal_3_text }}</a></p>'
+                    .'<p><a href="{{ decline_url }}">Keiner passt</a></p>'
+                    .'<!--booking-extra--></td></tr></table></body></html>',
+            ],
+        ];
+        $booking = $this->booking();
+        $booking->timezone = 'Europe/Berlin';
+        $booking->meta = ['proposals' => ['2026-12-09T10:00:00Z', '2026-12-09T13:00:00Z']];
+        $mail = new BookingProposedMail($booking, $booking->eventType, str_repeat('a', 40), '');
+        $secondUrl = $mail->choices[1]['url'].'?source=mail&label="second"';
+        BookingTemplates::variablesUsing(fn () => ['proposal_2_url' => $secondUrl]);
+        app(BookingMailer::class)->queue($booking, 'guest@example.com', $mail);
+
+        $html = Mail::mailer('array')->getSymfonyTransport()->messages()[0]->getOriginalMessage()->getHtmlBody();
+        $this->assertStringContainsString('<table><tr><td>', $html);
+        $this->assertSame(2, substr_count($html, 'class="button"'));
+        $this->assertSame(3, substr_count($html, '<a '));
+        $this->assertStringContainsString('href="'.e($mail->choices[0]['url']).'">'.e($mail->choices[0]['label']).'</a>', $html);
+        $this->assertStringContainsString('href="'.e($secondUrl).'">'.e($mail->choices[1]['label']).'</a>', $html);
+        $this->assertStringContainsString('href="'.e($mail->declineUrl).'">Keiner passt</a>', $html);
+        $this->assertStringNotContainsString('class="third"', $html);
+        $this->assertStringNotContainsString('href=""', $html);
+        $this->assertStringNotContainsString('background:#1f2937', $html);
     }
 
     public function test_failing_variable_provider_does_not_stop_the_mail(): void
