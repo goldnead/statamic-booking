@@ -429,6 +429,8 @@ return [
     'caldav_unhealthy' => 'Out of date',
     'conference_provider' => 'Video conference',
     'language' => 'Language',
+    'mail_group' => 'Mail template group',
+    'mail_group_instructions' => 'Group for mail templates: `booking-<kind>-<group>`',
     'language_instructions' => 'The language of the booking page, the mails and the calendar entries of this event type. Empty means the language of the website. A booking keeps the language it was made in.',
     'conferences_summary' => ':queued queued',
     'option_none' => 'None (use the location above)',

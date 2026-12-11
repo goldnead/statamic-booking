@@ -72,6 +72,29 @@ class HostCpTest extends TestCase
         ]);
     }
 
+    public function test_event_type_mail_group_is_optional_and_validated(): void
+    {
+        $this->signIn('manage booking setup');
+        $type = $this->type();
+
+        foreach (['Brand', 'two_brands', 'two brands', str_repeat('a', 65), 123] as $invalid) {
+            $this->postJson('/cp/booking/event-types', $type + ['mail_group' => $invalid])
+                ->assertUnprocessable()->assertJsonValidationErrors('mail_group');
+        }
+
+        $group = str_repeat('a', 62).'-0';
+        $this->postJson('/cp/booking/event-types', $type + ['mail_group' => $group])->assertOk();
+        $record = EventType::query()->where('handle', $type['handle'])->firstOrFail();
+        $this->assertSame($group, $record->mail_group);
+
+        $this->patchJson('/cp/booking/event-types/'.$record->id, $type + ['mail_group' => ''])->assertOk();
+        $this->assertNull($record->refresh()->mail_group);
+
+        $ungrouped = $this->type();
+        $this->postJson('/cp/booking/event-types', $ungrouped)->assertOk();
+        $this->assertNull(EventType::query()->where('handle', $ungrouped['handle'])->firstOrFail()->mail_group);
+    }
+
     // --- Hosts: listing, form, permission ---
 
     public function test_the_hosts_pages_need_the_setup_permission(): void

@@ -194,6 +194,20 @@ Each one switches on only when the named addon is installed:
 - **statamic-webhook-manager:** `booking.made`, `booking.requested`, `booking.rescheduled` and `booking.cancelled` become webhook triggers.
 - **statamic-email-templates:** the confirmation, request, host, cancellation and proposed-time mails can be customized.
 
+#### Mail templates
+
+Set **Mail template group** on each event type that shares a mail layout, for example `gldnr`. Group names can contain up to 64 characters using lowercase ASCII letters, digits and hyphens. Run `php artisan migrate` to add the setting.
+
+Booking looks for a template with a non-empty body in this order:
+
+1. `booking-<kind>-<handle>`, for example `booking-confirmed-gldnr-discovery`.
+2. `booking-<kind>-<group>` if a group is set, for example `booking-confirmed-gldnr`.
+3. `booking-<kind>`, for example `booking-confirmed`.
+
+At each step, a host cancellation checks `cancelled-host` first and then `cancelled` with the same suffix. Handle and group templates omit the automatic answers block.
+
+New bookings keep the event type's group setting from the time of booking, including an empty setting. Older bookings whose snapshot has no group entry use the event type's current setting.
+
 In `booking-proposed`, use `proposal_1_text`, `proposal_2_text` and `proposal_3_text` for the date and time in the guest's time zone. Use the matching `proposal_1_url`, `proposal_2_url` and `proposal_3_url` as button targets and `decline_url` for “None of these work”. For example, `<p><a href="{{ proposal_1_url }}">{{ proposal_1_text }}</a></p>` renders the first proposal. Buttons for missing proposals are removed. A body containing `{{ proposal_1_url }}` supplies its own buttons. Otherwise, Booking appends its standard proposal and decline buttons.
 
 ### Self-booking calendar

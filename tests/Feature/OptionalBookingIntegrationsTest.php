@@ -19,6 +19,7 @@ use Goldnead\StatamicBooking\Native\Mail\BookingProposedMail;
 use Goldnead\StatamicBooking\Native\Mail\BookingReminderMail;
 use Goldnead\StatamicBooking\Native\Mail\HostNotificationMail;
 use Goldnead\StatamicBooking\Native\Mail\MeetingLinkMail;
+use Goldnead\StatamicBooking\Native\TypeSnapshot;
 use Goldnead\StatamicBooking\Tests\TestCase;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -408,6 +409,57 @@ class OptionalBookingIntegrationsTest extends TestCase
         $this->assertSame('Allgemein', $messages[1]->getOriginalMessage()->getSubject());
         $this->assertStringContainsString('<dt>Your topic</dt><dd>Answer</dd>', $messages[1]->getOriginalMessage()->getHtmlBody());
         BookingTemplates::variablesUsing(null);
+    }
+
+    public function test_group_templates_use_snapshot_settings_and_omit_the_automatic_answers(): void
+    {
+        $this->useBrandSender();
+        $templates = app('email-templates');
+        $templates->overrides = [
+            'booking-confirmed-consultation' => (object) ['subject' => 'Handle', 'body' => '<p>Handle</p>'],
+            'booking-confirmed-gldnr' => (object) ['subject' => 'Group', 'body' => '<p>Group</p>'],
+            'booking-confirmed' => (object) ['subject' => 'Shared', 'body' => '<p>Shared</p>'],
+        ];
+        $booking = $this->booking();
+        $type = $booking->eventType;
+        $type->update(['mail_group' => 'gldnr', 'questions' => [['handle' => 'topic', 'label' => 'Topic', 'type' => 'text']]]);
+        $snapshot = TypeSnapshot::capture($type, 'en');
+        $booking->update(['type_snapshot' => $snapshot, 'meta' => $booking->meta + ['answers' => ['topic' => 'Answer']]]);
+        $type->update(['mail_group' => null]);
+
+        $send = fn () => app(BookingMailer::class)->queue(
+            $booking, 'guest@example.com', new BookingConfirmationMail($booking, $type, 'host@example.com', null),
+        );
+        $send();
+        unset($templates->overrides['booking-confirmed-consultation']);
+        $send();
+
+        // A stored null stays empty, while an older snapshot without a group follows the live type.
+        $type->update(['mail_group' => 'gldnr']);
+        $booking->update(['type_snapshot' => ['mail_group' => null] + $snapshot]);
+        $send();
+        unset($snapshot['mail_group']);
+        $booking->update(['type_snapshot' => $snapshot]);
+        $send();
+
+        $messages = Mail::mailer('array')->getSymfonyTransport()->messages();
+        $this->assertSame(['Handle', 'Group', 'Shared', 'Group'], $messages->map(fn ($mail) => $mail->getOriginalMessage()->getSubject())->all());
+        $this->assertStringNotContainsString('<dt>', $messages[1]->getOriginalMessage()->getHtmlBody());
+        $this->assertStringContainsString('<dt>Topic</dt><dd>Answer</dd>', $messages[2]->getOriginalMessage()->getHtmlBody());
+    }
+
+    public function test_host_cancellation_falls_back_to_guest_cancellation_at_each_template_level(): void
+    {
+        $templates = app('email-templates');
+        foreach (['cancelled-host-consultation', 'cancelled-consultation', 'cancelled-host-gldnr', 'cancelled-gldnr', 'cancelled-host', 'cancelled'] as $slug) {
+            $templates->overrides['booking-'.$slug] = (object) ['subject' => $slug, 'body' => '<p>Cancelled</p>'];
+        }
+
+        foreach (array_keys($templates->overrides) as $slug) {
+            $template = BookingTemplates::render('cancelled-host', '', [], 'consultation', mailGroup: 'gldnr');
+            $this->assertSame(substr($slug, strlen('booking-')), $template['subject'] ?? null);
+            $templates->overrides[$slug]->body = ' ';
+        }
     }
 
     public function test_proposed_template_renders_the_escaped_note_and_choice_buttons(): void

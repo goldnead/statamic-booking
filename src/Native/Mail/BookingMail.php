@@ -36,6 +36,8 @@ abstract class BookingMail extends Mailable
     /** Handle of the event type: a template named `booking-<kind>-<handle>` takes the place of `booking-<kind>` for this type. */
     public readonly string $typeHandle;
 
+    private ?string $mailGroup = null;
+
     /** The booking's external id, handed to the host app's variable provider ({@see BookingTemplates::variablesUsing()}). */
     public readonly string $bookingRef;
 
@@ -54,6 +56,7 @@ abstract class BookingMail extends Mailable
         $this->typeHandle = (string) $type->handle;
         $this->bookingRef = (string) $booking->external_id;
         $type = $booking->snapshot($type) ?? $type;
+        $this->mailGroup = $type->mail_group;
         $this->title = $type->title;
         $this->appointment = $booking->scheduled_at?->copy()->setTimezone($booking->timezone ?? 'UTC')->format('Y-m-d H:i T');
         $this->language = Language::forBooking($booking);
@@ -92,7 +95,7 @@ abstract class BookingMail extends Mailable
             'reason_text' => (string) ($this->cancelReason ?? ''),
             'manage_url' => $manageUrl,
             'status' => __('statamic-booking::native.status_'.$this->bookingStatus, [], $this->language),
-        ], $this->typeHandle, $this->bookingRef);
+        ], $this->typeHandle, $this->bookingRef, $this->mailGroup);
 
         if ($template !== null) {
             $body = $template['body'];

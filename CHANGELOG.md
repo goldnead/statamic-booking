@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.12.0 (2026-12-11)
+
+### Added
+
+- Event types can share mail layouts through the optional **Mail template group** setting. Booking checks handle, group and shared templates in that order. Group templates omit the automatic answers block. New bookings retain their group setting. Run `php artisan migrate`.
+
 ## 1.11.1 (2026-12-11)
 
 ### Added
