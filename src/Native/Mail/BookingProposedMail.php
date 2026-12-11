@@ -33,6 +33,12 @@ class BookingProposedMail extends BookingMail
 
     public function build(): self
     {
+        $variables = ['reason_text' => $this->note, 'decline_url' => $this->declineUrl ?? $this->bookingUrl];
+        for ($number = 1; $number <= 3; $number++) {
+            $variables["proposal_{$number}_text"] = $this->choices[$number - 1]['label'] ?? '';
+            $variables["proposal_{$number}_url"] = $this->choices[$number - 1]['url'] ?? '';
+        }
+
         $buttons = '';
         foreach ($this->choices as $choice) {
             $buttons .= '<p><a style="display:inline-block;padding:10px 16px;background:#1f2937;color:#fff;border-radius:4px" href="'.e($choice['url']).'">'.e($choice['label']).'</a></p>';
@@ -42,7 +48,7 @@ class BookingProposedMail extends BookingMail
             'proposed',
             __('statamic-booking::native.proposed_mail', ['title' => $this->title]),
             'statamic-booking::mail.proposed',
-            variables: ['reason_text' => $this->note],
+            variables: $variables,
             extraHtml: $buttons.'<p><a href="'.e($this->declineUrl ?? $this->bookingUrl).'">'.e(__('statamic-booking::native.proposal_none', [], $this->language)).'</a></p>',
         );
     }

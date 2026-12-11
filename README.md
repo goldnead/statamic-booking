@@ -192,7 +192,9 @@ Each one switches on only when the named addon is installed:
 - **statamic-coaching:** an event type can track or credit coaching sessions. The coaching cancellation notice applies (`coaching.min_cancellation_notice_hours`, default 24).
 - **statamic-leadhub:** guests of made and requested bookings are recorded as contacts.
 - **statamic-webhook-manager:** `booking.made`, `booking.requested`, `booking.rescheduled` and `booking.cancelled` become webhook triggers.
-- **statamic-email-templates:** the confirmation, request, host and cancellation mails can be customized.
+- **statamic-email-templates:** the confirmation, request, host, cancellation and proposed-time mails can be customized.
+
+In `booking-proposed`, use `proposal_1_text`, `proposal_2_text` and `proposal_3_text` for the date and time in the guest's time zone. Use the matching `proposal_1_url`, `proposal_2_url` and `proposal_3_url` as button targets and `decline_url` for “None of these work”. For example, `<p><a href="{{ proposal_1_url }}">{{ proposal_1_text }}</a></p>` renders the first proposal. Buttons for missing proposals are removed. A body containing `{{ proposal_1_url }}` supplies its own buttons. Otherwise, Booking appends its standard proposal and decline buttons.
 
 ### Self-booking calendar
 
