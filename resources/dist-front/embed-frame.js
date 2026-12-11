@@ -48,6 +48,10 @@ form?.addEventListener('booking:result', event => {
 
   const message = { type: 'booked', status: result.status };
   // Without a known parent origin the message goes to '*': then only the status, never the redirect.
-  if (parentOrigin !== '*' && typeof result.redirect_url === 'string') message.redirect = result.redirect_url;
+  if (parentOrigin !== '*' && typeof result.redirect_url === 'string') {
+    // Relative redirects belong to the booking site, even when the embed is on another site.
+    const target = result.redirect_url;
+    message.redirect = target.startsWith('/') ? new URL(target, location.origin).href : target;
+  }
   send(message);
 });

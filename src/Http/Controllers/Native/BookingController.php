@@ -19,6 +19,7 @@ use Goldnead\StatamicBooking\Native\NoCoachingCreditException;
 use Goldnead\StatamicBooking\Native\SingleLinkUnavailableException;
 use Goldnead\StatamicBooking\Native\SlotTakenException;
 use Goldnead\StatamicBooking\Native\TooManyOpenBookingsException;
+use Goldnead\StatamicBooking\Support\BookingRedirect;
 use Goldnead\StatamicBooking\Support\Language;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
@@ -348,8 +349,12 @@ class BookingController
             $page = Entry::find(substr($url, strlen('entry::')));
             $url = $page instanceof \Statamic\Entries\Entry && $page->published() ? $page->absoluteUrl() : null;
         }
-        if ($type === null || $url === null || filter_var($url, FILTER_VALIDATE_URL) === false
-            || ! in_array(strtolower((string) parse_url($url, PHP_URL_SCHEME)), ['http', 'https'], true)) {
+        if ($type === null || $url === null) {
+            return null;
+        }
+        if (! BookingRedirect::isRelativePath($url)
+            && (filter_var($url, FILTER_VALIDATE_URL) === false
+                || ! in_array(strtolower((string) parse_url($url, PHP_URL_SCHEME)), ['http', 'https'], true))) {
             return null;
         }
 

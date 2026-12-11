@@ -64,8 +64,19 @@ class EventTypeCpClarityTest extends TestCase
         $this->assertSame(720, $type->preProcess(720));
         $this->assertNull($type->process(''));
         $this->assertNull($type->process(null));
-        $this->assertNull($type->process('abc'));
         $this->assertSame(0, $type->process(0));
+    }
+
+    public function test_invalid_duration_values_are_preserved_for_validation(): void
+    {
+        $fieldtype = $this->unit(['base' => 'minutes']);
+        $type = EventType::create($this->data());
+        foreach (['1.5', 'abc', '1e3'] as $value) {
+            $this->assertSame($value, $fieldtype->process($value));
+            $this->patchJson("/cp/booking/event-types/{$type->id}", $this->data(['slot_interval_minutes' => $value]))
+                ->assertUnprocessable()->assertJsonValidationErrors('slot_interval_minutes');
+        }
+        $this->assertNull($type->refresh()->slot_interval_minutes);
     }
 
     public function test_the_units_on_offer_are_sized_in_the_unit_of_the_column(): void
@@ -144,8 +155,23 @@ class EventTypeCpClarityTest extends TestCase
     {
         $this->assertSame('link', $this->fields('/cp/booking/event-types/create')['redirect_url']['type']);
 
-        $this->postJson('/cp/booking/event-types', $this->data(['redirect_url' => 'entry::0d1a']))->assertOk();
-        $this->assertSame('entry::0d1a', EventType::query()->sole()->redirect_url);
+        Collection::make('pages')->routes('/{slug}')->save();
+        $page = Entry::make()->collection('pages')->slug('danke');
+        $page->save();
+        $entryUrl = 'entry::'.$page->id();
+
+        $this->postJson('/cp/booking/event-types', $this->data(['redirect_url' => $entryUrl]))->assertOk();
+        $type = EventType::query()->sole();
+        $this->assertSame($entryUrl, $type->redirect_url);
+        $updateUrl = "/cp/booking/event-types/{$type->id}";
+
+        foreach (['entry::missing', '//evil.test', '/\evil.test', '/'.str_repeat('a', 2048)] as $bad) {
+            $this->patchJson($updateUrl, $this->data(['redirect_url' => $bad]))
+                ->assertUnprocessable()->assertJsonValidationErrors('redirect_url');
+        }
+        $this->assertSame($entryUrl, $type->refresh()->redirect_url);
+        $this->patchJson($updateUrl, $this->data(['redirect_url' => '/f/danke']))->assertOk();
+        $this->assertSame('/f/danke', $type->refresh()->redirect_url);
 
         $this->postJson('/cp/booking/event-types', $this->data(['handle' => 'two', 'redirect_url' => 'https://example.test/thanks']))->assertOk();
         $this->assertSame('https://example.test/thanks', EventType::query()->where('handle', 'two')->sole()->redirect_url);

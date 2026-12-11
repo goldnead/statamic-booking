@@ -77,6 +77,35 @@ class ConnectedCalendarsTest extends TestCase
             ->assertDontSee('ya29.access')->assertDontSee('1//refresh')->assertDontSee('secret-password');
     }
 
+    public function test_oauth_callbacks_return_to_the_screen_that_started_the_connection(): void
+    {
+        config([
+            'statamic-booking.native.microsoft.client_id' => 'id',
+            'statamic-booking.native.microsoft.client_secret' => 'secret',
+        ]);
+        $this->signIn('manage booking setup');
+
+        $this->get('/cp/booking/connected')->assertInertia(fn ($page) => $page
+            ->where('providers.0.url', cp_route('booking.google.connect', ['return' => 'connected']))
+            ->where('providers.1.url', cp_route('booking.microsoft.connect', ['return' => 'connected'])));
+
+        foreach (['google', 'microsoft'] as $provider) {
+            $base = "/cp/booking/$provider";
+            $sessionPrefix = "statamic-booking.$provider";
+            $this->get($base.'/connect?return=connected')->assertRedirect()->assertSessionHas($sessionPrefix.'.return', 'connected');
+            $state = session($sessionPrefix.'.state');
+            $this->get($base.'/callback?error=access_denied&state='.$state)
+                ->assertRedirect(cp_route('booking.connected.index'))->assertSessionHas('error')
+                ->assertSessionMissing($sessionPrefix.'.return');
+
+            $this->get($base.'/connect?return=connected')->assertRedirect();
+            $this->get($base.'/connect?return=https%3A%2F%2Fexample.test')->assertRedirect()->assertSessionMissing($sessionPrefix.'.return');
+            $state = session($sessionPrefix.'.state');
+            $this->get($base.'/callback?error=access_denied&return=connected&state='.$state)
+                ->assertRedirect(cp_route("booking.$provider.index"))->assertSessionHas('error');
+        }
+    }
+
     public function test_ticking_and_choosing_a_target_go_through_the_provider_routes_the_screen_names(): void
     {
         Http::fake();

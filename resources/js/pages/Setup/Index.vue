@@ -152,7 +152,7 @@ function formatPrice(row) {
                 <Field :label="__('statamic-booking::cp.snippet')" :instructions="__('statamic-booking::cp.snippet_instructions')" id="embed-antlers">
                     <Input id="embed-antlers" :model-value="embedding.snippet" read-only copyable />
                 </Field>
-                <Field :label="__('statamic-booking::cp.embed_snippet')" :instructions="__('statamic-booking::cp.embed_snippet_instructions')" id="embed-html">
+                <Field v-if="embedding.embed_snippet" :label="__('statamic-booking::cp.embed_snippet')" :instructions="__('statamic-booking::cp.embed_snippet_instructions')" id="embed-html">
                     <Input id="embed-html" :model-value="embedding.embed_snippet" read-only copyable />
                 </Field>
                 <Description class="text-xs">{{ __('statamic-booking::cp.embed_view_hint') }} {{ __('statamic-booking::cp.embed_origins_hint') }}</Description>

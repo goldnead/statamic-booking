@@ -23,7 +23,11 @@ final class DurationUnit extends Fieldtype
 
     public function process($data)
     {
-        return $this->integer($data);
+        if ($data === null || $data === '') {
+            return null;
+        }
+
+        return is_string($data) && preg_match('/^\d+$/D', $data) ? (int) $data : $data;
     }
 
     public function augment($value)

@@ -38,6 +38,8 @@ class MicrosoftController extends CpController
 {
     private const STATE = 'statamic-booking.microsoft.state';
 
+    private const RETURN_TO = 'statamic-booking.microsoft.return';
+
     private function microsoft(): MicrosoftClient
     {
         return app(MicrosoftClient::class);
@@ -163,6 +165,10 @@ class MicrosoftController extends CpController
 
         $state = Str::random(40);
         $request->session()->put(self::STATE, $state);
+        $request->session()->forget(self::RETURN_TO);
+        if ($request->query('return') === 'connected') {
+            $request->session()->put(self::RETURN_TO, 'connected');
+        }
 
         // Inertia::location: from the Inertia page this becomes a full page visit (a fetch could
         // not follow a redirect to another origin), from a plain request an ordinary redirect.
@@ -173,7 +179,8 @@ class MicrosoftController extends CpController
     {
         $this->authorize('manage booking setup');
 
-        $index = redirect(cp_route('booking.microsoft.index'));
+        $returnTo = $request->session()->pull(self::RETURN_TO);
+        $index = redirect(cp_route($returnTo === 'connected' ? 'booking.connected.index' : 'booking.microsoft.index'));
         $expected = $request->session()->pull(self::STATE);
 
         // The state ties the answer to the click that started it (CSRF on the redirect back).

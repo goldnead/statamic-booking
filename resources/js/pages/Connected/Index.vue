@@ -80,6 +80,7 @@ function save(provider, { tick = null, hostId = null, calendarId = null } = {}) 
     router.patch(props.updateUrls[provider], { read, targets }, {
         preserveScroll: true,
         onStart: () => (working.value = true),
+        onError: reset,
         onFinish: () => (working.value = false),
     });
 }
@@ -137,6 +138,7 @@ function remove() {
                             class="w-full max-w-xl"
                             :model-value="targetOf(hostId)"
                             :options="targetOptions(hostId)"
+                            :disabled="working"
                             :placeholder="__('statamic-booking::cp.connected_target_placeholder')"
                             @update:model-value="chooseTarget(hostId, $event)"
                         />

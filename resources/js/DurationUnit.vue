@@ -18,12 +18,13 @@ const units = computed(() => props.meta?.units ?? []);
 const options = computed(() => units.value.map(({ value, label }) => ({ value, label })));
 
 function fit(value) {
-    if (value === null || value === undefined || value === '' || Number(value) === 0) {
-        return { unit: units.value[0]?.value, amount: value === 0 || value === '0' ? 0 : '' };
+    const number = Number(value);
+    if (!/^\d+$/.test(String(value)) || number === 0 || !Number.isSafeInteger(number)) {
+        return { unit: units.value[0]?.value, amount: value ?? '' };
     }
-    const match = [...units.value].reverse().find((entry) => Number(value) % entry.factor === 0) ?? units.value[0];
+    const match = [...units.value].reverse().find((entry) => number % entry.factor === 0) ?? units.value[0];
 
-    return { unit: match.value, amount: Number(value) / match.factor };
+    return { unit: match.value, amount: number / match.factor };
 }
 
 const shown = fit(props.value);
@@ -45,8 +46,9 @@ function factor() {
 }
 
 function send() {
-    const number = amount.value === '' || amount.value === null ? null : Math.round(Number(amount.value));
-    emitted = number === null || Number.isNaN(number) ? null : number * factor();
+    const value = amount.value;
+    const converted = /^\d+$/.test(String(value)) ? Number(value) * factor() : value;
+    emitted = value === '' || value === null ? null : Number.isSafeInteger(converted) ? converted : value;
     update(emitted);
 }
 
@@ -65,8 +67,7 @@ function setUnit(value) {
     <div class="flex items-center gap-2" :id="id">
         <div class="min-w-0 flex-1">
             <Input
-                type="number"
-                min="0"
+                inputmode="numeric"
                 :id="id + '-amount'"
                 :model-value="amount"
                 :read-only="isReadOnly"

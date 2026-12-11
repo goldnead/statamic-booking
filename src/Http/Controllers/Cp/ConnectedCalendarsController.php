@@ -83,8 +83,8 @@ class ConnectedCalendarsController extends CpController
             'accounts' => $accounts,
             'providers' => [
                 // An unconfigured provider cannot start a login: its own screen says what is missing.
-                ['key' => 'google', 'label' => __('statamic-booking::cp.google'), 'url' => $google->configured() ? cp_route('booking.google.connect') : cp_route('booking.google.index')],
-                ['key' => 'microsoft', 'label' => __('statamic-booking::cp.microsoft'), 'url' => $microsoft->configured() ? cp_route('booking.microsoft.connect') : cp_route('booking.microsoft.index')],
+                ['key' => 'google', 'label' => __('statamic-booking::cp.google'), 'url' => $google->configured() ? cp_route('booking.google.connect', ['return' => 'connected']) : cp_route('booking.google.index')],
+                ['key' => 'microsoft', 'label' => __('statamic-booking::cp.microsoft'), 'url' => $microsoft->configured() ? cp_route('booking.microsoft.connect', ['return' => 'connected']) : cp_route('booking.microsoft.index')],
                 ['key' => 'caldav', 'label' => __('statamic-booking::cp.caldav'), 'url' => cp_route('booking.caldav.index')],
             ],
             'updateUrls' => [

@@ -8,6 +8,7 @@ use Goldnead\StatamicBooking\Models\EventType;
 use Goldnead\StatamicBooking\Models\Host;
 use Goldnead\StatamicBooking\Models\Schedule;
 use Goldnead\StatamicBooking\Native\Conference\Conference;
+use Goldnead\StatamicBooking\Support\BookingRedirect;
 use Goldnead\StatamicBooking\Support\Language;
 use Goldnead\StatamicBooking\Support\Setup;
 use Illuminate\Database\Eloquent\Model;
@@ -20,6 +21,7 @@ use Illuminate\Validation\Rule;
 use Illuminate\Validation\ValidationException;
 use Inertia\Response;
 use Statamic\CP\PublishForm;
+use Statamic\Facades\Entry;
 use Statamic\Fields\Blueprint;
 use Throwable;
 
@@ -119,17 +121,22 @@ class EventTypesController extends SetupListingController
             )->validate();
         }
 
-        // A page of the site is saved as `entry::<id>`, anything else has to be a web address.
         $redirect = $values['redirect_url'] ?? null;
-        if (filled($redirect) && ! str_starts_with((string) $redirect, 'entry::')) {
-            Validator::make(
-                ['redirect_url' => $redirect],
-                ['redirect_url' => ['url:http,https']],
-                [],
-                ['redirect_url' => __('statamic-booking::cp.redirect_url')],
-            )->validate();
+        if (filled($redirect)) {
+            if (str_starts_with($redirect, 'entry::')) {
+                if (Entry::find(substr($redirect, strlen('entry::'))) === null) {
+                    throw ValidationException::withMessages(['redirect_url' => __('statamic-booking::cp.redirect_entry_missing')]);
+                }
+            } elseif (! BookingRedirect::isRelativePath($redirect)) {
+                Validator::make(
+                    ['redirect_url' => $redirect],
+                    ['redirect_url' => ['url:http,https']],
+                    [],
+                    ['redirect_url' => __('statamic-booking::cp.redirect_url')],
+                )->validate();
+            }
         }
-        $values['redirect_url'] = filled($redirect) ? (string) $redirect : null;
+        $values['redirect_url'] = filled($redirect) ? $redirect : null;
 
         if (array_key_exists('coaching_mode', $values)) {
             $values['coaching_mode'] = in_array($values['coaching_mode'], [EventType::COACHING_TRACK, EventType::COACHING_CREDIT], true) ? $values['coaching_mode'] : null;
