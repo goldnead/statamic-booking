@@ -1,8 +1,10 @@
 # Changelog
 
-## Unreleased
+## 1.11.0 (2026-12-11)
 
 ### Added
+
+- **Control Panel: clearer event type settings.** Durations with a unit (minutes, hours, days), coaching mode and type as selects, redirect as a link field (site page, web address or relative path like `/f/thanks`), an "Embed" dialog in the setup list, and a new page "Connected calendars" with all calendars of all providers in one view.
 
 - Hosts can suggest up to three available times for an unpaid booking request. The guest confirms one from the email and the original time becomes available as soon as the suggestions are sent. Suggestions expire after 48 hours by default (`native.proposal_hold_hours`). Customize the email with `booking-proposed`.
 
