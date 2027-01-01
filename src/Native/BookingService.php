@@ -503,7 +503,7 @@ class BookingService
                 $booking->update(['meta' => $oldMeta] + ($dropsLink ? ['meeting_url' => null] : []));
             }
 
-            BookingRescheduled::dispatch($result['booking'], [], $booking->external_id);
+            BookingRescheduled::dispatch($result['booking'], [], $booking->external_id, $booking->scheduled_at);
             $this->notifyCancellation($booking, $type);
             $this->notify($result['booking'], $type, $result['token']);
             // The old row is closed and the new one receives its own calendar event.
@@ -698,7 +698,7 @@ class BookingService
                 $this->markRefundDue($booking);
                 $this->storeCancelReason($booking, $reason);
                 $this->close($booking, Booking::STATUS_REJECTED, CarbonImmutable::now());
-                BookingCancelled::dispatch($booking, []);
+                BookingCancelled::dispatch($booking, [], expired: $expiredAt !== null);
                 $this->notifyCancellation($booking, $type);
                 ExternalCalendars::booking($booking);
             }

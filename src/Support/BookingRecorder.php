@@ -237,6 +237,9 @@ class BookingRecorder
             ]));
         }
 
+        // The row follows the appointment, so the old start is gone after fill().
+        $previousScheduledAt = $existing->scheduled_at;
+
         $existing->fill($attributes + [
             'external_id' => $externalId,
             // A request that is moved is still a request: nothing has been
@@ -254,7 +257,7 @@ class BookingRecorder
 
         $existing->save();
 
-        BookingRescheduled::dispatch($existing, $event, $previousExternalId);
+        BookingRescheduled::dispatch($existing, $event, $previousExternalId, $previousScheduledAt);
 
         return $existing;
     }

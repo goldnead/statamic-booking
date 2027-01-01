@@ -2,6 +2,7 @@
 
 namespace Goldnead\StatamicBooking\Integrations\WebhookManager;
 
+use Carbon\CarbonImmutable;
 use Goldnead\StatamicBooking\Events\BookingCancelled;
 use Goldnead\StatamicBooking\Events\BookingMade;
 use Goldnead\StatamicBooking\Events\BookingRequested;
@@ -58,14 +59,19 @@ class WebhookManagerBridge
         $booking = $event->booking;
         $cancelled = $event instanceof BookingCancelled;
         $previous = $event instanceof BookingRescheduled ? $event->previousExternalId : null;
+        $previousStart = $event instanceof BookingRescheduled ? $event->previousScheduledAt : null;
+        // Native bookings keep the reason on the row, a provider sends it with its payload.
+        $reason = $cancelled
+            ? mb_substr(trim((string) ($booking->meta['cancel_reason'] ?? $event->payload['cancellationReason'] ?? '')), 0, 500)
+            : '';
         $zoom = Conference::provider($booking) === Conference::ZOOM ? (Conference::state($booking)['id'] ?? null) : null;
 
         return [
-            'cancellation_reason' => $cancelled ? ($booking->meta['cancel_reason'] ?? null) : null,
-            'cancelled_by' => $cancelled && $booking->isNative() ? ($event->byGuest ? 'guest' : 'host') : null,
+            'cancellation_reason' => $reason === '' ? null : $reason,
+            'cancelled_by' => $cancelled && ! $event->expired && $booking->isNative() ? ($event->byGuest ? 'guest' : 'host') : null,
             'previous_external_id' => $previous,
-            'previous_scheduled_at' => $previous === null ? null
-                : Booking::query()->where('external_id', $previous)->first()?->scheduled_at?->utc()->toIso8601String(),
+            'previous_scheduled_at' => $previousStart === null ? null
+                : CarbonImmutable::instance($previousStart)->utc()->toIso8601String(),
             'conference_id' => $zoom === null ? null : (string) $zoom,
         ];
     }

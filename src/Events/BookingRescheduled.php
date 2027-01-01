@@ -33,6 +33,7 @@ class BookingRescheduled implements ShouldDispatchAfterCommit
         public readonly Booking $booking,
         array $payload = [],
         public readonly ?string $previousExternalId = null,
+        public readonly ?\DateTimeInterface $previousScheduledAt = null,
     ) {
         $this->payload = $booking->isNative() ? TypeSnapshot::payload($booking) + $payload : $payload;
     }
