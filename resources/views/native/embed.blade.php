@@ -10,9 +10,9 @@
     @endif
 </head>
 <body class="booking-standalone"
-    @if (!empty($colors)) style="@foreach ($colors as $name => $hex)--booking-{{ $name }}:#{{ $hex }};@endforeach" @endif>
+    @if (!empty($colors) || !empty($look)) style="@foreach (array_map(fn ($hex) => '#'.$hex, $colors ?? []) + ($look ?? []) as $name => $value)--booking-{{ $name }}:{{ $value }};@endforeach" @endif>
 <main data-booking-page data-parent-origin="{{ $parentOrigin ?? '' }}">
-    <h1>{{ $title }}</h1>
+    @if ($showTitle ?? true)<h1>{{ $title }}</h1>@endif
     @isset($gone)
         <p role="status">{{ $gone }}</p>
     @else

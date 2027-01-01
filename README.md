@@ -398,8 +398,13 @@ fetch a fresh proof. Abuse is limited by the throttle, the honeypot field,
 only without the single-use check.
 
 If the booking site sends its own `Content-Security-Policy`, `style-src` needs
-`'unsafe-inline'` on the embed pages: the `accent`, `text` and `bg` parameters are set as an
-inline `style` attribute. Without those parameters the page uses no inline style.
+`'unsafe-inline'` on the embed pages: the `accent`, `text`, `bg`, `radius` and `font`
+parameters are set as an inline `style` attribute. Without those parameters the page uses no
+inline style.
+
+The iframe URL also takes `radius=0` to `radius=24` (corner radius in px), `font=system` or
+`font=geist` (Geist ships with the addon, SIL OFL 1.1) and `title=0` (hide the heading, when the
+host page already has one). Other values are ignored.
 
 `embed.js` and `embed-frame.js` are served with `Cache-Control: public, max-age=3600` and an
 `ETag`, because host pages include them without a version in the URL. Other assets stay

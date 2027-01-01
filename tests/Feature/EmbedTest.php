@@ -99,6 +99,29 @@ class EmbedTest extends TestCase
             ->assertSee('data-parent-origin=""', false);
     }
 
+    public function test_radius_font_and_title_parameters_are_strict_and_survive_pagination(): void
+    {
+        $this->get(self::PATH.'?radius=0&font=geist&title=0')->assertOk()
+            ->assertSee('style="--booking-radius:0px;--booking-font:1rem/1.5 BookingGeist, system-ui, sans-serif;"', false)
+            ->assertDontSee('<h1>', false)
+            ->assertSee('radius=0')->assertSee('font=geist')->assertSee('title=0');
+        $this->get(self::PATH.'?radius=24&font=system')->assertOk()
+            ->assertSee('style="--booking-radius:24px;--booking-font:1rem/1.5 system-ui, sans-serif;"', false)
+            ->assertSee('<h1>', false);
+        foreach (['radius=25', 'radius=-1', 'radius=4px', 'radius=1e1', 'radius[]=4', 'radius=4%0A4', 'radius=%3Bx', 'font=Comic', 'font[]=geist', 'font=geist%3Bx', 'title=1', 'title=false'] as $bad) {
+            $this->get(self::PATH.'?'.$bad)->assertOk()->assertDontSee('--booking-')->assertSee('<h1>', false)
+                ->assertDontSee('radius=')->assertDontSee('font=')->assertDontSee('title=');
+        }
+    }
+
+    public function test_the_bundled_font_is_served(): void
+    {
+        foreach (['geist-latin-wght-normal.woff2', 'geist-latin-ext-wght-normal.woff2'] as $name) {
+            $this->get(self::PREFIX.'assets/'.$name)->assertOk()->assertHeader('Content-Type', 'font/woff2');
+        }
+        $this->get(self::PREFIX.'assets/picker.css')->assertOk();
+    }
+
     public function test_scripts_are_cacheable_and_the_host_script_includes_localized_labels(): void
     {
         foreach (['embed.js', 'embed-frame.js'] as $name) {
