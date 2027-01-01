@@ -84,6 +84,11 @@ stamps `cancelled_at`: "there was an appointment and it was cancelled" is a diff
 an appointment yet; if the organiser accepts, `BookingMade` follows for the same row, if they
 decline, `BookingCancelled` with status `rejected`.
 
+**The Webhook Manager payload** of the four triggers also carries `cancellation_reason` (free text
+from the guest or host, personal data), `cancelled_by` (`guest` or `host`, native bookings only),
+`previous_external_id` and `previous_scheduled_at` (on `booking.rescheduled`) and `conference_id`
+(Zoom only). A key that does not apply is `null`.
+
 **Every event carries `$event->payload`**, the provider's booking object as delivered (Cal.com's
 `payload` key). The row keeps what every site needs; whatever your site hangs its own consequences
 on (`metadata` from the booking link, form `responses`) is there. It holds personal data and is not

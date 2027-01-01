@@ -162,6 +162,11 @@ class OptionalBookingIntegrationsTest extends TestCase
                 'seats_left' => null,
                 'capacity' => null,
                 'hosts' => [['id' => $booking->host_id, 'name' => $booking->host()->first()->name]],
+                'cancellation_reason' => null,
+                'cancelled_by' => $event === BookingCancelled::class ? 'host' : null,
+                'previous_external_id' => null,
+                'previous_scheduled_at' => null,
+                'conference_id' => null,
             ], $trigger['payload'](new $event($booking)));
         }
     }

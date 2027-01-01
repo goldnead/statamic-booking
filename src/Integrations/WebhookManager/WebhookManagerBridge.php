@@ -7,6 +7,7 @@ use Goldnead\StatamicBooking\Events\BookingMade;
 use Goldnead\StatamicBooking\Events\BookingRequested;
 use Goldnead\StatamicBooking\Events\BookingRescheduled;
 use Goldnead\StatamicBooking\Models\Booking;
+use Goldnead\StatamicBooking\Native\Conference\Conference;
 use Goldnead\StatamicBooking\Native\TypeSnapshot;
 use Illuminate\Support\Facades\Log;
 use Throwable;
@@ -38,12 +39,35 @@ class WebhookManagerBridge
                     'handle' => 'booking.'.$status,
                     'label' => 'Booking — '.$status,
                     'source_type' => 'booking',
-                    'payload' => fn ($event) => self::payload($event->booking),
+                    'payload' => fn ($event) => self::payload($event->booking) + self::eventFields($event),
                 ]);
             }
         } catch (Throwable $e) {
             Log::warning('statamic-booking: could not register webhook triggers.', ['exception' => $e->getMessage()]);
         }
+    }
+
+    /**
+     * What the event knows beyond the row. Every key is always there, null where it does not apply.
+     * `cancelled_by` only for native bookings: a provider's webhook does not say who cancelled.
+     *
+     * @return array<string, string|null>
+     */
+    private static function eventFields(BookingMade|BookingRequested|BookingRescheduled|BookingCancelled $event): array
+    {
+        $booking = $event->booking;
+        $cancelled = $event instanceof BookingCancelled;
+        $previous = $event instanceof BookingRescheduled ? $event->previousExternalId : null;
+        $zoom = Conference::provider($booking) === Conference::ZOOM ? (Conference::state($booking)['id'] ?? null) : null;
+
+        return [
+            'cancellation_reason' => $cancelled ? ($booking->meta['cancel_reason'] ?? null) : null,
+            'cancelled_by' => $cancelled && $booking->isNative() ? ($event->byGuest ? 'guest' : 'host') : null,
+            'previous_external_id' => $previous,
+            'previous_scheduled_at' => $previous === null ? null
+                : Booking::query()->where('external_id', $previous)->first()?->scheduled_at?->utc()->toIso8601String(),
+            'conference_id' => $zoom === null ? null : (string) $zoom,
+        ];
     }
 
     /** @return array<string, mixed> */

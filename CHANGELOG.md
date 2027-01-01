@@ -1,5 +1,11 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- The Webhook Manager payload carries `cancellation_reason`, `cancelled_by`, `previous_external_id`, `previous_scheduled_at` and `conference_id`.
+
 ## 1.11.1 (2026-12-11)
 
 ### Added
