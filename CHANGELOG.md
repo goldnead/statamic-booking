@@ -5,6 +5,11 @@
 ### Added
 
 - The Webhook Manager payload carries `cancellation_reason`, `cancelled_by`, `previous_external_id`, `previous_scheduled_at` and `conference_id`.
+- The embed URL takes `radius` (0 to 24), `font` (`system`, `geist`) and `title=0`.
+
+### Fixed
+
+- A long month name no longer runs into the month arrows on narrow screens.
 
 ## 1.11.1 (2026-12-11)
 
