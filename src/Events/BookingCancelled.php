@@ -31,6 +31,8 @@ class BookingCancelled implements ShouldDispatchAfterCommit
         public readonly Booking $booking,
         array $payload = [],
         public readonly bool $byGuest = false,
+        /** The request ran out by itself: neither the guest nor the host cancelled it. */
+        public readonly bool $expired = false,
     ) {
         $this->payload = $booking->isNative() ? TypeSnapshot::payload($booking) + $payload : $payload;
     }
