@@ -18,6 +18,9 @@ class PickerAssetController
         'embed.js' => 'text/javascript; charset=UTF-8',
         'embed-frame.js' => 'text/javascript; charset=UTF-8',
         'booking-options.js' => 'text/javascript; charset=UTF-8',
+        // Geist (OFL, see geist-LICENSE.txt), loaded by picker.css for `?font=geist`.
+        'geist-latin-wght-normal.woff2' => 'font/woff2',
+        'geist-latin-ext-wght-normal.woff2' => 'font/woff2',
     ];
 
     public function __invoke(Request $request, string $file): BinaryFileResponse|Response

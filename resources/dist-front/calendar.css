@@ -5,7 +5,7 @@
 }
 :where(.booking-calendar) {
     & table { width: 100%; table-layout: fixed; border-collapse: separate; border-spacing: var(--booking-day-gap, 0); text-align: center; }
-    & caption { padding: 0 0 var(--_g); font-size: var(--booking-month-size, inherit); font-weight: 700; line-height: 44px; }
+    & caption { padding: 0 5.75rem var(--_g);font-size: var(--booking-month-size, inherit); font-weight: 700; line-height: 44px; }
     & th, & td { padding: 0; }
     & [data-day], & [data-step] { box-sizing: border-box; display: flex; flex-direction: column; align-items: center; justify-content: center; min-height: max(44px, var(--booking-day-size, 44px)); border: 1px solid var(--booking-day-border, var(--_b)); border-radius: var(--_r); color: inherit; }
     & a[data-day] { background: var(--booking-tile, transparent); }

@@ -1,5 +1,15 @@
 # Changelog
 
+## Unreleased
+
+### Added
+
+- The embed URL takes `radius` (0 to 24), `font` (`system`, `geist`) and `title=0`.
+
+### Fixed
+
+- A long month name no longer runs into the month arrows on narrow screens.
+
 ## 1.11.1 (2026-12-11)
 
 ### Added

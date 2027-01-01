@@ -26,6 +26,12 @@ class BookingPageController
 
     private const PROOF_MINUTES = 30;
 
+    /** `?font=` of the embed. BookingGeist is declared in picker.css and shipped with the addon. */
+    private const FONTS = [
+        'system' => '1rem/1.5 system-ui, sans-serif',
+        'geist' => '1rem/1.5 BookingGeist, system-ui, sans-serif',
+    ];
+
     private const PRIVATE_HEADERS = [
         'Cache-Control' => 'no-store',
         'Referrer-Policy' => 'no-referrer',
@@ -225,6 +231,22 @@ class BookingPageController
                 $colors[$name] = $params[$name] = $color;
             }
         }
+        // Same rule as the colours: the value lands in CSS, so only an exact match is taken over.
+        $look = [];
+        $radius = $request->query('radius');
+        if ($embedded && is_string($radius) && preg_match('/\A(?:1?\d|2[0-4])\z/', $radius)) {
+            $params['radius'] = $radius;
+            $look['radius'] = $radius.'px';
+        }
+        $font = $request->query('font');
+        if ($embedded && is_string($font) && isset(self::FONTS[$font])) {
+            $params['font'] = $font;
+            $look['font'] = self::FONTS[$font];
+        }
+        $showTitle = ! ($embedded && $request->query('title') === '0');
+        if (! $showTitle) {
+            $params['title'] = '0';
+        }
         $parent = $request->query('parent');
         if ($embedded && is_string($parent) && self::validOrigin($parent)) {
             $params['parent'] = $parent;
@@ -266,6 +288,8 @@ class BookingPageController
             'title' => $event->title,
             'class' => '',
             'colors' => $colors,
+            'look' => $look,
+            'showTitle' => $showTitle,
             'embedded' => $embedded,
             'parentOrigin' => $params['parent'] ?? '',
             'frameJs' => $embedded ? PickerAssetController::url('embed-frame.js') : null,
